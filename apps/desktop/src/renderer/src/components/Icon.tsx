@@ -1,5 +1,5 @@
 import {
-  ArrowUp, Box, Check, ChevronRight, CircleAlert, CircleEllipsis, Ellipsis, FileDiff, GitBranch,
+  ArrowUp, Box, Check, ChevronRight, CircleAlert, CircleEllipsis, Clock3, Ellipsis, FileDiff, GitBranch,
   Globe, LayoutGrid, Minimize2, MessageSquare, Paperclip, PanelLeft, Pencil, Pin, Plus,
   RefreshCcw, RotateCcw, Settings, ShieldCheck, Sparkles, Square, TerminalSquare,
   Trash2, X,
@@ -8,6 +8,7 @@ import {
 const ICONS = {
   sparkles: Sparkles,
   thinking: CircleEllipsis,
+  clock: Clock3,
   changes: FileDiff,
   subapp: LayoutGrid,
   message: MessageSquare,

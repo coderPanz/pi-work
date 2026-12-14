@@ -116,12 +116,19 @@ export function MessageList({ snapshot, running, tools, queued, installations, i
           )}
 
           {queued.length === 0 ? null : (
-            <div className="rounded-xl border border-accent/10 bg-selection/35 px-4 py-3">
-              <p className="mb-1.5 flex items-center gap-2 text-[12px] font-medium text-accent"><Icon name="message" className="size-3.5" />排队 {queued.length} 条（等当前这轮结束）</p>
-              {queued.map((item) => (
-                <p key={item.id} className="mt-1 truncate text-[12px] leading-5 text-secondary">{item.mode === "steer" ? "插话：" : ""}{item.text === "" ? "（记录）" : item.text}</p>
-              ))}
-            </div>
+            <section aria-label="排队消息" className="flex flex-col items-end gap-2">
+              <p className="flex items-center gap-1.5 px-1 text-[11px] text-tertiary">
+                <Icon name="clock" className="size-3.5" />等待处理 · {queued.length} 条
+              </p>
+              <ul className="flex max-w-[85%] min-w-0 flex-col items-end gap-2">
+                {queued.map((item) => (
+                  <li key={item.id} className="max-h-40 max-w-full overflow-y-auto whitespace-pre-wrap break-words rounded-2xl rounded-tr-md bg-user/60 px-4 py-2.5 text-[13px] leading-6 text-secondary">
+                    {item.mode === "steer" ? <span className="mr-1.5 text-[11px] text-tertiary">插话</span> : null}
+                    {item.text === "" ? "（记录）" : item.text}
+                  </li>
+                ))}
+              </ul>
+            </section>
           )}
         </div>
       </div>
