@@ -120,6 +120,16 @@ Service 可在获得 `ai.run` 授权后调用 `piSubapp.ai.run`。非 `analysis`
 
 运行时默认可联网，无需声明或授权网络域名、方法，也无需逐次确认。UI 和 Service 可使用浏览器 `fetch`、WebSocket，受目标服务器 CORS 与应用自身 CSP 约束。SDK 的 `network.fetch(url, method)` 支持重定向，仅接受地址和方法，不支持请求体或自定义请求头，并保留并发、超时和响应大小限制。外部 iframe 和顶层外部 UI 仍需 `external.embed` 授权。
 
+本地 UI 可以请求宿主在子应用旁打开独立的内置浏览器：
+
+```js
+if (window.piSubapp.supports("browser.open")) {
+  await window.piSubapp.browser.open("https://example.com/")
+}
+```
+
+此方法只接受不含用户名和密码的完整 HTTP(S) 网址，无需额外网络权限；仅当前可见的本地 UI 可以调用。返回表示宿主已接受请求，不代表页面加载成功。浏览器由宿主管理，每个安装实例使用独立的持久会话，应用不能读取网页内容或控制网页；关闭或切换应用会关闭浏览器，卸载会清理其浏览数据。这是宿主侧的浏览器面板，并非嵌入子应用 DOM 的控件。运行诊断只模拟该调用，不访问真实网页；旧宿主应通过 `supports` 判断并提供备用提示。
+
 需要结构化结果时，先检查 `piSubapp.supports("ai.run.outputSchema")`，然后在第四个参数提供 `{ outputSchema }`，并在 prompt 中要求模型只输出符合 Schema 的 JSON。Host 验证 Schema、JSON 大小和内容，成功后 `output` 为 JSON 字符串；不带此选项的旧调用保持原有返回格式。Schema 支持与 Service 方法相同的有限 JSON Schema 子集。无论校验是否成功，已产生的模型用量仍会计入；业务规则和外部副作用仍由 Service 负责。新 AI 代理和输出校验尚未进行行为验证。
 
 ## 构建与安装

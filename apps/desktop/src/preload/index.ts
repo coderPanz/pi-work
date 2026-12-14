@@ -48,6 +48,7 @@ const subapps: SubappHostBridge = Object.freeze({
   closeActiveUi: async () => await ipcRenderer.invoke("pi:subapps:close-active-ui"),
   reloadUi: async installationId => await ipcRenderer.invoke("pi:subapps:reload-ui", installationId),
   setWorkspaceSidebarCollapsed: async collapsed => await ipcRenderer.invoke("pi:subapps:set-sidebar-collapsed", collapsed),
+  setWorkspaceBrowserVisible: async (installationId, visible) => await ipcRenderer.invoke("pi:subapps:set-browser-visible", installationId, visible),
   disableInstallation: async installationId => await ipcRenderer.invoke("pi:subapps:disable", installationId),
   enableInstallation: async installationId => await ipcRenderer.invoke("pi:subapps:enable", installationId),
   uninstallInstallation: async installationId => await ipcRenderer.invoke("pi:subapps:uninstall", installationId),
@@ -66,10 +67,19 @@ const subapps: SubappHostBridge = Object.freeze({
     ipcRenderer.on("pi:subapps:ui-closed", handler)
     return () => ipcRenderer.removeListener("pi:subapps:ui-closed", handler)
   },
+  onBrowserOpen: listener => {
+    const handler = (_event: IpcRendererEvent, request: unknown): void => {
+      if (typeof request !== "object" || request === null) return
+      const value = request as { installationId?: unknown; url?: unknown }
+      if (typeof value.installationId === "string" && typeof value.url === "string") listener({ installationId: value.installationId, url: value.url })
+    }
+    ipcRenderer.on("pi:subapps:browser-open", handler)
+    return () => ipcRenderer.removeListener("pi:subapps:browser-open", handler)
+  },
 })
 
 const browser: BrowserHostBridge = Object.freeze({
-  open: async url => await ipcRenderer.invoke("pi:browser:open", url),
+  open: async (url, installationId) => await ipcRenderer.invoke("pi:browser:open", { url, installationId }),
   navigate: async url => await ipcRenderer.invoke("pi:browser:navigate", url),
   back: async () => await ipcRenderer.invoke("pi:browser:back"),
   forward: async () => await ipcRenderer.invoke("pi:browser:forward"),

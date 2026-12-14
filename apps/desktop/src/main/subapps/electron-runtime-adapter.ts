@@ -12,7 +12,7 @@ import type { SubappToolRpc, SubappToolRpcResponse } from "./extension-proxy.ts"
 import type { SubappRuntimeFactory, SubappRuntimeHandle } from "./runtime-manager.ts"
 import { SubappPackageError } from "./package-store.ts"
 import { isServiceJson, matchesServiceSchema } from "./service-schema.ts"
-import { SubappSdkBrokerDispatcher } from "./sdk-dispatcher.ts"
+import { SubappSdkBrokerDispatcher, subappBrowserUrl } from "./sdk-dispatcher.ts"
 import { StorageDeniedError, StorageQuotaError } from "./storage-broker.ts"
 import { SubappResourceQuotaError } from "./job-resource-governor.ts"
 import { diagnosticMismatch } from "./diagnostic-assertions.ts"
@@ -228,6 +228,12 @@ export const runSubappRuntimeDiagnostic = async (input: { host: BrowserWindow; p
     runtime = new ElectronSubappRuntime({
       host: input.host, preload: input.preload, installation, packageRoot: input.directory,
       dispatcher: { async dispatch(request) {
+        if (request.request.operation === "browser.open") {
+          if (request.source !== "ui") { deniedRequests += 1; throw new SubappPackageError("浏览器只能由子应用页面打开。") }
+          try { subappBrowserUrl(request.request.payload["url"]) } catch (error) { deniedRequests += 1; throw error }
+          // 诊断只模拟请求成功，绝不创建浏览器或访问真实网络。
+          return undefined
+        }
         if (request.request.operation === "network.fetch") {
           request.signal?.throwIfAborted()
           const value = request.request.payload["url"]

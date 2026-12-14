@@ -52,6 +52,7 @@ export type SubappHostBridge = {
   readonly reloadUi: (installationId: string) => Promise<void>
   /** Host 侧栏布局变化后，同步可见 Subapp UI 的工作区边界。 */
   readonly setWorkspaceSidebarCollapsed: (collapsed: boolean) => Promise<void>
+  readonly setWorkspaceBrowserVisible: (installationId: string, visible: boolean) => Promise<void>
   readonly disableInstallation: (installationId: string) => Promise<void>
   readonly enableInstallation: (installationId: string) => Promise<boolean>
   readonly uninstallInstallation: (installationId: string) => Promise<boolean>
@@ -63,6 +64,7 @@ export type SubappHostBridge = {
   /** 仅 Host authoring tool 推送安装候选；主窗口无法自行伪造 trusted candidate。 */
   readonly onInstallCandidate: (listener: (candidateId: string) => void) => () => void
   readonly onUiClosed: (listener: (installationId: string) => void) => () => void
+  readonly onBrowserOpen: (listener: (request: { installationId: string; url: string }) => void) => () => void
 }
 
 export type BrowserState = {
@@ -75,7 +77,7 @@ export type BrowserState = {
 }
 
 export type BrowserHostBridge = {
-  readonly open: (url?: string) => Promise<BrowserState>
+  readonly open: (url?: string, installationId?: string) => Promise<BrowserState>
   readonly navigate: (url: string) => Promise<void>
   readonly back: () => Promise<void>
   readonly forward: () => Promise<void>

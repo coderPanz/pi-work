@@ -19,6 +19,15 @@ const maxWorkspaceFileBytes = 1_048_576
 const maxWorkspaceEntries = 5_000
 const maxNetworkRequestsPerInstallation = 8
 const maxRequestsPerInstallation = 64
+
+export function subappBrowserUrl(value: unknown): string {
+  if (typeof value !== "string" || value.length === 0 || value.length > 8192 || value.trim() !== value) throw new SubappPackageError("浏览器网址无效。")
+  let url: URL
+  try { url = new URL(value) } catch { throw new SubappPackageError("请输入完整的 HTTP 或 HTTPS 网址。") }
+  if ((url.protocol !== "http:" && url.protocol !== "https:") || url.username !== "" || url.password !== "") throw new SubappPackageError("浏览器只支持不含凭据的 HTTP 或 HTTPS 网址。")
+  return url.href
+}
+
 /** SDK dispatcher：受权限控制的能力每次按 installation grant 重新授权。 */
 export class SubappSdkBrokerDispatcher implements SubappSdkDispatcher {
   readonly #dataRoot: string
@@ -30,6 +39,7 @@ export class SubappSdkBrokerDispatcher implements SubappSdkDispatcher {
   readonly #auditFile: string
   readonly #aiRun?: (input: { installation: SubappInstallation; sessionName: string; profile: SubappAiProfile; prompt: string; modelId?: string; signal?: AbortSignal; jobId?: string; occurrenceId?: string; onProgress?: (snapshot: ViewSnapshot) => void }) => Promise<{ output: string; textOutput?: string; chargedTokens: number }>
   readonly #aiModels?: (installation: SubappInstallation) => Promise<{ models: readonly { id: string; name: string }[]; modelId?: string }>
+  readonly #browserOpen?: (installation: SubappInstallation, url: string) => void
   readonly #charge?: (input: { installationId: string; jobId?: string; occurrenceId?: string; resource: SubappJobResource; amount: number; consumed?: boolean }) => void
   readonly #jobs?: { scheduler: SubappJobScheduler; canEnqueue: (installationId: string) => Promise<boolean>; canDeliver?: (installationId: string) => Promise<boolean> }
   readonly #onJobRequest?: (jobId: string, occurrenceId: string) => () => void
@@ -37,12 +47,13 @@ export class SubappSdkBrokerDispatcher implements SubappSdkDispatcher {
   #outboxTimer: ReturnType<typeof setInterval> | undefined
   #closing = false
 
-  constructor(dataRoot: string, workspace: { id: string; root: string }, aiRun?: (input: { installation: SubappInstallation; sessionName: string; profile: SubappAiProfile; prompt: string; modelId?: string; signal?: AbortSignal; jobId?: string; occurrenceId?: string; onProgress?: (snapshot: ViewSnapshot) => void }) => Promise<{ output: string; textOutput?: string; chargedTokens: number }>, charge?: (input: { installationId: string; jobId?: string; occurrenceId?: string; resource: SubappJobResource; amount: number; consumed?: boolean }) => void, jobs?: { scheduler: SubappJobScheduler; canEnqueue: (installationId: string) => Promise<boolean>; canDeliver?: (installationId: string) => Promise<boolean> }, onJobRequest?: (jobId: string, occurrenceId: string) => () => void, aiModels?: (installation: SubappInstallation) => Promise<{ models: readonly { id: string; name: string }[]; modelId?: string }>) {
+  constructor(dataRoot: string, workspace: { id: string; root: string }, aiRun?: (input: { installation: SubappInstallation; sessionName: string; profile: SubappAiProfile; prompt: string; modelId?: string; signal?: AbortSignal; jobId?: string; occurrenceId?: string; onProgress?: (snapshot: ViewSnapshot) => void }) => Promise<{ output: string; textOutput?: string; chargedTokens: number }>, charge?: (input: { installationId: string; jobId?: string; occurrenceId?: string; resource: SubappJobResource; amount: number; consumed?: boolean }) => void, jobs?: { scheduler: SubappJobScheduler; canEnqueue: (installationId: string) => Promise<boolean>; canDeliver?: (installationId: string) => Promise<boolean> }, onJobRequest?: (jobId: string, occurrenceId: string) => () => void, aiModels?: (installation: SubappInstallation) => Promise<{ models: readonly { id: string; name: string }[]; modelId?: string }>, browserOpen?: (installation: SubappInstallation, url: string) => void) {
     this.#dataRoot = dataRoot
     this.#workspace = { id: workspace.id, root: path.resolve(workspace.root) }
     this.#auditFile = path.join(path.resolve(dataRoot), "subapps", "audit", "sdk.jsonl")
     this.#aiRun = aiRun
     this.#aiModels = aiModels
+    this.#browserOpen = browserOpen
     this.#charge = charge
     this.#jobs = jobs
     this.#onJobRequest = onJobRequest
@@ -77,6 +88,13 @@ export class SubappSdkBrokerDispatcher implements SubappSdkDispatcher {
   async #dispatch(input: { installation: SubappInstallation; source: "ui" | "service"; request: SubappSdkRequest; uiStorageWritesAllowed?: boolean; jobId?: string; occurrenceId?: string; signal?: AbortSignal; onAiProgress?: (snapshot: ViewSnapshot) => void }): Promise<unknown> {
     input.signal?.throwIfAborted()
     const { installation, request } = input
+    if (request.operation === "browser.open") {
+      if (input.source !== "ui") throw new SubappPackageError("浏览器只能由可见的子应用页面打开。")
+      const url = subappBrowserUrl(request.payload["url"])
+      if (this.#browserOpen === undefined) throw new SubappPackageError("宿主浏览器不可用。")
+      this.#browserOpen(installation, url)
+      return undefined
+    }
     if (request.operation === "jobs.enqueue" || request.operation === "jobs.schedule" || request.operation === "jobs.scheduleRecurring" || request.operation === "jobs.emitEvent" || request.operation === "jobs.get" || request.operation === "jobs.list" || request.operation === "jobs.cancel" || request.operation === "jobs.delete") {
       // Service Job 不能等待自身取消，调用入口限定为本地 UI。
       if (input.source !== "ui") throw new SubappPackageError("Job 管理仅允许本地 Subapp UI 请求。")

@@ -46,7 +46,7 @@ if (!gotLock) {
   let unregisterIpc: (() => void) | undefined // 注销 IPC 回调
   let subappPlatform: SubappPlatform | undefined
   let unregisterSubappIpc: (() => void) | undefined
-  let unregisterBrowser: (() => void) | undefined
+  let browserController: ReturnType<typeof registerBrowser> | undefined
   //  停流程：「停推送 → 结算审批 → 停帧 → 关 Harness」
   let stopping: Promise<void> | undefined
 
@@ -145,8 +145,8 @@ if (!gotLock) {
       unregisterIpc = undefined
       unregisterSubappIpc?.()
       unregisterSubappIpc = undefined
-      unregisterBrowser?.()
-      unregisterBrowser = undefined
+      browserController?.dispose()
+      browserController = undefined
       await subappPlatform?.close()
       subappPlatform = undefined
       await runtime?.close()
@@ -195,7 +195,7 @@ if (!gotLock) {
       await createWindow(async () => {
         const activeRuntime = runtime!
         const activeWindow = mainWindow!
-        unregisterBrowser = registerBrowser({ host: activeWindow, isTrustedSender })
+        browserController = registerBrowser({ host: activeWindow, isTrustedSender, isSubappVisible: installationId => subappPlatform?.isUiVisible(installationId) === true })
         // 生产环境默认拒绝 unsigned package；受信任 key 仅从 Host data dir 读取。
         const publishers = new SubappPublisherRegistry(activeRuntime.info.dataDir)
         const packageTrust = await publishers.activeTrust(app.isPackaged)
@@ -203,6 +203,7 @@ if (!gotLock) {
         subappPlatform = await SubappPlatform.open({
           dataRoot: activeRuntime.info.dataDir,
           host: activeWindow,
+          closeSubappBrowser: installationId => browserController?.closeForInstallation(installationId),
           preload: path.join(mainDir, "../preload/subapp.cjs"),
           buildWorker: path.join(mainDir, "../build/subapp-build-worker.mjs"),
           workspaceRoot: activeRuntime.paths.workspace,

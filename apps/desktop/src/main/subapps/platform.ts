@@ -34,7 +34,7 @@ import { SubappPackageTrustStore } from "./package-trust.ts"
 /** 子应用只占据右侧 Agent 工作区；尺寸与 renderer 侧栏状态保持一致。 */
 const compactSidebarWidth = 64
 const expandedSidebarWidth = 264
-const subappWorkspaceBounds = (window: BrowserWindow, sidebarCollapsed: boolean): { x: number; y: number; width: number; height: number } => {
+const subappWorkspaceBounds = (window: BrowserWindow, sidebarCollapsed: boolean, browserVisible = false): { x: number; y: number; width: number; height: number } => {
   const { width, height } = window.getContentBounds()
   const x = sidebarCollapsed ? compactSidebarWidth : expandedSidebarWidth
   const y = 0
@@ -42,7 +42,7 @@ const subappWorkspaceBounds = (window: BrowserWindow, sidebarCollapsed: boolean)
   return {
     x: x + inset,
     y: y + inset,
-    width: Math.max(1, width - x - inset * 2),
+    width: Math.max(1, (browserVisible ? Math.floor((width - x) / 2) : width - x) - inset * 2),
     height: Math.max(1, height - y - inset * 2),
   }
 }
@@ -65,6 +65,7 @@ export class SubappPlatform {
   readonly aiSessions: SubappAiSessionManager
   readonly #extensions: SubappExtensionRegistry
   readonly #host: BrowserWindow
+  readonly #closeSubappBrowser?: (installationId: string) => void
   readonly #preload: string
   readonly #hostVersion: string
   readonly #dataRoot: string
@@ -78,6 +79,7 @@ export class SubappPlatform {
   #uiGeneration = 0
   #uiOperation: Promise<void> = Promise.resolve()
   #sidebarCollapsed = false
+  #browserInstallationId: string | undefined
   #resizeListener: (() => void) | undefined
   readonly #uninstalling = new Set<string>()
   readonly #installationOperations = new Map<string, Promise<void>>()
@@ -85,8 +87,9 @@ export class SubappPlatform {
   #closing = false
   #restoring = false
 
-  private constructor(input: { host: BrowserWindow; preload: string; hostVersion: string; dataRoot: string; buildWorker: string; aiRunnerConfigured: () => boolean; aiModels: SubappAiModels; prepareLocalBuild?: () => Promise<{ sign: (hash: string) => SubappPackageSignature; trust: SubappPackageTrustStore }>; rotateLocalSigning?: () => Promise<void>; loadPackageTrust: () => Promise<SubappPackageTrustStore>; installations: SubappInstallationStore; runtimes: SubappRuntimeManager; builder: SubappPackageBuilder; candidates: SubappInstallCandidateStore; installer: SubappInstaller; sdk: SubappSdkBrokerDispatcher; aiSessions: SubappAiSessionManager; extensions: SubappExtensionRegistry; jobs: SubappJobScheduler; jobResources: SubappJobResourceGovernor; diagnostics: SubappDiagnostics; migrations: SubappStorageMigrations }) {
+  private constructor(input: { host: BrowserWindow; closeSubappBrowser?: (installationId: string) => void; preload: string; hostVersion: string; dataRoot: string; buildWorker: string; aiRunnerConfigured: () => boolean; aiModels: SubappAiModels; prepareLocalBuild?: () => Promise<{ sign: (hash: string) => SubappPackageSignature; trust: SubappPackageTrustStore }>; rotateLocalSigning?: () => Promise<void>; loadPackageTrust: () => Promise<SubappPackageTrustStore>; installations: SubappInstallationStore; runtimes: SubappRuntimeManager; builder: SubappPackageBuilder; candidates: SubappInstallCandidateStore; installer: SubappInstaller; sdk: SubappSdkBrokerDispatcher; aiSessions: SubappAiSessionManager; extensions: SubappExtensionRegistry; jobs: SubappJobScheduler; jobResources: SubappJobResourceGovernor; diagnostics: SubappDiagnostics; migrations: SubappStorageMigrations }) {
     this.#host = input.host
+    this.#closeSubappBrowser = input.closeSubappBrowser
     this.#preload = input.preload
     this.#hostVersion = input.hostVersion
     this.#dataRoot = input.dataRoot
@@ -111,14 +114,14 @@ export class SubappPlatform {
     this.#storageUpgrade = new SubappStorageUpgrade(input.dataRoot, input.migrations)
     this.#resizeListener = () => {
       if (this.#visibleInstallationId === undefined) return
-      void this.runtimes.resizeUi(this.#visibleInstallationId, subappWorkspaceBounds(this.#host, this.#sidebarCollapsed)).catch(error => {
+      void this.runtimes.resizeUi(this.#visibleInstallationId, subappWorkspaceBounds(this.#host, this.#sidebarCollapsed, this.#browserInstallationId === this.#visibleInstallationId)).catch(error => {
         console.error("[subapp] 调整工作区尺寸失败", error)
       })
     }
     this.#host.on("resize", this.#resizeListener)
   }
 
-  static async open(input: { dataRoot: string; host: BrowserWindow; preload: string; buildWorker: string; workspaceRoot: string; model?: ModelRef; defaultModel?: () => ModelRef | undefined; models?: Models | (() => Models); registry?: Registry<ToolRegistration>; hostVersion?: string; packageTrust?: SubappPackageTrustStore; loadPackageTrust?: () => Promise<SubappPackageTrustStore>; prepareLocalBuild?: () => Promise<{ sign: (hash: string) => SubappPackageSignature; trust: SubappPackageTrustStore }>; rotateLocalSigning?: () => Promise<void> }): Promise<SubappPlatform> {
+  static async open(input: { dataRoot: string; host: BrowserWindow; closeSubappBrowser?: (installationId: string) => void; preload: string; buildWorker: string; workspaceRoot: string; model?: ModelRef; defaultModel?: () => ModelRef | undefined; models?: Models | (() => Models); registry?: Registry<ToolRegistration>; hostVersion?: string; packageTrust?: SubappPackageTrustStore; loadPackageTrust?: () => Promise<SubappPackageTrustStore>; prepareLocalBuild?: () => Promise<{ sign: (hash: string) => SubappPackageSignature; trust: SubappPackageTrustStore }>; rotateLocalSigning?: () => Promise<void> }): Promise<SubappPlatform> {
     configureSubappSharedChat(path.join(path.dirname(input.buildWorker), "shared-chat"))
     installSubappProtocol()
     const installations = new SubappInstallationStore(input.dataRoot)
@@ -211,7 +214,10 @@ export class SubappPlatform {
         const installation = await installations.get(installationId)
         return !self.#restoring && installation?.state === "ready" && installation.upgrade === undefined && installation.recovery === undefined && runtimes.status(installationId)?.service === "ready" && installation.grant.capabilities.includes("jobs.manage") && installation.grant.capabilities.includes("storage.records")
       },
-    }, (jobId, occurrenceId) => jobResources.beginJobRequest(jobId, occurrenceId), async installation => await aiModels.list(installation.installationId))
+    }, (jobId, occurrenceId) => jobResources.beginJobRequest(jobId, occurrenceId), async installation => await aiModels.list(installation.installationId), (installation, url) => {
+      if (!self.isUiVisible(installation.installationId)) throw new SubappPackageError("只有当前可见的子应用可以打开浏览器。")
+      self.#host.webContents.send("pi:subapps:browser-open", { installationId: installation.installationId, url })
+    })
     const onUiClose = { current: undefined as ((installationId: string) => void) | undefined }
     const runtimes: SubappRuntimeManager = new SubappRuntimeManager({
       installations,
@@ -242,6 +248,7 @@ export class SubappPlatform {
     const candidates = new SubappInstallCandidateStore()
     const self = new SubappPlatform({
       host: input.host,
+      closeSubappBrowser: input.closeSubappBrowser,
       preload: input.preload,
       hostVersion: input.hostVersion ?? "0.0.0",
       dataRoot: input.dataRoot,
@@ -463,6 +470,9 @@ export class SubappPlatform {
   async setAiModel(installationId: string, modelId: string | undefined): Promise<SubappInstallation> {
     return await this.#withInstallationOperation(installationId, async () => await this.#aiModels.set(installationId, modelId))
   }
+  isUiVisible(installationId: string): boolean {
+    return !this.#closing && !this.#host.isDestroyed() && this.#visibleInstallationId === installationId && this.#requestedInstallationId === installationId
+  }
   async openUi(installationId: string): Promise<void> {
     const generation = ++this.#uiGeneration
     this.#requestedInstallationId = installationId
@@ -471,10 +481,11 @@ export class SubappPlatform {
       if (generation !== this.#uiGeneration) return
       const previous = this.#visibleInstallationId
       if (previous !== undefined && previous !== installationId) {
+        this.#closeSubappBrowser?.(previous)
         this.runtimes.hideUi(previous)
         this.#visibleInstallationId = undefined
       }
-      await this.runtimes.showUi(installationId, subappWorkspaceBounds(this.#host, this.#sidebarCollapsed), () => !this.#crashedInstallations.has(installationId))
+      await this.runtimes.showUi(installationId, subappWorkspaceBounds(this.#host, this.#sidebarCollapsed, this.#browserInstallationId === installationId), () => !this.#crashedInstallations.has(installationId))
       if (generation !== this.#uiGeneration) {
         this.runtimes.hideUi(installationId)
         return
@@ -489,6 +500,8 @@ export class SubappPlatform {
     await this.runtimes.reloadUi(installationId)
   }
   closeUi(installationId: string): void {
+    this.#closeSubappBrowser?.(installationId)
+    if (this.#browserInstallationId === installationId) this.#browserInstallationId = undefined
     if (this.#requestedInstallationId === installationId) {
       this.#uiGeneration += 1
       this.#requestedInstallationId = undefined
@@ -506,7 +519,13 @@ export class SubappPlatform {
   async setWorkspaceSidebarCollapsed(collapsed: boolean): Promise<void> {
     this.#sidebarCollapsed = collapsed
     if (this.#visibleInstallationId === undefined) return
-    await this.runtimes.resizeUi(this.#visibleInstallationId, subappWorkspaceBounds(this.#host, collapsed))
+    await this.runtimes.resizeUi(this.#visibleInstallationId, subappWorkspaceBounds(this.#host, collapsed, this.#browserInstallationId === this.#visibleInstallationId))
+  }
+
+  async setWorkspaceBrowserVisible(installationId: string, visible: boolean): Promise<void> {
+    if (this.#visibleInstallationId !== installationId) return
+    this.#browserInstallationId = visible ? installationId : undefined
+    await this.runtimes.resizeUi(installationId, subappWorkspaceBounds(this.#host, this.#sidebarCollapsed, visible))
   }
 
   /** 主窗口管理动作；停掉 UI / Service 并撤销运行时 Tool proxy，保留 installation 以便用户后续显式启用。 */
@@ -544,6 +563,9 @@ export class SubappPlatform {
       const isolatedSession = session.fromPartition(`persist:subapp-${installationId}`)
       await isolatedSession.clearStorageData()
       await isolatedSession.clearCache()
+      const browserSession = session.fromPartition(`persist:subapp-browser-${installationId}`)
+      await browserSession.clearStorageData()
+      await browserSession.clearCache()
       const serviceSession = session.fromPartition(`subapp-rpc-${installationId}`)
       await serviceSession.clearStorageData()
       await serviceSession.clearCache()

@@ -98,7 +98,7 @@ ipcRenderer.on("pi-subapp:theme", (_event, value: unknown) => {
   for (const listener of themeListeners) listener(value)
 })
 
-const features = new Set(["storage.kv", "storage.kv.delete", "storage.transaction", "storage.transactionAndEmit", "storage.transaction.callback", "storage.transaction.callback.query", "storage.transaction.callback.emit", "storage.records", "storage.records.get", "storage.records.query", "storage.records.query.numeric-range", "storage.records.batch", "storage.records.conditionalBatch", "storage.records.transaction", "storage.records.transactionAndEmit", "storage.records.models", "storage.records.models.indexes", "storage.blobs", "workspace", "network.fetch", "system.lifecycle", "system.theme", "tools", "jobs", "jobs.manage", "jobs.schedule", "jobs.scheduleRecurring", "jobs.emitEvent", "jobs.idempotency", "jobs.list", "jobs.delete", "ai.run", "ai.run.outputSchema", "ai.models", "ai.run.modelId", "service.call", "service.call.aiProgress", "service.call.aiLong"])
+const features = new Set(["storage.kv", "storage.kv.delete", "storage.transaction", "storage.transactionAndEmit", "storage.transaction.callback", "storage.transaction.callback.query", "storage.transaction.callback.emit", "storage.records", "storage.records.get", "storage.records.query", "storage.records.query.numeric-range", "storage.records.batch", "storage.records.conditionalBatch", "storage.records.transaction", "storage.records.transactionAndEmit", "storage.records.models", "storage.records.models.indexes", "storage.blobs", "workspace", "network.fetch", "browser.open", "system.lifecycle", "system.theme", "tools", "jobs", "jobs.manage", "jobs.schedule", "jobs.scheduleRecurring", "jobs.emitEvent", "jobs.idempotency", "jobs.list", "jobs.delete", "ai.run", "ai.run.outputSchema", "ai.models", "ai.run.modelId", "service.call", "service.call.aiProgress", "service.call.aiLong"])
 let nextServiceCall = 0
 const api = Object.freeze({
   apiVersion: 1,
@@ -137,6 +137,7 @@ const api = Object.freeze({
     onTheme: (listener: (theme: "light" | "dark") => void): (() => void) => { themeListeners.add(listener); return () => themeListeners.delete(listener) },
   }),
   network: Object.freeze({ fetch: async (url: string, method = "GET"): Promise<unknown> => await invoke("network.fetch", { url, method }) }),
+  browser: Object.freeze({ open: async (url: string): Promise<void> => await invoke("browser.open", { url }) }),
   ai: Object.freeze({
     models: async (): Promise<{ models: readonly { id: string; name: string }[]; modelId?: string }> => await invoke("ai.models", {}),
     run: async (sessionName: string, profile: string, prompt: string, options?: { outputSchema?: Record<string, unknown>; modelId?: string }): Promise<{ output: string }> => await invoke("ai.run", { sessionName, profile, prompt, ...(options?.outputSchema === undefined ? {} : { outputSchema: options.outputSchema }), ...(options?.modelId === undefined ? {} : { modelId: options.modelId }) }),

@@ -4,13 +4,11 @@ import type { BrowserState } from "@pi/shared-types"
 const channels = ["open", "navigate", "back", "forward", "reload", "set-bounds", "close"] as const
 
 /** 网页不加载 preload，也不与主窗口或子应用共享登录会话。 */
-export function registerBrowser(input: { host: BrowserWindow; isTrustedSender: (event: IpcMainInvokeEvent) => boolean }): () => void {
-  const browserSession = session.fromPartition("persist:browser")
-  browserSession.setPermissionRequestHandler((_contents, _permission, callback) => callback(false))
-  browserSession.setPermissionCheckHandler(() => false)
+export function registerBrowser(input: { host: BrowserWindow; isTrustedSender: (event: IpcMainInvokeEvent) => boolean; isSubappVisible: (installationId: string) => boolean }): { dispose: () => void; closeForInstallation: (installationId: string) => void } {
   const preventDownload = (event: Electron.Event): void => event.preventDefault()
-  browserSession.on("will-download", preventDownload)
   let view: WebContentsView | undefined
+  let viewOwner: string | undefined
+  let browserSession: Electron.Session | undefined
   let requestedUrl = ""
   let error: string | undefined
 
@@ -34,10 +32,17 @@ export function registerBrowser(input: { host: BrowserWindow; isTrustedSender: (
     publish()
     void view.webContents.loadURL(url).catch(() => {})
   }
-  const createView = (): WebContentsView => {
-    if (view !== undefined && !view.webContents.isDestroyed()) return view
-    const created = new WebContentsView({ webPreferences: { partition: "persist:browser", sandbox: true, contextIsolation: true, nodeIntegration: false, webSecurity: true } })
+  const createView = (installationId?: string): WebContentsView => {
+    if (view !== undefined && !view.webContents.isDestroyed() && viewOwner === installationId) return view
+    close()
+    const partition = installationId === undefined ? "persist:browser" : `persist:subapp-browser-${installationId}`
+    browserSession = session.fromPartition(partition)
+    browserSession.setPermissionRequestHandler((_contents, _permission, callback) => callback(false))
+    browserSession.setPermissionCheckHandler(() => false)
+    browserSession.on("will-download", preventDownload)
+    const created = new WebContentsView({ webPreferences: { partition, sandbox: true, contextIsolation: true, nodeIntegration: false, webSecurity: true } })
     view = created
+    viewOwner = installationId
     created.setBounds({ x: 0, y: 0, width: 0, height: 0 })
     input.host.contentView.addChildView(created)
     const contents = created.webContents
@@ -71,6 +76,9 @@ export function registerBrowser(input: { host: BrowserWindow; isTrustedSender: (
     }
     requestedUrl = ""
     error = undefined
+    viewOwner = undefined
+    browserSession?.removeListener("will-download", preventDownload)
+    browserSession = undefined
   }
 
   const register = (name: typeof channels[number], handler: (arg: unknown) => unknown): void => {
@@ -79,10 +87,14 @@ export function registerBrowser(input: { host: BrowserWindow; isTrustedSender: (
       return handler(arg)
     })
   }
-  register("open", (url?: unknown) => {
+  register("open", (request?: unknown) => {
+    const value = typeof request === "object" && request !== null ? request as { url?: unknown; installationId?: unknown } : { url: request }
+    const { url, installationId } = value
     if (url !== undefined && typeof url !== "string") throw new Error("网址无效。")
+    if (installationId !== undefined && (typeof installationId !== "string" || !/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/.test(installationId))) throw new Error("浏览器应用身份无效。")
+    if (installationId !== undefined && !input.isSubappVisible(installationId)) throw new Error("子应用已关闭，无法打开浏览器。")
     if (url !== undefined) browserUrl(url)
-    createView()
+    createView(installationId)
     if (url !== undefined) navigate(url)
     return state()
   })
@@ -106,7 +118,10 @@ export function registerBrowser(input: { host: BrowserWindow; isTrustedSender: (
     view.setBounds({ x, y, width: Math.max(0, Math.min(hostBounds.width - x, Math.round(value.width as number))), height: Math.max(0, Math.min(hostBounds.height - y, Math.round(value.height as number))) })
   })
   register("close", close)
-  return () => { for (const name of channels) ipcMain.removeHandler(`pi:browser:${name}`); close(); browserSession.removeListener("will-download", preventDownload) }
+  return {
+    dispose: () => { for (const name of channels) ipcMain.removeHandler(`pi:browser:${name}`); close() },
+    closeForInstallation: installationId => { if (viewOwner === installationId) close() },
+  }
 }
 
 function isBrowserUrl(value: string): boolean {

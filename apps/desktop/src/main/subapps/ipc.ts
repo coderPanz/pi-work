@@ -16,6 +16,7 @@ const closeUiChannel = "pi:subapps:close-ui"
 const closeActiveUiChannel = "pi:subapps:close-active-ui"
 const reloadUiChannel = "pi:subapps:reload-ui"
 const setSidebarCollapsedChannel = "pi:subapps:set-sidebar-collapsed"
+const setBrowserVisibleChannel = "pi:subapps:set-browser-visible"
 const disableChannel = "pi:subapps:disable"
 const enableChannel = "pi:subapps:enable"
 const uninstallChannel = "pi:subapps:uninstall"
@@ -103,6 +104,10 @@ export const registerSubappInstallIpc = (input: {
     if (!input.isTrustedSender(event) || typeof collapsed !== "boolean") throw new Error("无效的 Host 侧栏布局请求。")
     return input.platform.setWorkspaceSidebarCollapsed(collapsed)
   })
+  ipcMain.handle(setBrowserVisibleChannel, (event, installationId: unknown, visible: unknown) => {
+    if (!input.isTrustedSender(event) || typeof installationId !== "string" || typeof visible !== "boolean") throw new Error("无效的浏览器布局请求。")
+    return input.platform.setWorkspaceBrowserVisible(installationId, visible)
+  })
   ipcMain.handle(disableChannel, async (event, installationId: unknown) => {
     if (!input.isTrustedSender(event) || typeof installationId !== "string") throw new Error("无效的 Subapp 停用请求。")
     await input.platform.disableInstallation(installationId)
@@ -184,6 +189,7 @@ export const registerSubappInstallIpc = (input: {
     ipcMain.removeHandler(closeActiveUiChannel)
     ipcMain.removeHandler(reloadUiChannel)
     ipcMain.removeHandler(setSidebarCollapsedChannel)
+    ipcMain.removeHandler(setBrowserVisibleChannel)
     ipcMain.removeHandler(disableChannel)
     ipcMain.removeHandler(enableChannel)
     ipcMain.removeHandler(uninstallChannel)

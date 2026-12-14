@@ -52,6 +52,19 @@ export function App() {
   const browser = useBrowser(setError)
   const openWorkshop = (): void => { browser.close(); subapps.openWorkshop() }
   const openSubapp = (installation: SubappInstallation): void => { browser.close(); subapps.openApp(installation) }
+  useEffect(() => window.pi?.subapps.onBrowserOpen(request => {
+    if (!subapps.workshopOpen && subapps.activeId === request.installationId) browser.show(request.url, request.installationId)
+  }), [browser.show, subapps.activeId, subapps.workshopOpen])
+  useEffect(() => {
+    if (browser.installationId !== undefined && browser.installationId !== subapps.activeId) browser.close()
+  }, [browser.close, browser.installationId, subapps.activeId])
+  useEffect(() => {
+    const installationId = subapps.activeId
+    if (installationId === undefined) return
+    const visible = browser.open && browser.installationId === installationId
+    void window.pi?.subapps.setWorkspaceBrowserVisible(installationId, visible).catch(() => {})
+    return () => { void window.pi?.subapps.setWorkspaceBrowserVisible(installationId, false).catch(() => {}) }
+  }, [browser.open, browser.installationId, subapps.activeId])
   useEffect(() => {
     localStorage.setItem("pi.sidebar.collapsed", String(sidebarCollapsed))
     void window.pi?.subapps.setWorkspaceSidebarCollapsed(sidebarCollapsed).catch(() => {})
@@ -471,7 +484,7 @@ export function App() {
           />
           </>}
         </section>
-        {browser.open && !subapps.workshopOpen && subapps.activeId === undefined ? <BrowserPanel
+        {browser.open && !subapps.workshopOpen && (browser.installationId === undefined ? subapps.activeId === undefined : browser.installationId === subapps.activeId) ? <BrowserPanel
           state={browser.state}
           suspended={settingsOpen || subapps.installCandidateId !== null}
           onNavigate={browser.navigate}
