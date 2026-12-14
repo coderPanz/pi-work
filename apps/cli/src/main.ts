@@ -34,6 +34,7 @@ import {
   workspacePaths,
 } from "@pi/core"
 import { createCodingExtension } from "@pi/ext-coding"
+import { createKnowledgeExtension } from "@pi/ext-kb"
 
 import { CliEventQueue, createTerminalApprover, formatApprovalPrompt, parseApprovalAnswer } from "./approvals.ts"
 import type { PendingApproval } from "./approvals.ts"
@@ -81,6 +82,7 @@ async function main(argv: readonly string[]): Promise<number> {
         workspace: paths.workspace,
         approve: createTerminalApprover({ queue: events, interactive }),
       }),
+      ...(args.memory ? [] : [createKnowledgeExtension({ root: path.join(paths.root, "knowledge"), workspace: paths.workspace })]),
     ],
   })
 

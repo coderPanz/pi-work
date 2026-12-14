@@ -130,3 +130,5 @@ export type {
   SubappUpgradeConfirmation,
   SubappRuntimeStatus,
 } from "./subapps.ts"
+
+export type { KnowledgeItem, KnowledgeSearchItem, KnowledgeCitation, KnowledgeDocument, KnowledgeFolder } from "./knowledge.ts"

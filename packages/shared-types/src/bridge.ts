@@ -89,6 +89,8 @@ export type BrowserHostBridge = {
 
 export type PiBridge = {
   readonly invoke: BridgeInvoke
+  /** 主窗口的知识库编辑状态，用于关闭窗口时防止丢失修改。 */
+  readonly setKnowledgeDirty: (dirty: boolean) => void
   readonly subscribe: BridgeSubscribe
   readonly subapps: SubappHostBridge
   readonly browser: BrowserHostBridge

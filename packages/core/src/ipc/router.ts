@@ -53,6 +53,16 @@ export type IpcRouterOptions = {
   readonly workspace?: string
   /** 打开文件的实际动作（Electron 里是 `shell.openPath`）。core 不依赖 electron。 */
   readonly openFile?: (path: string) => Promise<void>
+  /** 本地知识库操作，具体存储由桌面宿主提供。 */
+  readonly knowledge?: {
+    list: (offset: number) => Promise<IpcResponse<"knowledge.list">>
+    search: (query: string) => Promise<IpcResponse<"knowledge.search">>
+    saveDocument: (input: IpcRequest<"knowledge.saveDocument">) => Promise<IpcResponse<"knowledge.saveDocument">>
+    deleteDocument: (id: string, revision: string) => Promise<void>
+    folders: () => Promise<IpcResponse<"knowledge.folders">>
+    createFolder: (name: string) => Promise<IpcResponse<"knowledge.createFolder">>
+    read: (kind: "source" | "wiki" | "document", id: string, hash?: string) => Promise<IpcResponse<"knowledge.read">>
+  }
   /** 写剪贴板的实际动作（Electron 里是 `clipboard.writeText`）。 */
   readonly copyText?: (text: string) => void
 }
@@ -69,6 +79,7 @@ export class IpcRouter {
   readonly #workspace: string | undefined
   readonly #openFile: IpcRouterOptions["openFile"]
   readonly #copyText: IpcRouterOptions["copyText"]
+  readonly #knowledge: IpcRouterOptions["knowledge"]
   #restarting: Promise<void> | undefined
 
   constructor(options: IpcRouterOptions) {
@@ -83,6 +94,7 @@ export class IpcRouter {
     this.#workspace = options.workspace
     this.#openFile = options.openFile
     this.#copyText = options.copyText
+    this.#knowledge = options.knowledge
   }
 
   /** 处理渲染进程发过来的命令 */
@@ -118,6 +130,43 @@ export class IpcRouter {
       this.#host?.assertAvailable()
     }
     switch (channel) {
+      case "knowledge.list": {
+        if (this.#knowledge === undefined) throw new IpcError("UNKNOWN", "当前运行模式不支持知识库。")
+        return await this.#knowledge.list(optionalInteger(input, "offset", 0) ?? 0) as IpcResponse<K>
+      }
+      case "knowledge.search": {
+        if (this.#knowledge === undefined) throw new IpcError("UNKNOWN", "当前运行模式不支持知识库。")
+        return await this.#knowledge.search(requiredText(input, "query")) as IpcResponse<K>
+      }
+      case "knowledge.read": {
+        if (this.#knowledge === undefined) throw new IpcError("UNKNOWN", "当前运行模式不支持知识库。")
+        const kind = requiredText(input, "kind")
+        if (kind !== "source" && kind !== "wiki" && kind !== "document") throw new IpcError("INVALID_ARGUMENT", "无效的知识类型。")
+        return await this.#knowledge.read(kind, requiredText(input, "id"), optionalText(input, "hash")) as IpcResponse<K>
+      }
+
+      case "knowledge.saveDocument": {
+        if (this.#knowledge === undefined) throw new IpcError("UNKNOWN", "当前运行模式不支持知识库。")
+        const id = optionalText(input, "id")
+        const revision = optionalText(input, "revision")
+        const folderId = input["folderId"]
+        if (folderId !== undefined && folderId !== null && typeof folderId !== "string") throw new IpcError("INVALID_ARGUMENT", "无效的文件夹。")
+        return await this.#knowledge.saveDocument({ title: requiredText(input, "title"), content: requiredText(input, "content"), ...(id === undefined ? {} : { id }), ...(revision === undefined ? {} : { revision }), ...(folderId === undefined ? {} : { folderId }) }) as IpcResponse<K>
+      }
+      case "knowledge.folders": {
+        if (this.#knowledge === undefined) throw new IpcError("UNKNOWN", "当前运行模式不支持知识库。")
+        return await this.#knowledge.folders() as IpcResponse<K>
+      }
+      case "knowledge.createFolder": {
+        if (this.#knowledge === undefined) throw new IpcError("UNKNOWN", "当前运行模式不支持知识库。")
+        return await this.#knowledge.createFolder(requiredText(input, "name")) as IpcResponse<K>
+      }
+      case "knowledge.deleteDocument": {
+        if (this.#knowledge === undefined) throw new IpcError("UNKNOWN", "当前运行模式不支持知识库。")
+        await this.#knowledge.deleteDocument(requiredText(input, "id"), requiredText(input, "revision"))
+        return {} as IpcResponse<K>
+      }
+
       // 获取宿主信息
       case "app.info":
         return this.#info as IpcResponse<K>

@@ -6,11 +6,11 @@ Pi Agent Desktop 的**本机能力扩展集合**。扩展把工具、任务（Ta
 | 包 | 状态 | 职责 |
 |---|---|---|
 | [`@pi/ext-coding`](./coding/) | ✅ 已接入 | 本机文件与 shell 工具、工作区路径边界、三档审批 |
-| [`@pi/ext-kb`](./kb/) | 🚧 占位 | 本地知识库：规划 `kb_search`、`kb_read`、`kb_ingest`、`kb_lint` |
+| [`@pi/ext-kb`](./kb/) | ✅ 已接入 | 本地文档、原文快照、Wiki、引用和词法检索 |
 | [`@pi/ext-toolsmith`](./toolsmith/) | 🚧 占位 | 工具自举：生成、校验、试跑、人工确认安装与热替换 |
 | [`@pi/ext-smartui`](./smartui/) | 🚧 占位 | 模型生成的界面；先实现 DSL 白名单校验，再实现渲染 |
 
-目前只有 `coding` 会被 CLI 与桌面运行时实际注册；其余包只有包入口及设计约束，不能当作已实现的功能使用。
+`coding` 和 `kb` 已被 CLI 与桌面运行时注册；`toolsmith`、`smartui` 仍是占位。内存模式不注册知识库，避免写入本地资料。
 
 ## 装配方式
 
@@ -66,6 +66,12 @@ const registry = createPiRegistry({
 | `deny` | 抹盘、根目录/家目录破坏性删除、关机重启、fork 炸弹等 | 不执行，并把拒绝说明返回给模型 |
 
 `approve` 可省略；省略时所有 `ask` 调用都按拒绝处理。默认审批超时为 120 秒，可用 `approvalTimeoutMs` 覆盖。
+
+## `@pi/ext-kb`
+
+主对话可通过 `kb_ingest` 导入工作区内不超过 1 MiB 的 UTF-8 文本，经 `kb_read` 读取后由模型整理，使用 `kb_write_page` 保存引用原文版本的 Markdown Wiki。`kb_list`、`kb_search` 和 `kb_lint` 分别列出、词法检索、检查死链和失效引用；`kb_forget` 移除当前资料但保留历史快照，相关 Wiki 仍可能被检索到。资料变更需重新导入，引用旧版本的页面会标记过期。搜索支持中文子串，不是语义搜索；超过扫描或结果上限会返回截断标志。
+
+知识库存放在数据根的 `knowledge/`，原文内容按 hash 保存，来源记录维护当前与历史版本。Wiki 正文可能有错误，引用只能帮助追溯，不能保证结论真实。桌面侧栏提供用户文档的创建、编辑、删除、预览、搜索和单层文件夹，支持导入 UTF-8 Markdown 或文本文件，用户文档可供 Agent 查询；此版本没有批量导入、后台导入任务或 SubApp 访问接口，也不支持 PDF 等二进制文档。
 
 ## 开发约定
 

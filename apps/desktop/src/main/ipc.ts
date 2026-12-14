@@ -11,6 +11,13 @@ import type { DesktopRuntime } from "./runtime.ts"
 
 // 渲染进程调用命令白名单
 const CHANNEL_LIST = [
+  "knowledge.list",
+  "knowledge.search",
+  "knowledge.read",
+  "knowledge.saveDocument",
+  "knowledge.deleteDocument",
+  "knowledge.folders",
+  "knowledge.createFolder",
   "app.info", // 应用与环境信息；
   "app.status", // 宿主状态
   "app.restart", // 宿主失效后重启应用

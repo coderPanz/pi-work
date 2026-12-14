@@ -95,6 +95,7 @@ const browser: BrowserHostBridge = Object.freeze({
 
 const api: PiBridge & { debug: { ping(): string } } = {
   invoke,
+  setKnowledgeDirty: dirty => ipcRenderer.send("pi:knowledge:dirty", dirty),
   subscribe,
   subapps,
   browser,

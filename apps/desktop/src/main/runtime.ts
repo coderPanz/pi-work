@@ -31,6 +31,7 @@ import {
 } from "@pi/core"
 import type { ApprovalContext, ApprovalRequest } from "@pi/ext-coding"
 import { createCodingExtension } from "@pi/ext-coding"
+import { createKnowledgeExtension, KnowledgeStore } from "@pi/ext-kb"
 import type { HostInfo, PushMap, PushChannel, ViewFrame } from "@pi/shared-types"
 
 import { createSafeStorageSecret } from "./secret-store.ts"
@@ -170,6 +171,7 @@ export class DesktopRuntime {
           approve: (request: ApprovalRequest, context: ApprovalContext) => // 审批
             approvalsRef.current?.request(request, context) ?? false,
         }),
+        ...(options.memory === true ? [] : [createKnowledgeExtension({ root: path.join(paths.root, "knowledge"), workspace: paths.workspace })]),
       ],
     })
 
@@ -267,6 +269,8 @@ export class DesktopRuntime {
       model: rootAgent.model,
     }
 
+    // 桌面与 Agent 共用知识库目录，资料内容由知识库存储校验。
+    const knowledge = options.memory === true ? undefined : new KnowledgeStore({ root: path.join(paths.root, "knowledge"), workspace: paths.workspace })
     // 创建路由处理： 用于处理 IPC 请求
     const router = new IpcRouter({
       harness: host.harness,
@@ -278,6 +282,30 @@ export class DesktopRuntime {
       restart: options.restart,
       models: modelRef.current,
       workspace: paths.workspace,
+      ...(knowledge === undefined ? {} : { knowledge: {
+        list: (offset: number) => knowledge.list(offset),
+        search: (query: string) => knowledge.search(query),
+        saveDocument: async input => ({ kind: "document", ...await knowledge.saveDocument(input), stale: false, citations: [] }),
+        deleteDocument: (id, revision) => knowledge.deleteDocument(id, revision),
+        folders: async () => ({ folders: await knowledge.folders() }),
+        createFolder: name => knowledge.createFolder(name),
+        read: async (kind: "source" | "wiki" | "document", id: string, hash?: string) => {
+          if (kind === "source") {
+            const { source, content, hash: version } = await knowledge.readSource(id, hash)
+            return { kind, id, title: source.title, content, sourcePath: source.path, hash: version, updatedAt: source.updatedAt, stale: source.removed || source.hash !== version, citations: [] }
+          }
+          if (kind === "document") return { kind, ...await knowledge.document(id), stale: false, citations: [] }
+          const page = await knowledge.page(id)
+          const citations = await Promise.all(page.citations.map(async citation => {
+            try { const source = await knowledge.source(citation.sourceId); return { ...citation, title: source.title, path: source.path } }
+            catch (error) {
+              if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error
+              return { ...citation, title: "来源已缺失", path: "" }
+            }
+          }))
+          return { kind, id, title: page.title, content: page.content, updatedAt: page.updatedAt, stale: await knowledge.isStale(page.citations), citations }
+        },
+      } }),
       copyText: text => clipboard.writeText(text),
       openFile: async target => {
         // 空字符串表示成功；返回错误信息时抛出去，让界面看到原因。

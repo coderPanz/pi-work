@@ -11,7 +11,7 @@ import { fileURLToPath } from "node:url"
  * - `BrowserWindow`：创建渲染进程和 electron 窗口
  * - `IpcMainInvokeEvent`：ipc 调用事件的工具和类型
  */
-import { app, BrowserWindow, type IpcMainInvokeEvent } from "electron"
+import { app, BrowserWindow, dialog, ipcMain, type IpcMainInvokeEvent } from "electron"
 // 推送通信（通信的一种）
 import type { PushChannel, PushMap } from "@pi/shared-types"
 
@@ -49,6 +49,17 @@ if (!gotLock) {
   let browserController: ReturnType<typeof registerBrowser> | undefined
   //  停流程：「停推送 → 结算审批 → 停帧 → 关 Harness」
   let stopping: Promise<void> | undefined
+  let knowledgeDirty = false
+  ipcMain.on("pi:knowledge:dirty", (event, dirty: unknown) => {
+    if (mainWindow !== undefined && !mainWindow.isDestroyed() && event.sender.id === mainWindow.webContents.id && typeof dirty === "boolean") knowledgeDirty = dirty
+  })
+  const confirmDiscard = (): boolean => {
+    if (!knowledgeDirty || mainWindow === undefined || mainWindow.isDestroyed()) return true
+    const choice = dialog.showMessageBoxSync(mainWindow, { type: "warning", title: "未保存的文档", message: "文档修改尚未保存", detail: "离开后未保存的修改将丢失。", buttons: ["取消", "放弃修改"], defaultId: 0, cancelId: 0, noLink: true })
+    if (choice !== 1) return false
+    knowledgeDirty = false
+    return true
+  }
 
   // 聚焦已有的窗口
   const focusExisting = (): void => {
@@ -125,6 +136,10 @@ if (!gotLock) {
         console.error("[main] 渲染进程加载失败", { code, description, url })
       },
     )
+    created.webContents.on("will-prevent-unload", event => {
+      if (confirmDiscard()) event.preventDefault()
+    })
+
     created.webContents.on("render-process-gone", (_event, details) => {
       console.error("[main] 渲染进程退出", details)
     })
@@ -257,6 +272,7 @@ if (!gotLock) {
   app.on("before-quit", event => {
     if (stopping !== undefined) return
     event.preventDefault()
+    if (!confirmDiscard()) return
     void shutdown()
       .catch((error: unknown) => console.error("[main] 收尾失败", error))
       .finally(() => app.quit())

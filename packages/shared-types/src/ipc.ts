@@ -1,4 +1,5 @@
 import type { ChatImage } from "./images.ts"
+import type { KnowledgeDocument, KnowledgeFolder, KnowledgeItem, KnowledgeSearchItem } from "./knowledge.ts"
 /**
  * IPC ：渲染进程通过该层调用主进程的方法
  */
@@ -12,6 +13,28 @@ import type { InputSubmissionView } from "./submission.ts"
 export type WhenBusy = "steer" | "followUp" | "reject"
 
 export type IpcMap = {
+  "knowledge.list": {
+    readonly request: { readonly offset?: number }
+    readonly response: { readonly items: readonly KnowledgeItem[]; readonly nextOffset: number | null }
+  }
+  "knowledge.search": {
+    readonly request: { readonly query: string }
+    readonly response: { readonly results: readonly KnowledgeSearchItem[]; readonly truncated: boolean }
+  }
+  "knowledge.read": {
+    readonly request: { readonly kind: "source" | "wiki" | "document"; readonly id: string; readonly hash?: string }
+    readonly response: KnowledgeDocument
+  }
+  "knowledge.saveDocument": {
+    readonly request: { readonly id?: string; readonly revision?: string; readonly title: string; readonly content: string; readonly folderId?: string | null }
+    readonly response: KnowledgeDocument
+  }
+  "knowledge.folders": { readonly request: Record<string, never>; readonly response: { readonly folders: readonly KnowledgeFolder[] } }
+  "knowledge.createFolder": { readonly request: { readonly name: string }; readonly response: KnowledgeFolder }
+  "knowledge.deleteDocument": {
+    readonly request: { readonly id: string; readonly revision: string }
+    readonly response: Record<string, never>
+  }
   /** 应用与环境信息；也是「主进程已就绪」的探针。 */
   "app.info": {
     readonly request: Record<string, never>
