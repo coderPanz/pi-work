@@ -197,6 +197,24 @@ details[open] > summary .pi-disclosure { transform: rotate(90deg); }
   to { opacity: 1; filter: blur(0); transform: none; }
 }
 
+/* 只在工具实际执行时扫过文字；不影响等待中或已经结束的结果。 */
+@media (prefers-reduced-motion: no-preference) {
+  @supports (background-clip: text) or (-webkit-background-clip: text) {
+    .pi-tool-shimmer {
+      background-image: linear-gradient(90deg, var(--pi-tertiary) 0%, var(--pi-tertiary) 38%, var(--pi-text) 50%, var(--pi-tertiary) 62%, var(--pi-tertiary) 100%);
+      background-size: 220% 100%;
+      background-clip: text;
+      -webkit-background-clip: text;
+      color: transparent;
+      animation: pi-tool-shimmer 2.6s linear infinite;
+    }
+  }
+}
+@keyframes pi-tool-shimmer {
+  from { background-position: 100% 0; }
+  to { background-position: -100% 0; }
+}
+
 .pi-subapp-pulse { animation: pi-subapp-pulse 2s ease-in-out infinite; }
 @keyframes pi-subapp-pulse {
   50% { opacity: .38; }

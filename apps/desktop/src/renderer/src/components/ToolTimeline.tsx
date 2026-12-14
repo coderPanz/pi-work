@@ -29,11 +29,12 @@ export function ToolTimeline({ tools, onOpenFile, onCopyPath }: {
 }) {
   const commands = tools.every(tool => tool.name === "bash" || tool.name === "powershell")
   const active = tools.some(tool => tool.status === "pending" || tool.status === "running")
+  const executing = tools.some(tool => tool.status === "running")
   return (
     <details open className="group min-w-0" aria-label={commands ? "命令执行过程" : "工具执行过程"}>
       <summary className="flex w-fit cursor-pointer list-none items-center gap-2 rounded-md px-1 py-1 text-[13px] text-secondary hover:text-primary focus-visible:outline-2 focus-visible:outline-offset-2">
         <Icon name="tool" className="size-4 text-tertiary" />
-        <span>{active ? commands ? "正在执行命令" : "正在使用工具" : commands ? "执行的命令" : "执行的操作"}</span>
+        <span className={executing ? "pi-tool-shimmer" : undefined}>{active ? commands ? "正在执行命令" : "正在使用工具" : commands ? "执行的命令" : "执行的操作"}</span>
         <span className="text-[12px] text-tertiary">{tools.length}</span>
         <Icon name="chevron" className="size-3 text-tertiary transition-transform group-open:rotate-90" />
       </summary>
@@ -62,7 +63,7 @@ function ToolTimelineRow({ tool, onOpenFile, onCopyPath }: {
     <div className="min-w-0" data-tool-call-id={tool.id}>
       <button type="button" aria-expanded={open} onClick={() => setOpen(value => !value)} className="flex w-full min-w-0 items-center gap-2.5 rounded-md px-1 py-1.5 text-left text-[13px] text-secondary hover:bg-hover hover:text-primary focus-visible:outline-2 focus-visible:outline-offset-2">
         <Icon name="tool" className="size-3.5 text-tertiary" />
-        <span className={`min-w-0 flex-1 truncate ${command === undefined ? "" : "font-mono text-[12px]"}`} title={title(tool)}>{title(tool)}</span>
+        <span className={`min-w-0 flex-1 truncate ${command === undefined ? "" : "font-mono text-[12px]"}`} title={title(tool)}><span className={tool.status === "running" ? "pi-tool-shimmer" : undefined}>{title(tool)}</span></span>
         <span className="shrink-0 text-[11px] text-tertiary">{STATUS[tool.status]}</span>
         <Icon name="chevron" className={`size-3 text-tertiary transition-transform ${open ? "rotate-90" : ""}`} />
       </button>
