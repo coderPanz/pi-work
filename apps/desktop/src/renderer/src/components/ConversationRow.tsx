@@ -61,14 +61,12 @@ export function ConversationRow({ item, active, deletable, deleteBlockedReason, 
   }
 
   return (
-    <div ref={row} className={`group flex items-start gap-0.5 rounded-lg ${INDENT[depth] ?? INDENT[INDENT.length - 1]} ${active ? "bg-selection" : "hover:bg-hover"}`}>
-      {branch === undefined ? (
-        <span className="w-5 shrink-0" aria-hidden="true" />
-      ) : (
+    <div ref={row} className={`group relative flex items-center rounded-lg ${INDENT[depth] ?? INDENT[INDENT.length - 1]} ${active ? "bg-selection" : "hover:bg-hover"}`}>
+      {branch === undefined ? null : (
         <button
           aria-label={`${branch.collapsed ? "展开" : "折叠"}会话 #${item.id} 的子会话`}
           aria-expanded={!branch.collapsed}
-          className="mt-2.5 flex size-5 shrink-0 items-center justify-center rounded text-tertiary hover:bg-hover hover:text-primary"
+          className="ml-1.5 flex size-5 shrink-0 items-center justify-center rounded text-tertiary hover:bg-hover hover:text-primary"
           onClick={() => actions.toggle(item.id)}
         >
           <Icon name="chevron" className={`size-3 transition-transform ${branch.collapsed ? "" : "rotate-90"}`} />
@@ -77,7 +75,7 @@ export function ConversationRow({ item, active, deletable, deleteBlockedReason, 
 
       {renaming ? (
         <form
-          className="flex min-w-0 flex-1 items-center gap-1.5 py-1.5 pr-2"
+          className="flex min-w-0 flex-1 items-center gap-1.5 px-3 py-1"
           onSubmit={(event) => {
             event.preventDefault()
             commitRename()
@@ -112,31 +110,13 @@ export function ConversationRow({ item, active, deletable, deleteBlockedReason, 
             data-conversation-id={item.id}
             data-depth={depth}
             aria-pressed={active}
-            className={`flex min-w-0 flex-1 items-start gap-2 py-2 pr-1 text-left ${active ? "text-primary" : "text-secondary hover:text-primary"}`}
+            className={`flex min-w-0 flex-1 items-center gap-2 py-1.5 pr-3 text-left group-hover:pr-9 group-focus-within:pr-9 ${branch === undefined ? "pl-3" : "pl-1"} ${menu === undefined ? "" : "pr-9"} ${active ? "text-primary" : "text-secondary hover:text-primary"}`}
             onClick={() => actions.select(item.id)}
           >
-            {/* 图标表示「这一条自己是不是分叉」，子会话由左侧箭头表示 */}
-            <Icon name={item.parent === undefined ? "message" : "branch"} className="mt-0.5 size-3.5 text-tertiary" />
-            <span className="min-w-0 flex-1">
-              {/* 标题（第一条用户消息 / 它的摘要）+ 右侧时间节点 */}
-              <span className="flex items-baseline gap-2">
-                <span className="flex min-w-0 flex-1 items-baseline gap-1">
-                  {item.pinned ? <Icon name="pin" className="size-3 shrink-0 self-center text-accent" /> : null}
-                  <span className={`min-w-0 flex-1 truncate text-[12px] ${active ? "font-semibold" : "font-medium"}`}>
-                    {item.title ?? `会话 #${item.id}`}
-                  </span>
-                </span>
-                {stamp === undefined ? null : (
-                  <span className="shrink-0 text-[11px] text-tertiary tabular-nums">{stamp}</span>
-                )}
-              </span>
-              {item.busy || item.queued > 0 ? (
-                <span className="mt-1 flex flex-wrap items-center gap-1.5 text-[11px] text-secondary">
-                  {item.busy ? <span>忙</span> : null}
-                  {item.queued > 0 ? <span>排队 {item.queued}</span> : null}
-                </span>
-              ) : null}
-            </span>
+            <span className={`min-w-0 flex-1 truncate text-[13px] leading-5 ${active ? "font-medium" : "font-normal"}`}>{item.title ?? `会话 #${item.id}`}</span>
+            {item.pinned ? <Icon name="pin" className="size-3 text-tertiary" /> : null}
+            {item.busy || item.queued > 0 ? <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-tertiary" /> : null}
+            <span className="sr-only">{item.pinned ? "，已置顶" : ""}{item.busy ? "，运行中" : ""}{item.queued > 0 ? `，排队 ${item.queued} 条` : ""}{stamp === undefined ? "" : `，${stamp}`}</span>
           </button>
           {/* 悬停/键盘聚焦时才出现，平时不占视觉份量；菜单打开时保持可见。 */}
           <button
@@ -145,7 +125,7 @@ export function ConversationRow({ item, active, deletable, deleteBlockedReason, 
             aria-haspopup="menu"
             aria-expanded={menu !== undefined}
             data-tooltip="删除 / 置顶 / 重命名"
-            className={`mt-0.5 mr-1 rounded-md p-1.5 text-secondary hover:bg-hover hover:text-primary focus-visible:opacity-100 ${menu === undefined ? "opacity-0 group-hover:opacity-100" : "bg-hover opacity-100"}`}
+            className={`absolute right-1 top-1/2 -translate-y-1/2 rounded-md p-1 text-secondary hover:bg-hover hover:text-primary focus-visible:opacity-100 ${menu === undefined ? "opacity-0 group-hover:opacity-100 group-focus-within:opacity-100" : "bg-hover opacity-100"}`}
             onClick={(event) => {
               if (menu !== undefined) {
                 setMenu(undefined)
@@ -154,7 +134,7 @@ export function ConversationRow({ item, active, deletable, deleteBlockedReason, 
               setMenu(event.currentTarget.getBoundingClientRect())
             }}
           >
-            <Icon name="more" className="size-5" />
+            <Icon name="more" className="size-4" />
           </button>
         </>
       )}
@@ -197,4 +177,4 @@ export function ConversationRow({ item, active, deletable, deleteBlockedReason, 
 }
 
 /** 每层缩进 12px 的固定档位：类名必须是字面量，Tailwind 才扫得到。 */
-const INDENT = ["pl-2", "pl-5", "pl-8", "pl-11", "pl-14", "pl-16"] as const
+const INDENT = ["", "pl-3", "pl-6", "pl-9", "pl-12", "pl-15"] as const
