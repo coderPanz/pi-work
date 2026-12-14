@@ -41,7 +41,7 @@ export function ChangeSummaryCard({ summary, touchedPaths, onOpenFile, onEdited,
   const files = summary?.files ?? []
   const repo = summary?.repo === true
   // 两种数据源都空就不显示卡片：没改东西不必占版面
-  if (files.length === 0 && (repo || touchedPaths.length === 0)) return null
+  if (summary === undefined || summary.submissionId === 0 || (round === 0 && files.length === 0 && (repo || touchedPaths.length === 0))) return null
 
   const added = files.reduce((sum, file) => sum + file.added, 0)
   const removed = files.reduce((sum, file) => sum + file.removed, 0)
@@ -55,35 +55,27 @@ export function ChangeSummaryCard({ summary, touchedPaths, onOpenFile, onEdited,
   }
 
   return (
-    <div className="rounded-xl border border-divider bg-surface">
-      <div className="flex items-center gap-2.5 px-3.5 py-3">
-      <button className="flex min-w-0 items-center gap-2.5 rounded-md text-left hover:text-primary" onClick={toggle} aria-expanded={open}>
-        <Icon name="tool" className="text-tertiary" />
-        <span className="text-[12px] font-medium text-primary">本轮改动</span>
-        {repo ? (
-          <span className="text-[11px] text-tertiary">
-            {files.length} 个文件
-            <span className="ml-1.5 text-success">+{added}</span>
-            <span className="ml-1 text-danger">−{removed}</span>
-          </span>
-        ) : (
-          <span className="text-[11px] text-tertiary">{touchedPaths.length} 个文件</span>
-        )}
-      </button>
-      {rounds > 1 ? <Select compact label="对比基线" value={String(round)} options={Array.from({ length: Math.min(rounds, 10) }, (_, index) => ({ value: String(index), label: index === 0 ? "本轮" : index === 1 ? "上一轮" : `上 ${index} 轮` }))} onChange={value => onRoundChange(Number(value))} /> : null}
-      <button type="button" className="ml-auto flex shrink-0 items-center gap-2 rounded-md text-[11px] text-tertiary hover:text-primary" onClick={toggle} aria-label={open ? "收起本轮改动" : "展开本轮改动"} aria-expanded={open}>
-        {open ? "收起" : "展开"}<Icon name="chevron" className={`pi-disclosure size-3 ${open ? "rotate-90" : ""}`} />
-      </button>
+    <section aria-label="本轮改动" className="border-t border-divider pt-3">
+      <div className="flex min-w-0 items-center gap-3">
+        <button type="button" className="flex min-w-0 flex-1 items-center gap-2 rounded-md py-1.5 text-left text-secondary hover:text-primary" onClick={toggle} aria-expanded={open}>
+          <Icon name="changes" className="size-4 text-tertiary" />
+          <span className="shrink-0 text-[13px] font-medium text-primary">本轮改动</span>
+          <span className="text-[12px] text-tertiary">{repo ? files.length : touchedPaths.length} 个文件</span>
+          {repo ? <span className="text-[12px] tabular-nums text-tertiary">+{added} <span className="ml-1">−{removed}</span></span> : null}
+          <Icon name="chevron" className={`ml-auto size-3.5 text-tertiary transition-transform ${open ? "rotate-90" : ""}`} />
+        </button>
+        {open && repo && rounds > 1 ? <Select compact label="对比基线" value={String(round)} options={Array.from({ length: Math.min(rounds, 10) }, (_, index) => ({ value: String(index), label: index === 0 ? "本轮" : index === 1 ? "上一轮" : `上 ${index} 轮` }))} onChange={value => onRoundChange(Number(value))} /> : null}
       </div>
 
       {open ? (
-        <div className="border-t border-divider bg-subtle/50 px-3.5 py-3">
+        <div className="mt-2 rounded-lg bg-subtle/50 px-3 py-2.5">
+          {repo && files.length === 0 ? <p className="text-[11px] text-tertiary">所选基线没有可显示的改动。</p> : null}
           {repo ? null : (
             <>
               <p className="mb-2 text-[11px] leading-5 text-tertiary">
-                本轮改了 {touchedPaths.length} 个文件：{touchedPaths.join("、")}
+                写入工具报告涉及 {touchedPaths.length} 个文件：{touchedPaths.join("、")}
               </p>
-              <p className="mb-2 text-[11px] leading-5 text-warning">当前工作区不在 git 仓库，无法显示 diff。</p>
+              <p className="mb-2 text-[11px] leading-5 text-tertiary">当前工作区不在 Git 仓库，无法核对差异或统计命令产生的改动。</p>
             </>
           )}
           {(repo ? files.map(file => file.path) : []).map(file => (
@@ -134,11 +126,11 @@ export function ChangeSummaryCard({ summary, touchedPaths, onOpenFile, onEdited,
             </div>
           ))}
           {revertError === undefined ? null : <p role="alert" className="mt-2 text-[11px] leading-5 text-danger">{revertError}</p>}
-          <p className="mt-2 text-[11px] leading-5 text-tertiary">撤销只针对本轮起点：已跟踪文件回到基线版本，本轮新增的文件会被删除。</p>
+          {repo ? <p className="mt-2 text-[11px] leading-5 text-tertiary">撤销只针对所选基线：已跟踪文件回到基线版本，新增文件会被删除。</p> : null}
           {summary?.truncated === true ? <p className="mt-2 text-[11px] text-tertiary">改动较多，只统计了前 200 个文件。</p> : null}
         </div>
       ) : null}
-    </div>
+    </section>
   )
 }
 

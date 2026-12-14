@@ -4,7 +4,7 @@
  * `snapshot.docs` 是主进程传来的 JSON，一律当不可信数据：每个字段先判断类型再用
  * 文档 kind 定义在 `@pi/shared-types` 的 `DocKind`；这里只做「读到能用的形状」这一步
  */
-import { contentImages, DocKind } from "@pi/shared-types"
+import { contentImages, DocKind, EntryKind } from "@pi/shared-types"
 import type { JsonObject, ModelThinkingLevel, ViewEntry, ViewSnapshot } from "@pi/shared-types"
 
 function isObject(value: unknown): value is JsonObject {
@@ -198,17 +198,34 @@ export function isRunning(snapshot: ViewSnapshot): boolean {
 }
 
 /**
- * 本轮工具调用涉及到的文件路径（去重、保序）。
- * 非 git 工作区没有 diff，但至少能告诉用户“这轮动了哪些文件”——这些路径本来就在条目里，不用落库。
+ * 非 Git 工作区只能列出本轮成功的显式写入工具所涉及的路径。
+ * 读取、失败的写入和历史轮次不能当成改动；命令执行也无法可靠推断文件。
  */
 export function touchedPaths(snapshot: ViewSnapshot | undefined): readonly string[] {
   if (snapshot === undefined) return []
-  const paths: string[] = []
-  for (const entry of snapshot.entries) {
-    const callId = toolResultCallId(entry)
-    if (callId === undefined) continue
-    const path = toolCallPath(snapshot, callId)
-    if (path !== undefined && !paths.includes(path)) paths.push(path)
+  const lastUser = snapshot.entries.findLastIndex(entry => entry.kind === EntryKind.user)
+  if (lastUser < 0) return []
+  const entries = snapshot.entries.slice(lastUser + 1)
+  const successful = new Set<string>()
+  for (const entry of entries) {
+    for (const message of entry.model ?? []) {
+      if (isObject(message) && message["role"] === "toolResult" && message["isError"] === false && typeof message["toolCallId"] === "string") successful.add(message["toolCallId"])
+    }
   }
-  return paths
+  const paths = new Set<string>()
+  for (const entry of entries) {
+    for (const message of entry.model ?? []) {
+      if (!isObject(message) || message["role"] !== "assistant" || !Array.isArray(message["content"])) continue
+      for (const block of message["content"]) {
+        if (!isObject(block) || block["type"] !== "toolCall" || typeof block["id"] !== "string" || !successful.has(block["id"])) continue
+        const args = block["arguments"]
+        if (!isObject(args)) continue
+        if ((block["name"] === "write" || block["name"] === "edit") && typeof args["path"] === "string" && args["path"].trim() !== "") paths.add(args["path"])
+        if (block["name"] === "apply_patch" && Array.isArray(args["patches"])) {
+          for (const patch of args["patches"]) if (isObject(patch) && typeof patch["path"] === "string" && patch["path"].trim() !== "") paths.add(patch["path"])
+        }
+      }
+    }
+  }
+  return [...paths]
 }

@@ -163,6 +163,40 @@ async function run(): Promise<void> {
     await setSnapshot(progress)
     await waitFor(async () => await web.executeJavaScript("!!document.querySelector('[aria-label=\"SubApp 创建进度\"]')") as boolean, "SubApp 创建进度应保持显示")
     assert.equal(await web.executeJavaScript("document.querySelectorAll('[data-tool-call-id]').length"), 0, "进度上报不应重复出现在工具时间线")
+
+    const changesFixture: ViewSnapshot = {
+      conversation: { id: 1002 }, docs: {}, entries: [
+        { id: 1, conversationId: 1002, kind: "pi.user", model: [{ role: "user", content: "上一轮" }] },
+        { id: 2, conversationId: 1002, kind: "pi.assistant", model: [{ role: "assistant", content: [{ type: "toolCall", id: "old", name: "write", arguments: { path: "old.txt" } }] }] },
+        { id: 3, conversationId: 1002, kind: "pi.tool-result", model: [{ role: "toolResult", toolCallId: "old", isError: false }] },
+        { id: 4, conversationId: 1002, kind: "pi.user", model: [{ role: "user", content: "本轮" }] },
+        { id: 5, conversationId: 1002, kind: "pi.assistant", model: [{ role: "assistant", content: [
+          { type: "toolCall", id: "read", name: "read", arguments: { path: "read.txt" } },
+          { type: "toolCall", id: "failed-write", name: "write", arguments: { path: "failed.txt" } },
+          { type: "toolCall", id: "write", name: "write", arguments: { path: "new.txt" } },
+          { type: "toolCall", id: "patch", name: "apply_patch", arguments: { patches: [{ path: "edited.txt", content: "new" }] } },
+        ] }] },
+        ...([["read", false], ["failed-write", true], ["write", false], ["patch", false]] as const).map(([id, isError], index) => ({ id: 6 + index, conversationId: 1002, kind: "pi.tool-result", model: [{ role: "toolResult", toolCallId: id, isError }] })),
+      ],
+    }
+    const nonGit = { submissionId: 4, repo: false, files: [], truncated: false }
+    await web.executeJavaScript(`window.timelineCheck.setChanges(${JSON.stringify(nonGit)})`)
+    await setSnapshot({ ...changesFixture, docs: { "pi.live": { run: { taskId: 1, inputs: [] } } } })
+    await waitFor(async () => await web.executeJavaScript("document.body.textContent.includes('正在处理')") as boolean, "运行状态未显示")
+    assert.equal(await web.executeJavaScript("!!document.querySelector('section[aria-label=\"本轮改动\"]')"), false, "运行中不能显示改动摘要")
+    await setSnapshot(changesFixture)
+    await waitFor(async () => await web.executeJavaScript("!!document.querySelector('section[aria-label=\"本轮改动\"]')") as boolean, "完成的写入应显示摘要")
+    await web.executeJavaScript("document.querySelector('section[aria-label=\"本轮改动\"] button').click()")
+    const changeText = await web.executeJavaScript("document.querySelector('section[aria-label=\"本轮改动\"]').textContent") as string
+    assert.ok(changeText.includes("2 个文件") && changeText.includes("new.txt") && changeText.includes("edited.txt"))
+    assert.ok(!changeText.includes("old.txt") && !changeText.includes("read.txt") && !changeText.includes("failed.txt"), "不能把历史、读取和失败的写入算作本轮改动")
+    await setSnapshot({ ...changesFixture, entries: changesFixture.entries.slice(0, 6) })
+    await waitFor(async () => await web.executeJavaScript("!document.querySelector('section[aria-label=\"本轮改动\"]')") as boolean, "没有成功写入时不能显示摘要")
+    const gitChanges = { submissionId: 4, repo: true, files: [{ path: "src/a.ts", added: 3, removed: 1, binary: false }], truncated: false }
+    await web.executeJavaScript(`window.timelineCheck.setChanges(${JSON.stringify(gitChanges)})`)
+    await waitFor(async () => await web.executeJavaScript("document.querySelector('section[aria-label=\"本轮改动\"]')?.textContent.includes('+3')") as boolean, "Git 改动统计未显示")
+    await web.executeJavaScript("window.timelineCheck.setChanges(undefined)")
+    await waitFor(async () => await web.executeJavaScript("!document.querySelector('section[aria-label=\"本轮改动\"]')") as boolean, "统计加载时不能用旧路径显示摘要")
     await writeFile(process.env["PI_TIMELINE_DONE"]!, "ok")
     console.log("✓ 对话执行时间线：真实工具实时输出、持久化恢复、排序和折叠交互通过")
   } finally {

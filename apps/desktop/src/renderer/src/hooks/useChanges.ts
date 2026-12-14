@@ -16,22 +16,24 @@ export type ChangesHandle = {
 }
 
 /** `revision` 变化时重取统计：一轮结束后条目数会变，据此刷新。 */
-export function useChanges(conversationId: ConversationId | undefined, revision: number): ChangesHandle {
-  const [summary, setSummary] = useState<(ChangeSummaryView & { readonly rounds?: number }) | undefined>(undefined)
+export function useChanges(conversationId: ConversationId | undefined, revision: number, ready: boolean, submissionId: number | undefined): ChangesHandle {
+  const [result, setResult] = useState<{ readonly key: string; readonly value: ChangeSummaryView & { readonly rounds?: number } }>()
   const [round, setRoundState] = useState(0)
+  const key = `${conversationId ?? ""}:${revision}:${round}:${submissionId ?? ""}`
 
-  // 换会话回到「本轮」
-  useEffect(() => { setRoundState(0) }, [conversationId])
+  // 换会话或新输入时回到「本轮」。
+  useEffect(() => { setRoundState(0) }, [conversationId, submissionId])
 
   useEffect(() => {
-    setSummary(undefined)
-    if (conversationId === undefined) return
+    if (conversationId === undefined || !ready) { setResult(undefined); return }
     let active = true
     void invoke("changes.get", { conversationId, round })
-      .then(value => { if (active) setSummary(value) })
+      .then(value => {
+        if (active && (round !== 0 || submissionId === undefined || value.submissionId === submissionId)) setResult({ key, value })
+      })
       .catch(() => {})
     return () => { active = false }
-  }, [conversationId, revision, round])
+  }, [conversationId, ready, round, submissionId, key])
 
   const setRound = useCallback((next: number) => { setRoundState(Math.max(0, next)) }, [])
 
@@ -45,5 +47,6 @@ export function useChanges(conversationId: ConversationId | undefined, revision:
     }
   }, [conversationId, round])
 
+  const summary = ready && result?.key === key ? result.value : undefined
   return { summary, round, setRound, rounds: summary?.rounds ?? 1, loadDiff }
 }

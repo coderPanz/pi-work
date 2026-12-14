@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react"
 
-import { failedInput, hostUnavailable, submissionFailure } from "@pi/shared-types"
+import { EntryKind, failedInput, hostUnavailable, submissionFailure } from "@pi/shared-types"
 import type { ChatImage, SubappInstallation } from "@pi/shared-types"
 
 import { ApprovalBar } from "./components/ApprovalBar.tsx"
@@ -89,9 +89,6 @@ export function App() {
   const approvals = useApprovals(selected, !unavailable)
   // 用于追踪：用户发出去的指令 的生命周期
   const submission = useSubmission(selected, !unavailable)
-  // 本轮改动：统计随条目数刷新（一轮结束条目会变），diff 点开才拉
-  const changes = useChanges(selected, (conversation.snapshot?.entries.length ?? 0) + changesRevision)
-
   /**
    * 会话列表跟着条目走：用户消息落盘后，侧栏标题（第一条用户消息 / 它的摘要）才有内容。
    * 只依赖条数，一次对话里最多刷几次；主进程侧第一条用户消息有缓存，不会重复翻条目。
@@ -107,6 +104,15 @@ export function App() {
   const thinkingLevel = snapshot === undefined ? "off" : conversationThinking(snapshot)
   // 会话是否正忙
   const running = !unavailable && snapshot !== undefined && isRunning(snapshot)
+  const lastUserIndex = snapshot?.entries.findLastIndex(entry => entry.kind === EntryKind.user) ?? -1
+  const lastUser = lastUserIndex < 0 ? undefined : snapshot?.entries[lastUserIndex]
+  // 等当前输入结束后再查询改动；发送和切换期间不展示上一轮的结果。
+  const changesReady = !unavailable && snapshot !== undefined && snapshot.conversation.id === selected && !running
+    && busyAction !== "发送" && busyAction !== "重试"
+    && lastUser !== undefined && snapshot.entries.slice(lastUserIndex + 1).some(entry => entry.kind === EntryKind.assistant)
+    && (submission === undefined || submission.status === "done" || submission.status === "unanswered")
+    && (submission?.entryId === undefined || submission.entryId === lastUser.id)
+  const changes = useChanges(selected, (snapshot?.entries.length ?? 0) + changesRevision, changesReady, submission?.id)
   // 正在自动重试的生成失败（来自快照的 pi.live.generation.retry）
   const retryFailure =
     snapshot === undefined ? undefined : generationFailure(snapshot)
@@ -244,8 +250,8 @@ export function App() {
               </button>
               <button
                 className={`mt-1 flex size-9 items-center justify-center rounded-lg ${subapps.workshopOpen ? "bg-selection text-primary" : "text-secondary hover:bg-hover hover:text-primary"}`}
-                aria-label="应用工坊"
-                data-tooltip="应用工坊"
+                aria-label="子应用"
+                data-tooltip="子应用"
                 onClick={openWorkshop}
               >
                 <Icon name="subapp" className="size-4" />
@@ -306,10 +312,10 @@ export function App() {
               className={`flex min-w-0 flex-1 items-center gap-2.5 rounded-lg px-3 py-2 text-left text-[13px] font-medium ${subapps.workshopOpen ? "bg-selection text-primary" : "text-secondary hover:bg-hover hover:text-primary"}`}
               aria-current={subapps.workshopOpen ? "page" : undefined}
               onClick={openWorkshop}
-              data-tooltip="打开应用工坊"
+              data-tooltip="打开子应用"
             >
               <Icon name="subapp" className="size-4" />
-              <span className="min-w-0 flex-1">应用工坊</span>
+              <span className="min-w-0 flex-1">子应用</span>
               {subapps.installations === undefined || subapps.installations.length === 0 ? null : (
                 <span className="text-[11px] tabular-nums text-tertiary">{subapps.installations.length}</span>
               )}
@@ -333,9 +339,6 @@ export function App() {
               onCloseApp={subapps.closeApp}
               onReloadApp={subapps.reloadApp}
               onRenameApp={subapps.renameApp}
-              models={modelSettings.view?.models ?? []}
-              defaultModelId={modelSettings.view?.modelId}
-              onSetAiModel={subapps.setAiModel}
               onUninstallApp={subapps.uninstallApp}
               uninstallingId={subapps.uninstallingId}
             /></div> : null}

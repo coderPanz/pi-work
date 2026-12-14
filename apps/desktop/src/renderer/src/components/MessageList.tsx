@@ -100,8 +100,9 @@ export function MessageList({ snapshot, running, tools, queued, installations, i
             </div>)}
           {running && liveBlocks.length === 0 && !tools.some(tool => tool.status === "running" || tool.status === "pending") ? <p className="flex items-center gap-2 text-[12px] text-secondary"><AssistantAvatar className="size-6" />正在处理…</p> : null}
 
-          {empty ? null : (
+          {empty || running || changes.summary === undefined ? null : (
             <ChangeSummaryCard
+              key={`${snapshot?.conversation.id}:${changes.summary.submissionId}:${changes.round}`}
               summary={changes.summary}
               touchedPaths={touchedPaths}
               onOpenFile={onOpenFile}

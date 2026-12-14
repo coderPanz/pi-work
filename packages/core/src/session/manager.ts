@@ -466,12 +466,12 @@ export class SessionManager {
   /** 某一轮的改动统计；非 git 返回 `repo:false`，界面用工具调用里的路径自行列文件。 */
   async changeSummary(conversationId: ConversationId, context: Context = BACKGROUND_CONTEXT, round = 0): Promise<ChangeSummaryView> {
     if (this.#workspace === undefined) return { submissionId: 0, repo: false, files: [], truncated: false }
-    const doc = await this.#harness.snapshot(AppChangesDoc, conversationId, context)
-    const baseline = (await this.#roundOf(conversationId, round, context))?.entry.baseline || undefined
+    const entry = (await this.#roundOf(conversationId, round, context))?.entry
+    const baseline = entry?.baseline || undefined
     // 用基线时间判断“哪些未跟踪文件是本轮新建的”
-    const result = await summary(this.#workspace, baseline, doc?.at ?? undefined)
+    const result = await summary(this.#workspace, baseline, entry?.at)
     return {
-      submissionId: doc?.submissionId ?? 0,
+      submissionId: entry?.submissionId ?? 0,
       repo: result.repo,
       files: result.files,
       truncated: result.truncated,

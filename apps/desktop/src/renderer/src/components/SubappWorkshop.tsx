@@ -29,7 +29,7 @@ export function SubappWorkshop(props: {
     <>
       <div className="pi-titlebar flex h-14 shrink-0 items-center gap-3 border-b border-divider px-6 text-[11px] text-tertiary">
         <Icon name="subapp" className="size-3.5 text-accent" />
-        <span className="font-medium text-secondary">应用工坊</span>
+        <span className="font-medium text-secondary">子应用</span>
         <span className="rounded-full bg-subtle px-2 py-0.5">已安装 {installationCount}</span>
         <button
           className="ml-auto flex items-center gap-1 rounded px-1.5 py-0.5 text-secondary hover:bg-hover hover:text-accent"

@@ -1,6 +1,6 @@
 import {
-  ArrowUp, Blocks, Box, Check, ChevronRight, CircleAlert, CircleEllipsis, Ellipsis, GitBranch,
-  Globe, Minimize2, MessageSquare, Paperclip, PanelLeft, Pencil, Pin, Plus,
+  ArrowUp, Box, Check, ChevronRight, CircleAlert, CircleEllipsis, Ellipsis, FileDiff, GitBranch,
+  Globe, LayoutGrid, Minimize2, MessageSquare, Paperclip, PanelLeft, Pencil, Pin, Plus,
   RefreshCcw, RotateCcw, Settings, ShieldCheck, Sparkles, Square, TerminalSquare,
   Trash2, X,
 } from "lucide-react"
@@ -8,7 +8,8 @@ import {
 const ICONS = {
   sparkles: Sparkles,
   thinking: CircleEllipsis,
-  subapp: Blocks,
+  changes: FileDiff,
+  subapp: LayoutGrid,
   message: MessageSquare,
   plus: Plus,
   branch: GitBranch,
