@@ -7,10 +7,12 @@ import { ApprovalBar } from "./components/ApprovalBar.tsx"
 import { BrowserPanel } from "./components/BrowserPanel.tsx"
 import { AssistantAvatar } from "./components/AssistantAvatar.tsx"
 import { Composer } from "./components/Composer.tsx"
+import { ConfirmDialog } from "./components/ConfirmDialog.tsx"
 import { ConversationTree } from "./components/ConversationTree.tsx"
 import { Icon } from "./components/Icon.tsx"
 import { MessageList } from "./components/MessageList.tsx"
 import { HostFailureBanner } from "./components/HostFailureBanner.tsx"
+import { KnowledgePanel } from "./components/KnowledgePanel.tsx"
 import { ModelSettingsDialog } from "./components/ModelSettingsDialog.tsx"
 import { SubappInstallDialog } from "./components/SubappInstallDialog.tsx"
 import { SubappSidebarMenu } from "./components/SubappSidebarMenu.tsx"
@@ -45,13 +47,31 @@ export function App() {
   // 模型配置（密钥不回显）；保存后只影响新建会话
   const modelSettings = useModelSettings(host.loaded)
   const [settingsOpen, setSettingsOpen] = useState(false)
+  const [knowledgeOpen, setKnowledgeOpen] = useState(false)
+  const [knowledgeDirty, setKnowledgeDirty] = useState(false)
+  const [knowledgeBusy, setKnowledgeBusy] = useState(false)
+  const [pendingLeave, setPendingLeave] = useState<(() => void) | undefined>()
+  const requestKnowledgeLeave = (action: () => void): void => {
+    if (knowledgeOpen && knowledgeBusy) return
+    if (knowledgeOpen && knowledgeDirty) { setPendingLeave(() => action); return }
+    action()
+  }
+  useEffect(() => { window.pi?.setKnowledgeDirty(knowledgeOpen && (knowledgeDirty || knowledgeBusy)) }, [knowledgeOpen, knowledgeDirty, knowledgeBusy])
+  useEffect(() => {
+    if (!knowledgeOpen || (!knowledgeDirty && !knowledgeBusy)) return
+    const warn = (event: BeforeUnloadEvent): void => { event.preventDefault(); event.returnValue = "" }
+    window.addEventListener("beforeunload", warn)
+    return () => window.removeEventListener("beforeunload", warn)
+  }, [knowledgeOpen, knowledgeDirty, knowledgeBusy])
   // 侧栏收起后保留窄栏，展开按钮始终可发现；偏好在本机持久化。
   const [sidebarCollapsed, setSidebarCollapsed] = useState(() => localStorage.getItem("pi.sidebar.collapsed") === "true")
   const [error, setError] = useState<string | undefined>(undefined)
   const subapps = useSubapps(host.loaded, setError)
   const browser = useBrowser(setError)
-  const openWorkshop = (): void => { browser.close(); subapps.openWorkshop() }
-  const openSubapp = (installation: SubappInstallation): void => { browser.close(); subapps.openApp(installation) }
+  const returnToConversation = (): void => { setKnowledgeOpen(false); subapps.returnToConversation() }
+  const openKnowledge = (): void => { browser.close(); subapps.returnToConversation(); setKnowledgeOpen(true) }
+  const openWorkshop = (): void => requestKnowledgeLeave(() => { setKnowledgeOpen(false); browser.close(); subapps.openWorkshop() })
+  const openSubapp = (installation: SubappInstallation): void => requestKnowledgeLeave(() => { setKnowledgeOpen(false); browser.close(); subapps.openApp(installation) })
   useEffect(() => window.pi?.subapps.onBrowserOpen(request => {
     if (!subapps.workshopOpen && subapps.activeId === request.installationId) browser.show(request.url, request.installationId)
   }), [browser.show, subapps.activeId, subapps.workshopOpen])
@@ -95,7 +115,7 @@ export function App() {
     [unavailable, host.checkHealth],
   )
 
-  const { selected, collapsed, draftOpen, recent, create, select, remove, rename, pin, toggle } = useConversationNavigation(host, run, subapps.returnToConversation, drafts)
+  const { selected, collapsed, draftOpen, recent, create, select, remove, rename, pin, toggle } = useConversationNavigation(host, run, returnToConversation, drafts)
   // 对话内容、流式生成的状态
   const conversation = useConversation(selected, !unavailable)
   // 当前会话还有哪些工具调用在等你批准」
@@ -145,7 +165,7 @@ export function App() {
   const now = useNow()
   // 「新建会话」只在动作在飞时置灰；当前会话还是空草稿时按钮照旧可点，只是点了不再新建（见 create）
   const createDisabled = unavailable || busyAction !== undefined
-  const conversationVisible = !subapps.workshopOpen && subapps.activeId === undefined
+  const conversationVisible = !knowledgeOpen && !subapps.workshopOpen && subapps.activeId === undefined
 
   const send = async (text: string, images: readonly ChatImage[]): Promise<boolean> => {
     if (selected === undefined) return false
@@ -182,6 +202,7 @@ export function App() {
       data-platform={host.info?.platform}
       className="pi-app flex h-dvh min-h-0 flex-col overflow-hidden font-sans text-[13px] text-primary"
     >
+      {pendingLeave === undefined ? null : <ConfirmDialog title="放弃未保存的修改？" description="文档中的修改尚未保存，离开后将丢失。" confirmLabel="放弃修改" onCancel={() => setPendingLeave(undefined)} onConfirm={() => { const action = pendingLeave; setPendingLeave(undefined); setKnowledgeDirty(false); action() }} />}
       {settingsOpen ? (
         <ModelSettingsDialog
           view={modelSettings.view}
@@ -247,7 +268,7 @@ export function App() {
                 aria-label="新建会话"
                 data-tooltip="新建会话"
                 disabled={createDisabled}
-                onClick={create}
+                onClick={() => requestKnowledgeLeave(create)}
               >
                 <Icon name="plus" className="size-4" />
               </button>
@@ -257,7 +278,7 @@ export function App() {
                 aria-current={conversationVisible ? "page" : undefined}
                 data-tooltip="返回当前会话"
                 disabled={selected === undefined}
-                onClick={() => { if (selected !== undefined) select(selected) }}
+                onClick={() => { if (selected !== undefined) requestKnowledgeLeave(() => select(selected)) }}
               >
                 <Icon name="message" className="size-4" />
               </button>
@@ -268,6 +289,15 @@ export function App() {
                 onClick={openWorkshop}
               >
                 <Icon name="subapp" className="size-4" />
+              </button>
+              <button
+                className={`mt-1 flex size-9 items-center justify-center rounded-lg ${knowledgeOpen ? "bg-selection text-primary" : "text-secondary hover:bg-hover hover:text-primary"}`}
+                aria-label="知识库"
+                aria-current={knowledgeOpen ? "page" : undefined}
+                data-tooltip="知识库"
+                onClick={openKnowledge}
+              >
+                <Icon name="knowledge" className="size-4" />
               </button>
               <div className="mt-2 flex min-h-0 flex-1 flex-col items-center gap-1 overflow-y-auto py-1">
                 {subapps.installations?.map(installation => (
@@ -309,7 +339,7 @@ export function App() {
             className={`flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-[13px] font-medium active:bg-selection ${draftOpen && conversationVisible ? "bg-selection text-primary" : "text-primary hover:bg-hover"}`}
             disabled={createDisabled}
             aria-current={draftOpen && conversationVisible ? "page" : undefined}
-            onClick={create}
+            onClick={() => requestKnowledgeLeave(create)}
             data-tooltip={
               draftOpen
                 ? "当前会话还没开始：先发一条消息，再新建"
@@ -357,6 +387,16 @@ export function App() {
             /></div> : null}
           </div>
 
+          <button
+            className={`mt-1 flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-[13px] font-medium ${knowledgeOpen ? "bg-selection text-primary" : "text-secondary hover:bg-hover hover:text-primary"}`}
+            aria-current={knowledgeOpen ? "page" : undefined}
+            onClick={openKnowledge}
+            data-tooltip="打开知识库"
+          >
+            <Icon name="knowledge" className="size-4" />
+            知识库
+          </button>
+
           <div className="mt-5 flex shrink-0 items-center justify-between px-3">
             <h2 className="text-[11px] font-medium text-tertiary">最近会话</h2>
           </div>
@@ -374,7 +414,7 @@ export function App() {
                 items={recent}
                 selected={conversationVisible ? selected : undefined}
                 collapsed={collapsed}
-                actions={{ select, delete: remove, rename, pin, toggle }}
+                actions={{ select: id => requestKnowledgeLeave(() => select(id)), delete: remove, rename, pin, toggle }}
                 now={now}
               />
             )}
@@ -403,7 +443,7 @@ export function App() {
             if (href !== undefined && href !== null && /^https?:\/\//i.test(href)) { event.preventDefault(); browser.show(href) }
           }}
         >
-          {subapps.workshopOpen ? (
+          {knowledgeOpen ? <KnowledgePanel onReturnToConversation={() => requestKnowledgeLeave(returnToConversation)} onDirtyChange={setKnowledgeDirty} onBusyChange={setKnowledgeBusy} requestLeave={requestKnowledgeLeave} /> : subapps.workshopOpen ? (
             <SubappWorkshop
               installations={subapps.installations}
               jobs={subapps.jobs}
@@ -413,8 +453,8 @@ export function App() {
               canRotateSigning={subapps.canRotateSigning}
               rotatingSigning={subapps.rotatingSigning}
               signingNotice={subapps.signingNotice}
-              onReturnToConversation={subapps.returnToConversation}
-              onStartConversation={subapps.returnToConversation}
+              onReturnToConversation={returnToConversation}
+              onStartConversation={returnToConversation}
               onRefresh={subapps.refresh}
               onLoadJobs={subapps.loadJobs}
               onLoadDiagnostics={subapps.loadDiagnostics}
@@ -484,7 +524,7 @@ export function App() {
           />
           </>}
         </section>
-        {browser.open && !subapps.workshopOpen && (browser.installationId === undefined ? subapps.activeId === undefined : browser.installationId === subapps.activeId) ? <BrowserPanel
+        {browser.open && !knowledgeOpen && !subapps.workshopOpen && (browser.installationId === undefined ? subapps.activeId === undefined : browser.installationId === subapps.activeId) ? <BrowserPanel
           state={browser.state}
           suspended={settingsOpen || subapps.installCandidateId !== null}
           onNavigate={browser.navigate}

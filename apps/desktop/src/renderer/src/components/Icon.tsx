@@ -1,7 +1,7 @@
 import {
-  ArrowUp, Box, Check, ChevronRight, CircleAlert, CircleEllipsis, Clock3, Ellipsis, FileDiff, GitBranch,
+  ArrowUp, BookOpen, Box, Check, ChevronRight, CircleAlert, CircleEllipsis, Clock3, Ellipsis, FileDiff, FileText, Folder, FolderOpen, GitBranch,
   Globe, LayoutGrid, Minimize2, MessageSquare, Paperclip, PanelLeft, Pencil, Pin, Plus,
-  RefreshCcw, RotateCcw, Settings, ShieldCheck, Sparkles, Square, TerminalSquare,
+  RefreshCcw, RotateCcw, Search, Settings, ShieldCheck, Sparkles, Square, TerminalSquare, Upload, Copy,
   Trash2, X,
 } from "lucide-react"
 
@@ -11,6 +11,13 @@ const ICONS = {
   clock: Clock3,
   changes: FileDiff,
   subapp: LayoutGrid,
+  knowledge: BookOpen,
+  file: FileText,
+  folder: Folder,
+  "folder-open": FolderOpen,
+  search: Search,
+  upload: Upload,
+  copy: Copy,
   message: MessageSquare,
   plus: Plus,
   branch: GitBranch,

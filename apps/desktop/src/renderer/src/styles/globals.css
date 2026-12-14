@@ -182,6 +182,24 @@ details[open] > summary .pi-disclosure { transform: rotate(90deg); }
 .pi-markdown hr { @apply my-6 border-divider; }
 .pi-markdown img { @apply max-w-full rounded-xl; }
 
+/* 文档编辑器与阅读区共享排版；只有工具栏承担控件边界。 */
+.pi-knowledge-editor { min-height: 340px; padding: 24px 0 80px; outline: none; font-size: 14px; line-height: 1.8; }
+.pi-knowledge-editor p.is-editor-empty:first-child::before { color: var(--pi-tertiary); content: attr(data-placeholder); float: left; height: 0; pointer-events: none; }
+.pi-knowledge-editor ul:not([data-type="taskList"]) { list-style: disc; padding-left: 1.5rem; }
+.pi-knowledge-editor ol { list-style: decimal; padding-left: 1.5rem; }
+.pi-knowledge-editor li > p { margin: .25rem 0; }
+.pi-knowledge-editor ul[data-type="taskList"] { list-style: none; padding-left: 0; }
+.pi-knowledge-editor ul[data-type="taskList"] li { display: flex; align-items: baseline; gap: .55rem; }
+.pi-knowledge-editor ul[data-type="taskList"] li > div { flex: 1; min-width: 0; }
+.pi-knowledge-editor ul[data-type="taskList"] input { appearance: none; width: 14px; height: 14px; border: 1px solid var(--pi-control-border); border-radius: 4px; vertical-align: middle; cursor: pointer; }
+.pi-knowledge-editor ul[data-type="taskList"] input:checked { background: var(--pi-text); border-color: var(--pi-text); }
+.pi-knowledge-editor ul[data-type="taskList"] input:checked::after { content: "✓"; display: block; color: var(--pi-surface); font-size: 11px; line-height: 12px; text-align: center; }
+.pi-knowledge-editor pre { overflow-x: auto; margin: 1rem 0; border: 1px solid var(--pi-divider); border-radius: 8px; background: var(--pi-subtle); padding: 1rem; }
+.pi-knowledge-editor table { width: 100%; margin: 1rem 0; border-collapse: collapse; table-layout: fixed; }
+.pi-knowledge-editor th, .pi-knowledge-editor td { position: relative; min-width: 80px; border: 1px solid var(--pi-divider); padding: .4rem .6rem; vertical-align: top; }
+.pi-knowledge-editor th { background: var(--pi-subtle); font-weight: 600; text-align: left; }
+.pi-knowledge-editor .selectedCell::after { position: absolute; inset: 0; background: rgb(0 0 0 / 6%); content: ""; pointer-events: none; }
+
 /*
  * 流式进场：新到的词由外向内收束（略大、略偏移、略模糊）落回正常排版。
  * `pi-stream-token` 始终是 inline-block：落定时只摘掉动画类，display 不变，行尾不会重新折行。

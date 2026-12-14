@@ -6,6 +6,8 @@
 
 ### 新增
 
+- 本地知识库：UTF-8 资料版本快照、基于来源的 Wiki、中文词法检索与失效/死链检查；桌面侧栏支持浏览与检索，以及用户 Markdown 文档的创建、编辑、预览和删除。
+
 - 提交规范注入：扫描 `commitlint` 配置与最近 50 条提交判断是否用 Conventional Commits，
   摘录 `CONTRIBUTING.md` / `COMMIT_CONVENTION.md` 里与提交相关的行；都没有时注入内置通用规范
   （标题 ≤50 字、空行写原因、中文、不用 emoji、一次只做一件事）。结果缓存 60 秒
