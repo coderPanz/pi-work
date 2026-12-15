@@ -48,6 +48,16 @@ export type KnowledgeDocument = KnowledgeItem & {
   readonly sourcePath?: string
   readonly hash?: string
   readonly citations: readonly KnowledgeCitation[]
+  readonly related?: readonly KnowledgeRelated[]
+  readonly relatedTruncated?: boolean
+}
+
+export type KnowledgeRelated = {
+  readonly kind: "wiki" | "document"
+  readonly id: string
+  readonly title: string
+  readonly stale: boolean
+  readonly direction: "outgoing" | "incoming" | "both"
 }
 
 export type KnowledgeFolder = { readonly id: string; readonly name: string }
@@ -70,5 +80,10 @@ export type KnowledgeOrganizeJob = {
   readonly model?: string
   readonly wikiId?: string
   readonly error?: string
+  readonly processedParts?: number
+  readonly totalParts?: number
   readonly proposal?: { readonly title: string; readonly content: string; readonly cardSummary?: string; readonly related?: readonly { readonly id: string; readonly title: string }[] }
 }
+
+/** The daily limit is a soft stop based only on provider-reported usage. */
+export type KnowledgeOrganizerUsage = { readonly day: string; readonly calls: number; readonly tokens: number; readonly unknown: number }

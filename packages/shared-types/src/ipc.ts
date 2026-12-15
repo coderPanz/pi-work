@@ -1,5 +1,5 @@
 import type { ChatImage } from "./images.ts"
-import type { KnowledgeCard, KnowledgeDocument, KnowledgeFolder, KnowledgeItem, KnowledgeSearchItem, KnowledgeOrganizeJob } from "./knowledge.ts"
+import type { KnowledgeCard, KnowledgeDocument, KnowledgeFolder, KnowledgeItem, KnowledgeSearchItem, KnowledgeOrganizeJob, KnowledgeOrganizerUsage } from "./knowledge.ts"
 /**
  * IPC ：渲染进程通过该层调用主进程的方法
  */
@@ -13,8 +13,10 @@ import type { InputSubmissionView } from "./submission.ts"
 export type WhenBusy = "steer" | "followUp" | "reject"
 
 export type IpcMap = {
-  "knowledge.organizer.list": { readonly request: Record<string, never>; readonly response: { readonly enabled: boolean; readonly jobs: readonly KnowledgeOrganizeJob[] } }
+  "knowledge.organizer.list": { readonly request: Record<string, never>; readonly response: { readonly enabled: boolean; readonly onDemand: boolean; readonly jobs: readonly KnowledgeOrganizeJob[]; readonly modelId?: string; readonly dailyTokenLimit: number; readonly usage: KnowledgeOrganizerUsage } }
   "knowledge.organizer.enable": { readonly request: { readonly enabled: boolean }; readonly response: Record<string, never> }
+  "knowledge.organizer.onDemand": { readonly request: { readonly enabled: boolean }; readonly response: Record<string, never> }
+  "knowledge.organizer.configure": { readonly request: { readonly modelId?: string; readonly dailyTokenLimit: number }; readonly response: Record<string, never> }
   "knowledge.organizer.enqueue": { readonly request: { readonly id: string }; readonly response: Record<string, never> }
   "knowledge.organizer.apply": { readonly request: { readonly id: string }; readonly response: Record<string, never> }
   "knowledge.organizer.dismiss": { readonly request: { readonly id: string }; readonly response: Record<string, never> }

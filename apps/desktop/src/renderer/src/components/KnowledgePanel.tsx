@@ -15,6 +15,7 @@ import { KnowledgeSidebar } from "./KnowledgeSidebar.tsx"
 import { KnowledgeTextDialog } from "./KnowledgeTextDialog.tsx"
 import { KnowledgeOrganizerPanel } from "./KnowledgeOrganizerPanel.tsx"
 import { KnowledgeCards } from "./KnowledgeCards.tsx"
+import { KnowledgeRelations } from "./KnowledgeRelations.tsx"
 import "../styles/knowledge-workspace.css"
 
 type Editor = { session: number; id?: string; revision?: string; folderId?: string; title: string; content: string; originalTitle: string; originalContent: string }
@@ -33,11 +34,13 @@ export function KnowledgePanel({ onReturnToConversation, onDirtyChange, onBusyCh
     if (lastAppliedJobs.current !== appliedJobs) {
       lastAppliedJobs.current = appliedJobs
       knowledge.refreshList()
+      void knowledge.refreshRelations()
     }
-  }, [appliedJobs, knowledge.refreshList])
+  }, [appliedJobs, knowledge.refreshList, knowledge.refreshRelations])
   const [showOrganizer, setShowOrganizer] = useState(false)
   const [showCards, setShowCards] = useState(false)
   const [organizeDocument, setOrganizeDocument] = useState<string>()
+  const [htmlImport, setHtmlImport] = useState<File>()
   const [editor, setEditor] = useState<Editor>()
   const editorRef = useRef<Editor | undefined>(undefined)
   const editorSession = useRef(0)
@@ -124,9 +127,10 @@ export function KnowledgePanel({ onReturnToConversation, onDirtyChange, onBusyCh
     : knowledge.error ? "保存失败" : editor !== undefined ? dirty ? "等待自动保存" : "已保存"
     : current?.kind === "document" ? "已保存" : current !== undefined ? "只读资料" : "本地知识库"
   return <div className="knowledge-workspace flex min-h-0 min-w-0 flex-1">
-    {organizeDocument === undefined ? null : <ConfirmDialog title="整理为知识" description="文档内容将发送给当前默认模型进行整理，可能产生模型费用。完成后会自动更新文档 Wiki，原文保持不变。" confirmLabel="开始整理" onCancel={() => setOrganizeDocument(undefined)} onConfirm={() => { const id = organizeDocument; setOrganizeDocument(undefined); setShowOrganizer(true); void organizer.enqueue(id) }} />}
+    {organizeDocument === undefined ? null : <ConfirmDialog title="整理为知识" description="文档内容将发送给知识整理模型，可能产生模型费用。完成后会自动更新文档 Wiki，原文保持不变。" confirmLabel="开始整理" onCancel={() => setOrganizeDocument(undefined)} onConfirm={() => { const id = organizeDocument; setOrganizeDocument(undefined); setShowOrganizer(true); void organizer.enqueue(id) }} />}
+    {htmlImport === undefined ? null : <ConfirmDialog title="导入 HTML" description="HTML 将转换为 Markdown 保存，复杂样式、脚本和图片资源不会导入。知识库不保存 HTML 源文件，本地原文件不会修改。" confirmLabel="导入" onCancel={() => setHtmlImport(undefined)} onConfirm={() => { const file = htmlImport; setHtmlImport(undefined); void knowledge.importFile(file) }} />}
     {imagePreview === undefined ? null : <Modal title="图片预览" size="lg" className="knowledge-image-preview-dialog" onClose={() => setImagePreview(undefined)}><img src={imagePreview} alt="图片原图" className="knowledge-image-preview" /></Modal>}
-    <input ref={fileInput} type="file" accept=".md,.markdown,.txt,text/plain,text/markdown" className="hidden" aria-label="选择本地文档" onChange={event => { const file = event.target.files?.[0]; event.target.value = ""; if (file !== undefined) void knowledge.importFile(file) }} />
+    <input ref={fileInput} type="file" accept=".md,.markdown,.txt,.html,.htm,text/plain,text/markdown,text/html" className="hidden" aria-label="选择本地文档" onChange={event => { const file = event.target.files?.[0]; event.target.value = ""; if (file !== undefined) { if (/\.html?$/i.test(file.name)) setHtmlImport(file); else void knowledge.importFile(file) } }} />
     {dialog?.kind === "folder" ? <KnowledgeTextDialog title="新建文件夹" label="文件夹名称" initial="" busy={knowledge.busy} error={knowledge.error} onCancel={() => setDialog(undefined)} onSave={name => { void knowledge.createFolder(name).then(folder => { if (folder !== undefined) setDialog(undefined) }) }} /> : null}
     {dialog?.kind === "rename" ? <KnowledgeTextDialog title="重命名文档" label="文档名称" initial={dialog.item.title} busy={knowledge.busy} error={knowledge.error} onCancel={() => setDialog(undefined)} onSave={name => { void knowledge.changeDocument(dialog.item.id, { title: name }).then(ok => { if (ok) setDialog(undefined) }) }} /> : null}
     {dialog?.kind === "move" ? <KnowledgeMoveDialog item={dialog.item} folders={knowledge.folders} busy={knowledge.busy} error={knowledge.error} onCancel={() => setDialog(undefined)} onMove={folderId => { void knowledge.changeDocument(dialog.item.id, { folderId }).then(ok => { if (ok) setDialog(undefined) }) }} /> : null}
@@ -143,7 +147,7 @@ export function KnowledgePanel({ onReturnToConversation, onDirtyChange, onBusyCh
           {updating ? <Icon name="refresh" className="knowledge-spin size-3" /> : current?.kind === "document" && editor === undefined && !knowledge.error ? <Icon name="check" className="size-3" /> : <span className="knowledge-status-dot" aria-hidden="true" />}{status}
         </span>
         <div className="knowledge-header-actions">
-          {editor !== undefined ? <><Button variant="ghost" size="sm" disabled={knowledge.busy || imagePending} onClick={cancel}>关闭</Button><Button variant="primary" size="sm" disabled={imagePending} loading={knowledge.busy} onClick={() => void save()}>保存</Button></> : current?.kind === "document" ? <><Button variant="ghost" size="sm" disabled={knowledge.busy || organizer.busy} data-tooltip="使用默认模型整理文档" onClick={() => setOrganizeDocument(current.id)}><Icon name="knowledge" className="size-3.5" />整理为知识</Button><Button variant="ghost" size="sm" disabled={knowledge.busy} onClick={edit}><Icon name="pencil" className="size-3.5" />编辑</Button><Button variant="ghost" size="icon" data-knowledge-toolbar-menu="" aria-label="文档更多操作" aria-haspopup="menu" aria-expanded={menu !== undefined} onClick={event => setMenu(event.currentTarget.getBoundingClientRect())}><Icon name="more" className="size-4" /></Button></> : null}
+          {editor !== undefined ? <><Button variant="ghost" size="sm" disabled={knowledge.busy || imagePending} onClick={cancel}>关闭</Button><Button variant="primary" size="sm" disabled={imagePending} loading={knowledge.busy} onClick={() => void save()}>保存</Button></> : current?.kind === "document" ? <><Button variant="ghost" size="sm" disabled={knowledge.busy || organizer.busy} data-tooltip="使用知识整理模型整理文档" onClick={() => setOrganizeDocument(current.id)}><Icon name="knowledge" className="size-3.5" />整理为知识</Button><Button variant="ghost" size="sm" disabled={knowledge.busy} onClick={edit}><Icon name="pencil" className="size-3.5" />编辑</Button><Button variant="ghost" size="icon" data-knowledge-toolbar-menu="" aria-label="文档更多操作" aria-haspopup="menu" aria-expanded={menu !== undefined} onClick={event => setMenu(event.currentTarget.getBoundingClientRect())}><Icon name="more" className="size-4" /></Button></> : null}
           {current?.kind === "wiki" && editor === undefined && current.citations.length > 0 ? <Button variant="ghost" size="sm" onClick={() => { citationsRef.current?.scrollIntoView({ block: "start" }); citationsRef.current?.focus({ preventScroll: true }) }}><Icon name="attachment" className="size-3.5" />查看来源</Button> : null}
           <span className="knowledge-header-separator" aria-hidden="true" />
           <Button variant="ghost" size="icon" aria-label="返回对话" data-tooltip="返回对话" onClick={onReturnToConversation}><Icon name="close" className="size-4" /></Button>
@@ -156,6 +160,7 @@ export function KnowledgePanel({ onReturnToConversation, onDirtyChange, onBusyCh
         const target = event.target
         if (target instanceof HTMLImageElement && target.closest(".knowledge-rich-editor") !== null && (target.src.startsWith("data:image/") || target.src.startsWith("blob:"))) setImagePreview(target.src)
       }}>
+        {editor === undefined && knowledge.error ? <p role="alert" className="knowledge-notice m-5"><Icon name="alert" className="mt-0.5 size-4" />{knowledge.error}</p> : null}
         {editor !== undefined ? <div className="knowledge-page knowledge-page-edit">
           {knowledge.error ? <p role="alert" className="knowledge-notice mb-5"><Icon name="alert" className="mt-0.5 size-4" />{knowledge.error}</p> : null}
           <label htmlFor="knowledge-title" className="sr-only">文档标题</label><input id="knowledge-title" value={editor.title} maxLength={200} disabled={knowledge.busy} onChange={event => { knowledge.clearError(); updateEditor(current => current === undefined ? undefined : { ...current, title: event.target.value }) }} placeholder="未命名文档" className="knowledge-title-input" />
@@ -166,13 +171,14 @@ export function KnowledgePanel({ onReturnToConversation, onDirtyChange, onBusyCh
           <h1>欢迎使用知识库</h1>
           <p className="knowledge-empty-description">记录想法、保存资料，把文档整理成方便查阅的知识。</p>
           <div className="knowledge-empty-actions"><Button variant="primary" size="md" onClick={() => startNew()}><Icon name="plus" className="size-4" />新建文档</Button><Button variant="secondary" size="md" onClick={importLocal}><Icon name="upload" className="size-4" />导入文档</Button></div>
-          <p className="knowledge-empty-hint">支持导入 Markdown（.md / .markdown）和文本（.txt）</p>
+          <p className="knowledge-empty-hint">支持导入 Markdown、HTML 和文本；HTML 转为 Markdown，复杂样式、脚本和图片资源不保留。</p>
         </div> : <article className="knowledge-page">
           <div className="knowledge-page-label"><Icon name={current.kind === "wiki" ? "knowledge" : "file"} className="size-3.5" />{section}{currentFolder ? <span className="truncate"> / {currentFolder.name}</span> : null}</div>
           <h1 className="knowledge-document-title">{current.title}</h1>
           <div className="knowledge-document-meta"><Icon name="clock" className="size-3" /><span>{current.updatedAt ? `更新于 ${new Date(current.updatedAt).toLocaleString()}` : section}</span>{current.stale ? <span className="knowledge-stale"><Icon name="alert" className="size-3" />来源已过期或已移除</span> : null}</div>
           {current.sourcePath ? <p className="mt-2 break-all text-[11px] text-secondary">{current.sourcePath}</p> : null}{current.hash ? <p className="mt-1 break-all text-[11px] text-secondary">版本 {current.hash.slice(0, 12)}</p> : null}
           <div className="knowledge-document-body">{current.kind === "source" ? <pre className="whitespace-pre-wrap break-words font-sans text-[14px] leading-7 text-primary">{current.content}</pre> : <KnowledgeMarkdown content={current.content} onPreview={setImagePreview} onOpenWiki={id => open({ kind: "wiki", id, title: "知识页面", stale: false })} />}</div>
+          {current.related === undefined ? null : <KnowledgeRelations related={current.related} truncated={current.relatedTruncated} onOpen={open} />}
           {current.citations.length === 0 ? null : <section ref={citationsRef} tabIndex={-1} className="knowledge-citations"><h2><Icon name="attachment" className="size-3.5" />引用来源<span>{current.citations.length}</span></h2>{current.citations.map((citation, index) => <button key={`${citation.sourceId}:${citation.hash}:${index}`} className="knowledge-citation" onClick={() => open({ kind: "source", id: citation.sourceId, title: citation.title, stale: false }, citation.hash)}><Icon name="file" className="mt-0.5 size-4 text-secondary" /><span className="min-w-0 flex-1"><span className="block text-[12px] font-medium text-primary">{citation.title}</span><span className="mt-1 block break-all text-[11px] text-secondary">{citation.path}{citation.startLine === undefined ? "" : ` · 第 ${citation.startLine}${citation.endLine === undefined || citation.endLine === citation.startLine ? "" : `–${citation.endLine}`} 行`} · 版本 {citation.hash.slice(0, 12)}</span></span><Icon name="chevron" className="mt-0.5 size-3.5 text-secondary" /></button>)}</section>}
         </article>}
       </div></>}

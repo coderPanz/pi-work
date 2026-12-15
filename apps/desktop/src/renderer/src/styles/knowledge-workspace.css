@@ -120,8 +120,12 @@
 .knowledge-citation { display: flex; align-items: flex-start; gap: 10px; width: 100%; margin-top: 6px; padding: 12px; border: 1px solid var(--pi-divider); border-radius: 7px; text-align: left; line-height: 1.7; }
 .knowledge-citation:hover { background: var(--pi-subtle); }
 .knowledge-organizer-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 18px; flex-wrap: wrap; }
+.knowledge-organizer-toggles { display: flex; gap: 8px; flex-wrap: wrap; }
 .knowledge-organizer-description { margin-top: 10px; color: var(--pi-secondary); font-size: 13px; line-height: 1.8; }
 .knowledge-organizer-hint { margin: 24px 0; color: var(--pi-secondary); font-size: 12px; line-height: 1.8; }
+.knowledge-organizer-settings { display: flex; align-items: start; gap: 12px; flex-wrap: wrap; }
+.knowledge-organizer-settings > div { flex: 1 1 200px; min-width: 0; }
+.knowledge-organizer-settings > button { margin-top: 24px; }
 .knowledge-organizer-list { border-top: 1px solid var(--pi-divider); }
 .knowledge-organizer-item { padding: 18px 0; border-bottom: 1px solid var(--pi-divider); }
 .knowledge-organizer-row { display: flex; align-items: center; gap: 12px; }

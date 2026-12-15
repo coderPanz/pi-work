@@ -34,7 +34,7 @@ export function KnowledgeSidebar({ knowledge, editingId, organizing, showingCard
       <button type="button" data-knowledge-create="" aria-haspopup="menu" aria-expanded={menu !== undefined} className="knowledge-nav-button" onClick={event => setMenu(event.currentTarget.getBoundingClientRect())}><Icon name="new-conversation" className="size-4" /><span className="flex-1">新建</span><Icon name="chevron" className="size-3.5 rotate-90" /></button>
       {menu === undefined ? null : <ActionMenu anchor={menu} height={112} label="新建知识" triggerSelector="[data-knowledge-create]" onClose={closeMenu}>
         <ActionMenuItem icon="file" label="Markdown 文档" hint="新建 Markdown 文档" onClick={() => { closeMenu(); onCreate() }} />
-        <ActionMenuItem icon="upload" label="导入本地文件" hint="导入本地 Markdown 或文本" onClick={() => { closeMenu(); onImport() }} />
+        <ActionMenuItem icon="upload" label="导入本地文件" hint="导入 Markdown、HTML 或文本；HTML 转为 Markdown" onClick={() => { closeMenu(); onImport() }} />
         <ActionMenuItem icon="folder" label="新建文件夹" hint="创建文档文件夹" onClick={() => { closeMenu(); createFolder() }} />
       </ActionMenu>}
       {knowledge.error ? <p role="alert" className="knowledge-sidebar-error"><Icon name="alert" className="mt-0.5 size-3.5" /><span>{knowledge.error}</span></p> : null}

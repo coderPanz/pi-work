@@ -57,6 +57,8 @@ export type IpcRouterOptions = {
   readonly knowledge?: {
     organizerList: () => Promise<IpcResponse<"knowledge.organizer.list">>
     organizerEnable: (enabled: boolean) => Promise<void>
+    organizerOnDemand: (enabled: boolean) => Promise<void>
+    organizerConfigure: (modelId: string | undefined, dailyTokenLimit: number) => Promise<void>
     organizerEnqueue: (id: string) => Promise<void>
     organizerApply: (id: string) => Promise<void>
     organizerDismiss: (id: string) => Promise<void>
@@ -146,6 +148,19 @@ export class IpcRouter {
         if (this.#knowledge === undefined) throw new IpcError("UNKNOWN", "当前运行模式不支持知识库。")
         if (typeof input["enabled"] !== "boolean") throw new IpcError("INVALID_ARGUMENT", "自动整理设置无效。")
         await this.#knowledge.organizerEnable(input["enabled"]); return {} as IpcResponse<K>
+      }
+      case "knowledge.organizer.onDemand": {
+        if (this.#knowledge === undefined) throw new IpcError("UNKNOWN", "当前运行模式不支持知识库。")
+        if (typeof input["enabled"] !== "boolean") throw new IpcError("INVALID_ARGUMENT", "按需整理设置无效。")
+        await this.#knowledge.organizerOnDemand(input["enabled"]); return {} as IpcResponse<K>
+      }
+      case "knowledge.organizer.configure": {
+        if (this.#knowledge === undefined) throw new IpcError("UNKNOWN", "当前运行模式不支持知识库。")
+        const modelId = input["modelId"]
+        const limit = input["dailyTokenLimit"]
+        if (modelId !== undefined && (typeof modelId !== "string" || !modelId.trim() || modelId.length > 200)) throw new IpcError("INVALID_ARGUMENT", "整理模型无效。")
+        if (typeof limit !== "number" || !Number.isSafeInteger(limit) || limit < 0 || limit > 100_000_000) throw new IpcError("INVALID_ARGUMENT", "每日 Token 限额无效。")
+        await this.#knowledge.organizerConfigure(modelId, limit); return {} as IpcResponse<K>
       }
       case "knowledge.organizer.enqueue":
       case "knowledge.organizer.apply":

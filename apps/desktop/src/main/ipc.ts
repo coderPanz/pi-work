@@ -13,6 +13,8 @@ import type { DesktopRuntime } from "./runtime.ts"
 const CHANNEL_LIST = [
   "knowledge.organizer.list",
   "knowledge.organizer.enable",
+  "knowledge.organizer.onDemand",
+  "knowledge.organizer.configure",
   "knowledge.organizer.enqueue",
   "knowledge.organizer.apply",
   "knowledge.organizer.dismiss",

@@ -3,7 +3,7 @@ import { constants } from "node:fs"
 import { mkdir, open, readFile, readdir, realpath, rename, unlink, writeFile } from "node:fs/promises"
 import path from "node:path"
 import { isImageMimeType, knowledgeImagePath, knowledgeImageReference, MAX_CHAT_IMAGE_BYTES } from "@pi/shared-types"
-import type { ChatImage, KnowledgeCard } from "@pi/shared-types"
+import type { ChatImage, KnowledgeCard, KnowledgeRelated } from "@pi/shared-types"
 
 const MAX_SOURCE_BYTES = 1024 * 1024
 const MAX_PAGE_BYTES = 128 * 1024
@@ -421,6 +421,80 @@ export class KnowledgeStore {
     items.sort((a, b) => a.kind.localeCompare(b.kind) || (a.kind === "document" && b.kind === "document" ? (b.updatedAt ?? "").localeCompare(a.updatedAt ?? "") : 0) || a.title.localeCompare(b.title) || a.id.localeCompare(b.id))
     const start = Math.max(0, Math.floor(offset))
     return { items: items.slice(start, start + 100), nextOffset: start + 100 < items.length ? start + 100 : null }
+  }
+  /** 从现有链接即时计算双向关系，不修改其他页面或历史快照。 */
+  async related(kind: "wiki" | "document", id: string, signal?: AbortSignal): Promise<{ related: KnowledgeRelated[]; truncated: boolean }> {
+    validId(id)
+    if (kind === "document") await this.document(id)
+    else await this.page(id)
+    const pages: Page[] = []
+    for (const filename of await files(path.join(this.root, "wiki"), ".md")) {
+      checkAbort(signal)
+      pages.push(await this.page(filename.slice(0, -3)))
+    }
+    const byId = new Map(pages.map(page => [page.id, page]))
+    const titles = new Map<string, string[]>()
+    for (const page of pages) {
+      const title = page.title.trim().normalize("NFC")
+      titles.set(title, [...(titles.get(title) ?? []), page.id])
+    }
+    const sources = new Map<string, Source | undefined>()
+    const sourceFor = async (sourceId: string): Promise<Source | undefined> => {
+      if (sources.has(sourceId)) return sources.get(sourceId)
+      let source: Source | undefined
+      try { source = await this.source(sourceId) } catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error }
+      sources.set(sourceId, source)
+      return source
+    }
+    const documents = new Map<string, UserDocument | undefined>()
+    const documentFor = async (page: Page): Promise<UserDocument | undefined> => {
+      for (const citation of page.citations) {
+        const source = await sourceFor(citation.sourceId)
+        if (source?.removed !== false || source.documentId === undefined) continue
+        if (!documents.has(source.documentId)) {
+          try { documents.set(source.documentId, await this.document(source.documentId)) } catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; documents.set(source.documentId, undefined) }
+        }
+        const doc = documents.get(source.documentId)
+        if (doc !== undefined) return doc
+      }
+      return undefined
+    }
+    const own = new Set<string>()
+    if (kind === "wiki") own.add(id)
+    else for (const page of pages) for (const citation of page.citations) {
+      const source = await sourceFor(citation.sourceId)
+      if (source?.documentId === id && !source.removed) { own.add(page.id); break }
+    }
+    const edges = new Map<string, Set<string>>()
+    for (const page of pages) {
+      checkAbort(signal)
+      const targets = new Set<string>()
+      // 代码块中的示例不是页面间引用。
+      const content = page.content.replace(/^ {0,3}(`{3,}|~{3,})[^\n]*\n[\s\S]*?^ {0,3}\1[ \t]*$/gm, "")
+      for (const match of content.matchAll(/\]\(wiki\/([a-f0-9]{32})\)/gu)) if (byId.has(match[1]!)) targets.add(match[1]!)
+      for (const match of content.matchAll(/\[\[([^\]\n]{1,200})\]\]/gu)) {
+        const title = (match[1] ?? "").split("|")[0]!.trim().normalize("NFC")
+        const ids = titles.get(title)
+        if (ids?.length === 1) targets.add(ids[0]!)
+      }
+      edges.set(page.id, targets)
+    }
+    const directions = new Map<string, { outgoing: boolean; incoming: boolean }>()
+    for (const [from, targets] of edges) for (const to of targets) {
+      if (own.has(from) && !own.has(to)) { const value = directions.get(to) ?? { incoming: false, outgoing: false }; value.outgoing = true; directions.set(to, value) }
+      if (!own.has(from) && own.has(to)) { const value = directions.get(from) ?? { incoming: false, outgoing: false }; value.incoming = true; directions.set(from, value) }
+    }
+    const related: KnowledgeRelated[] = []
+    for (const [pageId, direction] of directions) {
+      const page = byId.get(pageId)!
+      const doc = kind === "document" ? await documentFor(page) : undefined
+      const item: KnowledgeRelated = { kind: doc === undefined ? "wiki" : "document", id: doc?.id ?? page.id, title: doc?.title ?? page.title, stale: await this.isStale(page.citations), direction: direction.incoming && direction.outgoing ? "both" : direction.incoming ? "incoming" : "outgoing" }
+      const existing = related.find(entry => entry.kind === item.kind && entry.id === item.id)
+      if (existing === undefined) related.push(item)
+      else related[related.indexOf(existing)] = { ...existing, stale: existing.stale || item.stale, direction: existing.direction === item.direction ? existing.direction : "both" }
+    }
+    related.sort((a, b) => Number(a.stale) - Number(b.stale) || a.title.localeCompare(b.title) || a.id.localeCompare(b.id))
+    return { related: related.slice(0, 50), truncated: related.length > 50 }
   }
   async lint(signal?: AbortSignal): Promise<{ stalePages: string[]; brokenLinks: Array<{ page: string; target: string }>; missingSnapshots: string[]; corruptSnapshots: string[]; truncated: boolean }> {
     const pages: Page[] = []

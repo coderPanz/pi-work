@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react"
 import type { KnowledgeDocument, KnowledgeFolder, KnowledgeItem, KnowledgeSearchItem } from "@pi/shared-types"
 import { invoke } from "../ipc.ts"
+import { htmlToKnowledgeMarkdown } from "../lib/knowledgeHtml.ts"
 
 type SaveInput = { id?: string; revision?: string; title: string; content: string; folderId?: string | null }
 const RECENT_KEY = "pi.knowledge.recent"
@@ -84,6 +85,16 @@ export function useKnowledge() {
     } finally { if (generation === readGeneration.current) setReading(false) }
   }
   const clearDocument = (): void => { readGeneration.current += 1; setReading(false); setDocument(undefined) }
+  const refreshRelations = useCallback(async (): Promise<void> => {
+    if (document === undefined || document.kind === "source") return
+    const generation = readGeneration.current
+    try {
+      const result = await invoke("knowledge.read", { kind: document.kind, id: document.id })
+      if (generation !== readGeneration.current) return
+      setDocument(current => current?.kind === document.kind && current.id === document.id && current.revision === document.revision && current.updatedAt === document.updatedAt
+        ? { ...current, related: result.related, relatedTruncated: result.relatedTruncated } : current)
+    } catch { /* 保留当前内容；再次打开时会重新读取关系。 */ }
+  }, [document])
   const refresh = (): void => { void load(query); if (document !== undefined) void open(document.kind, document.id, document.hash) }
   const save = async (input: SaveInput): Promise<KnowledgeDocument | undefined> => {
     if (!input.title.trim()) { setError("请输入文档标题。"); return undefined }
@@ -142,15 +153,17 @@ export function useKnowledge() {
     finally { setBusy(false) }
   }
   const importFile = async (file: File, folderId?: string): Promise<boolean> => {
-    if (!/\.(md|markdown|txt)$/i.test(file.name)) { setError("仅支持 Markdown 或文本文件。"); return false }
+    if (!/\.(md|markdown|txt|html|htm)$/i.test(file.name)) { setError("仅支持 Markdown、HTML 或文本文件。"); return false }
     if (file.size > 128 * 1024) { setError("文件不能超过 128 KiB。"); return false }
     try {
       const bytes = new Uint8Array(await file.arrayBuffer())
-      if (bytes.includes(0)) throw new Error("仅支持 UTF-8 文本或 Markdown 文件。")
-      const content = new TextDecoder("utf-8", { fatal: true }).decode(bytes)
-      return (await save({ title: file.name, content, ...(folderId === undefined ? {} : { folderId }) })) !== undefined
-    } catch (cause) { setError(cause instanceof Error && cause.message.includes("UTF-8") ? cause.message : "无法读取文件，请选择 UTF-8 文本或 Markdown 文件。"); return false }
+      if (bytes.includes(0)) throw new Error("仅支持 UTF-8 编码的 Markdown、HTML 或文本文件。")
+      const text = new TextDecoder("utf-8", { fatal: true }).decode(bytes)
+      const content = /\.html?$/i.test(file.name) ? htmlToKnowledgeMarkdown(text) : text
+      if (/\.html?$/i.test(file.name) && !content.trim()) throw new Error("HTML 中没有可导入的正文。")
+      return (await save({ title: file.name.replace(/\.html?$/i, ".md"), content, ...(folderId === undefined ? {} : { folderId }) })) !== undefined
+    } catch (cause) { setError(cause instanceof Error && (cause.message.includes("UTF-8") || cause.message.includes("HTML 中")) ? cause.message : "无法读取文件，请选择 UTF-8 编码的 Markdown、HTML 或文本文件。"); return false }
   }
   const reportError = (message: string): void => setError(message)
-  return { items, folders, recent, document, query, searchText, setSearchText, nextOffset, truncated, loading, reading, busy, saving, error, search, refresh, refreshList, more, open, clearDocument, save, remove, removeById, changeDocument, createFolder, importFile, reportError, clearError: () => setError(undefined) }
+  return { items, folders, recent, document, query, searchText, setSearchText, nextOffset, truncated, loading, reading, busy, saving, error, search, refresh, refreshList, refreshRelations, more, open, clearDocument, save, remove, removeById, changeDocument, createFolder, importFile, reportError, clearError: () => setError(undefined) }
 }

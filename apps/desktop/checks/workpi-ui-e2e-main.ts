@@ -104,6 +104,36 @@ async function run(): Promise<void> {
   await capture("04-knowledge-saved")
   assert.match(await evaluate<string>('document.querySelector(\'[aria-label="文档工作区"] article\').textContent'), /本地持久化/)
 
+  // Import real HTML through the file input, including the conversion warning.
+  const chooseHtml = async (): Promise<void> => {
+    await evaluate(`(() => {
+      const transfer = new DataTransfer();
+      transfer.items.add(new File(['<!doctype html><html><head><title>页面标题</title><script>window.htmlImportExecuted=1</script></head><body><h1>HTML 导入标题</h1><p>正文 <strong>重点</strong> 和 <a href="https://example.com">链接</a></p><ul><li>列表项目</li></ul><table><tr><th>名称</th><th>数值</th></tr><tr><td>条目</td><td>42</td></tr></table></body></html>'], '导入示例.html', {type:'text/html'}));
+      const input = document.querySelector('[aria-label="选择本地文档"]'); input.files = transfer.files; input.dispatchEvent(new Event('change', {bubbles:true}));
+    })()`)
+  }
+  await chooseHtml()
+  await waitFor(async () => await exists('[role="dialog"]'), "HTML 转换提示未显示")
+  await clickText('[role="dialog"]', '取消')
+  assert.equal(await evaluate<boolean>('document.querySelector(\'[aria-label="知识库导航"]\').textContent.includes("导入示例.md")'), false)
+  await chooseHtml()
+  await clickText('[role="dialog"]', '导入')
+  await waitFor(async () => await evaluate<boolean>('document.querySelector(\'[aria-label="文档工作区"] article\')?.textContent.includes("HTML 导入标题") ?? false'), "HTML 文档未导入")
+  assert.equal(await evaluate<boolean>('document.querySelector(\'[aria-label="文档工作区"] article strong\')?.textContent === "重点"'), true)
+  assert.equal(await evaluate<boolean>('document.querySelector(\'[aria-label="文档工作区"] article table\')?.textContent.includes("42") ?? false'), true)
+  assert.equal(await evaluate('window.htmlImportExecuted ?? null'), null)
+  await clickText('[aria-label="知识库导航"]', 'WorkPi 2.0 验收文档')
+  await clickText('[aria-label="知识库导航"]', '导入示例.md')
+  await waitFor(async () => await evaluate<boolean>('document.querySelector(\'[aria-label="文档工作区"] article\')?.textContent.includes("HTML 导入标题") ?? false'), "HTML 文档重新打开失败")
+  await clickText('[aria-label="文档工作区"]', '编辑')
+  await waitFor(async () => await exists('[aria-label="文档正文"]') || await exists('#knowledge-content'), '导入文档无法编辑')
+  await evaluate(`(() => { const el = document.querySelector('[aria-label="文档正文"]') ?? document.querySelector('#knowledge-content'); el.focus() })()`)
+  await web.insertText('补充文字')
+  await clickText('[aria-label="文档工作区"]', '保存')
+  await waitFor(async () => await evaluate<boolean>('document.querySelector(\'[aria-label="文档工作区"] article\')?.textContent.includes("补充文字") ?? false'), '导入文档编辑未保存')
+  await capture('04a-html-import')
+  await clickText('[aria-label="知识库导航"]', 'WorkPi 2.0 验收文档')
+
   // The shared dialog opens within the viewport and Escape restores focus.
   await click('[aria-label="设置"]')
   await waitFor(async () => await exists('[role="dialog"]'), "设置弹窗未打开")

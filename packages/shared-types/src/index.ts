@@ -132,4 +132,4 @@ export type {
   SubappRuntimeStatus,
 } from "./subapps.ts"
 
-export type { KnowledgeItem, KnowledgeSearchItem, KnowledgeCitation, KnowledgeDocument, KnowledgeFolder, KnowledgeOrganizeJob, KnowledgeCard } from "./knowledge.ts"
+export type { KnowledgeItem, KnowledgeSearchItem, KnowledgeCitation, KnowledgeDocument, KnowledgeFolder, KnowledgeOrganizeJob, KnowledgeOrganizerUsage, KnowledgeCard, KnowledgeRelated } from "./knowledge.ts"

@@ -167,6 +167,7 @@ export class DesktopRuntime {
 
     // 创建审批管理
     const approvalsRef: { current?: ApprovalBroker } = {}
+    const organizerRef: { current?: KnowledgeOrganizer } = {}
     // UI 与 Agent 必须共用写入队列，避免来源快照和页面更新互相覆盖。
     const knowledge = options.memory === true ? undefined : new KnowledgeStore({ root: path.join(paths.root, "knowledge"), workspace: paths.workspace })
     if (knowledge !== undefined) await knowledge.reconcileDocuments()
@@ -180,7 +181,7 @@ export class DesktopRuntime {
             approvalsRef.current?.request(request, context) ?? false,
         }),
         createWebSearchExtension(),
-        ...(knowledge === undefined ? [] : [createKnowledgeExtension({ root: path.join(paths.root, "knowledge"), workspace: paths.workspace, store: knowledge })]),
+        ...(knowledge === undefined ? [] : [createKnowledgeExtension({ root: path.join(paths.root, "knowledge"), workspace: paths.workspace, store: knowledge, onDemand: id => organizerRef.current?.requestOnDemand(id) ?? Promise.resolve("unavailable") })]),
       ],
     })
 
@@ -216,6 +217,7 @@ export class DesktopRuntime {
     })
     const active = await modelRef.current.warm(BACKGROUND_CONTEXT)
     const organizer = knowledge === undefined ? undefined : new KnowledgeOrganizer(path.join(paths.root, "knowledge"), knowledge, resolveModels, () => modelRef.current?.snapshot()?.modelId, log)
+    organizerRef.current = organizer
     if (organizer !== undefined) await organizer.start()
 
     // 创建会话管理器： 用于管理会话状态
@@ -295,6 +297,8 @@ export class DesktopRuntime {
       ...(knowledge === undefined ? {} : { knowledge: {
         organizerList: () => organizer!.list(),
         organizerEnable: enabled => organizer!.setEnabled(enabled),
+        organizerOnDemand: enabled => organizer!.setOnDemand(enabled),
+        organizerConfigure: (modelId, dailyTokenLimit) => organizer!.configure(modelId, dailyTokenLimit),
         organizerEnqueue: id => organizer!.enqueue(id),
         organizerApply: id => organizer!.apply(id),
         organizerDismiss: id => organizer!.dismiss(id),
@@ -319,7 +323,10 @@ export class DesktopRuntime {
             const { source, content, hash: version } = await knowledge.readSource(id, hash)
             return { kind, id, title: source.title, content, sourcePath: source.path, hash: version, updatedAt: source.updatedAt, stale: source.removed || source.hash !== version, citations: [] }
           }
-          if (kind === "document") return { kind, ...await knowledge.document(id), stale: false, citations: [] }
+          if (kind === "document") {
+            const [document, links] = await Promise.all([knowledge.document(id), knowledge.related("document", id)])
+            return { kind, ...document, stale: false, citations: [], related: links.related, relatedTruncated: links.truncated }
+          }
           const page = await knowledge.page(id)
           const citations = await Promise.all(page.citations.map(async citation => {
             try { const source = await knowledge.source(citation.sourceId); return { ...citation, title: source.title, path: source.path } }
@@ -328,7 +335,8 @@ export class DesktopRuntime {
               return { ...citation, title: "来源已缺失", path: "" }
             }
           }))
-          return { kind, id, title: page.title, content: page.content, updatedAt: page.updatedAt, stale: await knowledge.isStale(page.citations), citations }
+          const links = await knowledge.related("wiki", id)
+          return { kind, id, title: page.title, content: page.content, updatedAt: page.updatedAt, stale: await knowledge.isStale(page.citations), citations, related: links.related, relatedTruncated: links.truncated }
         },
       } }),
       copyText: text => clipboard.writeText(text),
