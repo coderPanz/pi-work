@@ -2,11 +2,15 @@ import { createHash, randomUUID } from "node:crypto"
 import { constants } from "node:fs"
 import { mkdir, open, readFile, readdir, realpath, rename, unlink, writeFile } from "node:fs/promises"
 import path from "node:path"
+import { isImageMimeType, knowledgeImagePath, knowledgeImageReference, MAX_CHAT_IMAGE_BYTES } from "@pi/shared-types"
+import type { ChatImage, KnowledgeCard } from "@pi/shared-types"
 
 const MAX_SOURCE_BYTES = 1024 * 1024
 const MAX_PAGE_BYTES = 128 * 1024
 const MAX_FILES = 2000
 const MAX_VERSIONS = 1024
+// 用户文档会自动保存，保留已有快照并给连续编辑预留更大的版本空间。
+const MAX_DOCUMENT_VERSIONS = 100_000
 const MAX_SCAN_BYTES = 64 * 1024 * 1024
 const HASH = /^[a-f0-9]{64}$/
 const ID = /^[a-f0-9]{32}$/
@@ -20,9 +24,10 @@ type Source = {
   updatedAt: string
   removed: boolean
   versions: string[]
+  documentId?: string
 }
 export type Citation = { sourceId: string; hash: string; startLine?: number; endLine?: number }
-type Page = { id: string; title: string; citations: Citation[]; updatedAt: string; content: string }
+type Page = { id: string; title: string; citations: Citation[]; updatedAt: string; content: string; cardSummary?: string }
 export type UserDocument = { id: string; title: string; updatedAt: string; revision: string; content: string; folderId?: string }
 export type KnowledgeFolder = { id: string; name: string }
 const DOCUMENT_HEADER = "<!-- pi-kb-document:"
@@ -52,7 +57,9 @@ async function files(dir: string, extension: string): Promise<string[]> {
   try {
     const entries = await readdir(dir, { withFileTypes: true })
     const matches = entries.filter(entry => entry.isFile() && entry.name.endsWith(extension)).map(entry => entry.name).sort()
-    if (matches.length > MAX_FILES) throw new Error(`知识库超过 ${MAX_FILES} 条上限，请缩小资料范围。`)
+    // sources 同时包含外部资料和用户文档的来源，两类各允许 MAX_FILES 条。
+    const limit = path.basename(dir) === "sources" ? MAX_FILES * 2 : MAX_FILES
+    if (matches.length > limit) throw new Error(`知识库超过 ${limit} 条上限，请缩小资料范围。`)
     return matches
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return []
@@ -62,7 +69,8 @@ async function files(dir: string, extension: string): Promise<string[]> {
 function readSourceJson(text: string): Source {
   const source = JSON.parse(text) as Source
   validId(source.id); validHash(source.hash)
-  if (typeof source.title !== "string" || typeof source.path !== "string" || typeof source.updatedAt !== "string" || typeof source.removed !== "boolean" || !Array.isArray(source.versions) || source.versions.length > MAX_VERSIONS || !source.versions.includes(source.hash)) throw new Error("知识资料元数据损坏。")
+  if (typeof source.title !== "string" || typeof source.path !== "string" || typeof source.updatedAt !== "string" || typeof source.removed !== "boolean" || !Array.isArray(source.versions) || source.versions.length > (source.documentId === undefined ? MAX_VERSIONS : MAX_DOCUMENT_VERSIONS) || !source.versions.includes(source.hash)) throw new Error("知识资料元数据损坏。")
+  if (source.documentId !== undefined) validId(source.documentId)
   for (const version of source.versions) validHash(version)
   return source
 }
@@ -72,6 +80,7 @@ function readPage(text: string): Page {
   const meta = JSON.parse(text.slice(HEADER.length, end)) as Omit<Page, "content">
   validId(meta.id)
   if (typeof meta.title !== "string" || typeof meta.updatedAt !== "string" || !Array.isArray(meta.citations) || meta.citations.length === 0 || meta.citations.length > 32) throw new Error("Wiki 页面来源无效。")
+  if (meta.cardSummary !== undefined && (typeof meta.cardSummary !== "string" || meta.cardSummary.length > 240)) throw new Error("知识卡片摘要无效。")
   for (const citation of meta.citations) { validId(citation.sourceId); validHash(citation.hash); validateLines(citation) }
   return { ...meta, content: text.slice(end + 5) }
 }
@@ -103,13 +112,42 @@ export class KnowledgeStore {
     try { return await fn() } finally { release() }
   }
   private async initialize(): Promise<void> {
-    await Promise.all(["raw", "sources", "wiki", "documents", "folders"].map(dir => mkdir(path.join(this.root, dir), { recursive: true, mode: 0o700 })))
+    await Promise.all(["raw", "sources", "wiki", "documents", "folders", "assets"].map(dir => mkdir(path.join(this.root, dir), { recursive: true, mode: 0o700 })))
   }
   private sourceFile(id: string): string { validId(id); return path.join(this.root, "sources", `${id}.json`) }
   private pageFile(id: string): string { validId(id); return path.join(this.root, "wiki", `${id}.md`) }
   private documentFile(id: string): string { validId(id); return path.join(this.root, "documents", `${id}.md`) }
   private folderFile(id: string): string { validId(id); return path.join(this.root, "folders", `${id}.json`) }
   private rawFile(digest: string): string { validHash(digest); return path.join(this.root, "raw", `${digest}.txt`) }
+  async saveImage(image: ChatImage): Promise<{ path: string }> {
+    if (!isImageMimeType(image.mimeType) || typeof image.data !== "string" || image.data.length > Math.ceil(MAX_CHAT_IMAGE_BYTES / 3) * 4) throw new Error("图片格式不支持或单张超过 5 MB。")
+    const bytes = Buffer.from(image.data, "base64")
+    if (bytes.length === 0 || bytes.length > MAX_CHAT_IMAGE_BYTES || bytes.toString("base64") !== image.data) throw new Error("图片内容无效或超过 5 MB。")
+    const reference = knowledgeImagePath(hash(bytes), image.mimeType)
+    await this.initialize()
+    await atomicWrite(path.join(this.root, "assets", path.basename(reference)), bytes)
+    return { path: reference }
+  }
+  async readImage(reference: string): Promise<{ image: ChatImage }> {
+    const info = knowledgeImageReference(reference)
+    if (info === undefined) throw new Error("无效的图片引用。")
+    const file = await open(path.join(this.root, "assets", path.basename(knowledgeImagePath(info.digest, info.mimeType))), constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0))
+    let bytes: Buffer
+    try {
+      const stat = await file.stat()
+      if (!stat.isFile() || stat.size === 0 || stat.size > MAX_CHAT_IMAGE_BYTES) throw new Error("图片文件无效或超过 5 MB。")
+      const buffer = Buffer.allocUnsafe(MAX_CHAT_IMAGE_BYTES + 1)
+      let length = 0
+      while (length < buffer.length) {
+        const chunk = await file.read(buffer, length, buffer.length - length, length)
+        if (chunk.bytesRead === 0) break
+        length += chunk.bytesRead
+      }
+      bytes = buffer.subarray(0, length)
+    } finally { await file.close() }
+    if (bytes.length === 0 || bytes.length > MAX_CHAT_IMAGE_BYTES || hash(bytes) !== info.digest) throw new Error("图片文件已损坏。")
+    return { image: { type: "image", mimeType: info.mimeType, data: bytes.toString("base64") } }
+  }
   async source(id: string): Promise<Source> {
     const source = readSourceJson(await readFile(this.sourceFile(id), "utf8"))
     if (source.id !== id) throw new Error("资料 ID 与元数据不一致。")
@@ -124,6 +162,39 @@ export class KnowledgeStore {
     const document = readDocument(await readFile(this.documentFile(id), "utf8"))
     if (document.id !== id) throw new Error("文档 ID 与元数据不一致。")
     return document
+  }
+  /** 文档的引用身份独立于标题，保留现有原始资料的 ID 和格式。 */
+  private documentSourceId(id: string): string { validId(id); return hash(`document:${id}`).slice(0, 32) }
+  private async snapshotDocument(document: UserDocument): Promise<Source> {
+    const id = this.documentSourceId(document.id)
+    const digest = hash(document.content)
+    let previous: Source | undefined
+    try { previous = await this.source(id) } catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error }
+    if (previous !== undefined && previous.documentId !== document.id) throw new Error("文档来源 ID 冲突。")
+    if (previous !== undefined && !previous.versions.includes(digest) && previous.versions.length >= MAX_DOCUMENT_VERSIONS) throw new Error("该文档的历史版本已达到上限。")
+    if (previous?.hash === digest && previous.title === document.title && !previous.removed) { await this.raw(digest); return previous }
+    await this.initialize()
+    await atomicWrite(this.rawFile(digest), document.content)
+    const source: Source = { id, documentId: document.id, path: `knowledge://documents/${document.id}`, title: document.title, hash: digest, updatedAt: document.updatedAt, removed: false, versions: [...new Set([...(previous?.versions ?? []), digest])] }
+    await atomicWrite(this.sourceFile(id), JSON.stringify(source))
+    return source
+  }
+  /** 旧文档按需生成来源；保存后中断时也可从文档恢复来源状态。 */
+  async documentSource(id: string): Promise<Source> {
+    return this.serial(async () => await this.snapshotDocument(await this.document(id)))
+  }
+  async reconcileDocuments(): Promise<void> {
+    await this.serial(async () => {
+      for (const filename of await files(path.join(this.root, "documents"), ".md")) await this.snapshotDocument(await this.document(filename.slice(0, -3)))
+      for (const filename of await files(path.join(this.root, "sources"), ".json")) {
+        const source = await this.source(filename.slice(0, -5))
+        if (source.documentId === undefined || source.removed) continue
+        try { await this.document(source.documentId) } catch (error) {
+          if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error
+          await atomicWrite(this.sourceFile(source.id), JSON.stringify({ ...source, removed: true, updatedAt: new Date().toISOString() }))
+        }
+      }
+    })
   }
   async folders(): Promise<KnowledgeFolder[]> {
     const result: KnowledgeFolder[] = []
@@ -153,7 +224,8 @@ export class KnowledgeStore {
     return this.serial(async () => {
       const title = input.title.trim()
       if (!title || title.length > 200 || /[\r\n]/.test(title)) throw new Error("文档标题须为 1–200 字的单行文本。")
-      if (!input.content.trim() || Buffer.byteLength(input.content) > MAX_PAGE_BYTES) throw new Error("文档正文不能为空或超过 128 KiB。")
+      if (Buffer.byteLength(input.content) > MAX_PAGE_BYTES) throw new Error("文档正文不能超过 128 KiB。")
+      if (/!\[[^\]]*\]\(blob:/i.test(input.content)) throw new Error("图片仍在处理中，请稍后再保存。")
       let previous: UserDocument | undefined
       if (input.id !== undefined) {
         previous = await this.document(input.id)
@@ -168,6 +240,14 @@ export class KnowledgeStore {
       const { content, ...meta } = document
       await this.initialize()
       await atomicWrite(this.documentFile(document.id), `${DOCUMENT_HEADER}${JSON.stringify(meta)} -->\n${content}`)
+      try { await this.snapshotDocument(document) } catch (error) {
+        // 快照写入失败时恢复文档，避免向编辑器报告失败却已经提交新版本。
+        try {
+          if (previous === undefined) await unlink(this.documentFile(document.id))
+          else { const { content: oldContent, ...oldMeta } = previous; await atomicWrite(this.documentFile(previous.id), `${DOCUMENT_HEADER}${JSON.stringify(oldMeta)} -->\n${oldContent}`) }
+        } catch (rollback) { throw new AggregateError([error, rollback], "文档快照写入和回滚均失败，请刷新并检查文档。") }
+        throw error
+      }
       return document
     })
   }
@@ -176,6 +256,15 @@ export class KnowledgeStore {
       const previous = await this.document(id)
       if (previous.revision !== revision) throw new Error("文档已被其他操作修改，请重新打开后再删除。")
       await unlink(this.documentFile(id))
+      try {
+        const source = await this.source(this.documentSourceId(id))
+        await atomicWrite(this.sourceFile(source.id), JSON.stringify({ ...source, removed: true, updatedAt: new Date().toISOString() }))
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === "ENOENT") return
+        try { const { content, ...meta } = previous; await atomicWrite(this.documentFile(id), `${DOCUMENT_HEADER}${JSON.stringify(meta)} -->\n${content}`) }
+        catch (rollback) { throw new AggregateError([error, rollback], "来源更新和文档恢复均失败，请刷新并检查文档。") }
+        throw error
+      }
     })
   }
   private async raw(digest: string): Promise<string> {
@@ -237,12 +326,17 @@ export class KnowledgeStore {
       if (!source.removed) await atomicWrite(this.sourceFile(id), JSON.stringify({ ...source, removed: true, updatedAt: new Date().toISOString() }))
     })
   }
-  async writePage(input: { title: string; content: string; citations: Citation[] }, signal?: AbortSignal): Promise<Page> {
+  async writePage(input: { title: string; content: string; citations: Citation[]; id?: string; expectedUpdatedAt?: string; expectedDocument?: { id: string; revision: string }; cardSummary?: string }, signal?: AbortSignal): Promise<Page> {
     return this.serial(async () => {
       checkAbort(signal)
+      if (input.expectedDocument !== undefined) {
+        const document = await this.document(input.expectedDocument.id)
+        if (document.revision !== input.expectedDocument.revision) throw new Error("文档已更新，请重新整理。")
+      }
       const title = input.title.trim()
       if (!title || title.length > 200 || /[\r\n]/.test(title)) throw new Error("页面标题须为 1–200 字的单行文本。")
       if (!input.content.trim() || Buffer.byteLength(input.content) > MAX_PAGE_BYTES) throw new Error("页面内容不能为空或超过 128 KiB。")
+      if (input.cardSummary !== undefined && (!input.cardSummary.trim() || input.cardSummary.length > 240)) throw new Error("知识卡片摘要须为 1–240 字。")
       if (input.citations.length === 0 || input.citations.length > 32) throw new Error("每个 Wiki 页面必须引用 1–32 个资料版本。")
       for (const citation of input.citations) {
         const source = await this.source(citation.sourceId)
@@ -254,8 +348,19 @@ export class KnowledgeStore {
           if ((citation.endLine ?? citation.startLine) > count) throw new Error(`资料 ${citation.sourceId} 的引用行号超出原文。`)
         }
       }
-      const id = hash(title.normalize("NFC")).slice(0, 32)
-      const page: Page = { id, title, citations: input.citations, updatedAt: new Date().toISOString(), content: input.content }
+      const id = input.id ?? hash(title.normalize("NFC")).slice(0, 32)
+      validId(id)
+      if (input.id !== undefined) {
+        let existing: Page | undefined
+        try { existing = await this.page(id) } catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error }
+        if (existing?.updatedAt !== input.expectedUpdatedAt) {
+          // 整理结果已写入但任务状态尚未保存时，重启后可安全完成同一写入。
+          const same = existing !== undefined && existing.title === title && existing.content === input.content && existing.cardSummary === input.cardSummary && JSON.stringify(existing.citations) === JSON.stringify(input.citations)
+          if (same && existing !== undefined && input.expectedDocument !== undefined) return existing
+          throw new Error("知识页面已被修改，请重新整理。")
+        }
+      }
+      const page: Page = { id, title, citations: input.citations, updatedAt: new Date().toISOString(), content: input.content, ...(input.cardSummary === undefined ? {} : { cardSummary: input.cardSummary.trim() }) }
       const { content, ...meta } = page
       await this.initialize()
       checkAbort(signal)
@@ -282,12 +387,26 @@ export class KnowledgeStore {
     if (!source.versions.includes(version)) throw new Error("该版本不属于此资料。")
     return { source, hash: version, content: await this.raw(version) }
   }
+  async cards(offset = 0): Promise<{ cards: KnowledgeCard[]; nextOffset: number | null }> {
+    const cards: KnowledgeCard[] = []
+    for (const filename of await files(path.join(this.root, "wiki"), ".md")) {
+      const page = await this.page(filename.slice(0, -3))
+      const citation = page.citations[0]!
+      let source: Source
+      try { source = await this.source(citation.sourceId) } catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") continue; throw error }
+      const fallback = page.content.replace(/^---\s*\n[\s\S]*?\n---\s*\n/, "").split("\n").map(line => line.trim()).find(line => line !== "" && !/^(?:#|>|[-*]|\d+\.|```)/.test(line))?.replace(/\[([^\]]+)\]\([^)]*\)/g, "$1").replace(/[*_`]/g, "") ?? "打开原文查看详细内容。"
+      cards.push({ id: page.id, title: page.title, summary: page.cardSummary ?? fallback.slice(0, 160), updatedAt: page.updatedAt, stale: await this.isStale(page.citations), target: source.documentId !== undefined && !source.removed ? { kind: "document", id: source.documentId } : { kind: "source", id: source.id, hash: citation.hash } })
+    }
+    cards.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt) || a.id.localeCompare(b.id))
+    const start = Math.max(0, Math.floor(offset))
+    return { cards: cards.slice(start, start + 50), nextOffset: start + 50 < cards.length ? start + 50 : null }
+  }
   async list(offset = 0, signal?: AbortSignal): Promise<{ items: Array<{ kind: "source" | "wiki" | "document"; id: string; title: string; stale: boolean; updatedAt?: string; folderId?: string }>; nextOffset: number | null }> {
     const items: Array<{ kind: "source" | "wiki" | "document"; id: string; title: string; stale: boolean; updatedAt?: string; folderId?: string }> = []
     for (const filename of await files(path.join(this.root, "sources"), ".json")) {
       checkAbort(signal)
       const source = await this.source(filename.slice(0, -5))
-      if (!source.removed) items.push({ kind: "source", id: source.id, title: source.title, stale: false })
+      if (!source.removed && source.documentId === undefined) items.push({ kind: "source", id: source.id, title: source.title, stale: false })
     }
     for (const filename of await files(path.join(this.root, "wiki"), ".md")) {
       checkAbort(signal)
@@ -319,10 +438,18 @@ export class KnowledgeStore {
       if (await this.isStale(page.citations)) stalePages.push(page.id)
     }
     const titles = new Set(pages.map(page => page.title.normalize("NFC")))
+    const ids = new Set(pages.map(page => page.id))
+    const sourceIds = new Set((await files(path.join(this.root, "sources"), ".json")).map(filename => filename.slice(0, -5)))
     for (const page of pages) {
       for (const match of page.content.matchAll(/\[\[([^\]\n]{1,200})\]\]/gu)) {
         const target = (match[1] ?? "").split("|")[0]?.trim() ?? ""
+        const sourceLink = /^sources\/([a-f0-9]{32})$/.exec(target)
+        if (sourceLink !== null) { if (!sourceIds.has(sourceLink[1]!)) brokenLinks.push({ page: page.id, target }); continue }
         if (target && !titles.has(target.normalize("NFC"))) brokenLinks.push({ page: page.id, target })
+      }
+      for (const match of page.content.matchAll(/\]\(wiki\/([a-f0-9]{32})\)/gu)) {
+        const target = match[1]!
+        if (!ids.has(target)) brokenLinks.push({ page: page.id, target })
       }
     }
     for (const filename of await files(path.join(this.root, "sources"), ".json")) {
@@ -363,7 +490,7 @@ export class KnowledgeStore {
     for (const filename of await files(path.join(this.root, "sources"), ".json")) {
       checkAbort(signal)
       const source = await this.source(filename.slice(0, -5))
-      if (source.removed) continue
+      if (source.removed || source.documentId !== undefined) continue
       const content = await this.raw(source.hash)
       scannedBytes += Buffer.byteLength(content)
       if (scannedBytes > MAX_SCAN_BYTES) { truncated = true; break }

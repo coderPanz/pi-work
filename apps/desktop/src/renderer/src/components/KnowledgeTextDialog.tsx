@@ -1,22 +1,15 @@
-import { useRef, useState, type FormEvent } from "react"
-import { createPortal } from "react-dom"
-import { useDialogFocus } from "../hooks/useDialogFocus.ts"
+import { useId, useRef, useState, type FormEvent } from "react"
+import { Button, Dialog, Input } from "./ui/index.ts"
 
 export function KnowledgeTextDialog({ title, label, initial, busy, error, onCancel, onSave }: {
   readonly title: string; readonly label: string; readonly initial: string; readonly busy: boolean
   readonly error?: string; readonly onCancel: () => void; readonly onSave: (value: string) => void
 }) {
-  const dialog = useRef<HTMLElement>(null)
+  const formId = useId()
   const input = useRef<HTMLInputElement>(null)
   const [value, setValue] = useState(initial)
-  useDialogFocus(dialog, input, onCancel, busy)
-  const submit = (event: FormEvent): void => { event.preventDefault(); if (value.trim()) onSave(value.trim()) }
-  return createPortal(<div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/30 p-4" onMouseDown={event => { if (event.target === event.currentTarget && !busy) onCancel() }}>
-    <section ref={dialog} role="dialog" aria-modal="true" aria-labelledby="knowledge-dialog-title" tabIndex={-1} className="w-full max-w-[400px] rounded-2xl border border-divider bg-surface p-5 shadow-2xl">
-      <h2 id="knowledge-dialog-title" className="text-[16px] font-semibold">{title}</h2>
-      <form onSubmit={submit}><label className="sr-only" htmlFor="knowledge-dialog-input">{label}</label><input id="knowledge-dialog-input" ref={input} className="pi-field mt-4" maxLength={title === "新建文件夹" ? 100 : 200} value={value} disabled={busy} onChange={event => setValue(event.target.value)} />{error ? <p role="alert" className="mt-2 text-[12px] text-danger">{error}</p> : null}
-        <div className="mt-5 flex justify-end gap-2"><button type="button" disabled={busy} className="rounded-lg border border-control-border px-3 py-2 text-[12px] hover:bg-hover" onClick={onCancel}>取消</button><button type="submit" disabled={busy || !value.trim()} className="rounded-lg bg-primary px-3 py-2 text-[12px] font-medium text-white hover:opacity-85">{busy ? "保存中…" : "确定"}</button></div>
-      </form>
-    </section>
-  </div>, document.body)
+  const submit = (event: FormEvent): void => { event.preventDefault(); if (!busy && value.trim()) onSave(value.trim()) }
+  return <Dialog title={title} size="sm" busy={busy} initialFocusRef={input} onClose={onCancel} footer={<div className="workpi-footer-actions"><Button disabled={busy} onClick={onCancel}>取消</Button><Button type="submit" form={formId} variant="primary" loading={busy} disabled={!value.trim()}>{busy ? "保存中…" : "确定"}</Button></div>}>
+    <form id={formId} onSubmit={submit}><Input ref={input} label={label} maxLength={title === "新建文件夹" ? 100 : 200} value={value} disabled={busy} error={error} onChange={event => setValue(event.target.value)} /></form>
+  </Dialog>
 }

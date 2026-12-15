@@ -1,5 +1,5 @@
 import type { ChatImage } from "./images.ts"
-import type { KnowledgeDocument, KnowledgeFolder, KnowledgeItem, KnowledgeSearchItem } from "./knowledge.ts"
+import type { KnowledgeCard, KnowledgeDocument, KnowledgeFolder, KnowledgeItem, KnowledgeSearchItem, KnowledgeOrganizeJob } from "./knowledge.ts"
 /**
  * IPC ：渲染进程通过该层调用主进程的方法
  */
@@ -13,10 +13,18 @@ import type { InputSubmissionView } from "./submission.ts"
 export type WhenBusy = "steer" | "followUp" | "reject"
 
 export type IpcMap = {
+  "knowledge.organizer.list": { readonly request: Record<string, never>; readonly response: { readonly enabled: boolean; readonly jobs: readonly KnowledgeOrganizeJob[] } }
+  "knowledge.organizer.enable": { readonly request: { readonly enabled: boolean }; readonly response: Record<string, never> }
+  "knowledge.organizer.enqueue": { readonly request: { readonly id: string }; readonly response: Record<string, never> }
+  "knowledge.organizer.apply": { readonly request: { readonly id: string }; readonly response: Record<string, never> }
+  "knowledge.organizer.dismiss": { readonly request: { readonly id: string }; readonly response: Record<string, never> }
+  "knowledge.saveImage": { readonly request: { readonly image: ChatImage }; readonly response: { readonly path: string } }
+  "knowledge.readImage": { readonly request: { readonly path: string }; readonly response: { readonly image: ChatImage } }
   "knowledge.list": {
     readonly request: { readonly offset?: number }
     readonly response: { readonly items: readonly KnowledgeItem[]; readonly nextOffset: number | null }
   }
+  "knowledge.cards": { readonly request: { readonly offset?: number }; readonly response: { readonly cards: readonly KnowledgeCard[]; readonly nextOffset: number | null } }
   "knowledge.search": {
     readonly request: { readonly query: string }
     readonly response: { readonly results: readonly KnowledgeSearchItem[]; readonly truncated: boolean }

@@ -32,9 +32,11 @@ import {
 import type { ApprovalContext, ApprovalRequest } from "@pi/ext-coding"
 import { createCodingExtension } from "@pi/ext-coding"
 import { createKnowledgeExtension, KnowledgeStore } from "@pi/ext-kb"
+import { createWebSearchExtension } from "@pi/ext-web"
 import type { HostInfo, PushMap, PushChannel, ViewFrame } from "@pi/shared-types"
 
 import { createSafeStorageSecret } from "./secret-store.ts"
+import { KnowledgeOrganizer } from "./knowledge-organizer.ts"
 
 // 桌面端运行时配置
 export type DesktopRuntimeOptions = {
@@ -93,6 +95,7 @@ export class DesktopRuntime {
   readonly #manager: SessionManager
   readonly #stopClose: () => void
   readonly #log: NonNullable<DesktopRuntimeOptions["log"]>
+  readonly #organizer: KnowledgeOrganizer | undefined
   #viewsClosing: Promise<void> | undefined
 
   private constructor(input: {
@@ -108,6 +111,7 @@ export class DesktopRuntime {
     registry: ReturnType<typeof createPiRegistry>
     subappModels: () => Models
     subappDefaultModel: () => { provider: string; modelId: string } | undefined
+    organizer: KnowledgeOrganizer | undefined
   }) {
     this.paths = input.paths
     this.host = input.host
@@ -118,6 +122,7 @@ export class DesktopRuntime {
     this.registry = input.registry
     this.subappModels = input.subappModels
     this.subappDefaultModel = input.subappDefaultModel
+    this.#organizer = input.organizer
     this.#publish = input.options.publish
     this.#stopSink = input.stopSink
     this.#manager = input.manager
@@ -162,6 +167,9 @@ export class DesktopRuntime {
 
     // 创建审批管理
     const approvalsRef: { current?: ApprovalBroker } = {}
+    // UI 与 Agent 必须共用写入队列，避免来源快照和页面更新互相覆盖。
+    const knowledge = options.memory === true ? undefined : new KnowledgeStore({ root: path.join(paths.root, "knowledge"), workspace: paths.workspace })
+    if (knowledge !== undefined) await knowledge.reconcileDocuments()
     // 创建注册表： 用于存储扩展
     const registry = createPiRegistry({
       extensions: [
@@ -171,7 +179,8 @@ export class DesktopRuntime {
           approve: (request: ApprovalRequest, context: ApprovalContext) => // 审批
             approvalsRef.current?.request(request, context) ?? false,
         }),
-        ...(options.memory === true ? [] : [createKnowledgeExtension({ root: path.join(paths.root, "knowledge"), workspace: paths.workspace })]),
+        createWebSearchExtension(),
+        ...(knowledge === undefined ? [] : [createKnowledgeExtension({ root: path.join(paths.root, "knowledge"), workspace: paths.workspace, store: knowledge })]),
       ],
     })
 
@@ -206,6 +215,8 @@ export class DesktopRuntime {
       secret: createSafeStorageSecret(path.join(paths.root, "model-key.bin")),
     })
     const active = await modelRef.current.warm(BACKGROUND_CONTEXT)
+    const organizer = knowledge === undefined ? undefined : new KnowledgeOrganizer(path.join(paths.root, "knowledge"), knowledge, resolveModels, () => modelRef.current?.snapshot()?.modelId, log)
+    if (organizer !== undefined) await organizer.start()
 
     // 创建会话管理器： 用于管理会话状态
     const manager = await SessionManager.open({
@@ -270,7 +281,6 @@ export class DesktopRuntime {
     }
 
     // 桌面与 Agent 共用知识库目录，资料内容由知识库存储校验。
-    const knowledge = options.memory === true ? undefined : new KnowledgeStore({ root: path.join(paths.root, "knowledge"), workspace: paths.workspace })
     // 创建路由处理： 用于处理 IPC 请求
     const router = new IpcRouter({
       harness: host.harness,
@@ -283,10 +293,25 @@ export class DesktopRuntime {
       models: modelRef.current,
       workspace: paths.workspace,
       ...(knowledge === undefined ? {} : { knowledge: {
+        organizerList: () => organizer!.list(),
+        organizerEnable: enabled => organizer!.setEnabled(enabled),
+        organizerEnqueue: id => organizer!.enqueue(id),
+        organizerApply: id => organizer!.apply(id),
+        organizerDismiss: id => organizer!.dismiss(id),
+        saveImage: image => knowledge.saveImage(image),
+        readImage: imagePath => knowledge.readImage(imagePath),
         list: (offset: number) => knowledge.list(offset),
+        cards: (offset: number) => knowledge.cards(offset),
         search: (query: string) => knowledge.search(query),
-        saveDocument: async input => ({ kind: "document", ...await knowledge.saveDocument(input), stale: false, citations: [] }),
-        deleteDocument: (id, revision) => knowledge.deleteDocument(id, revision),
+        saveDocument: async input => {
+          const doc = await knowledge.saveDocument(input)
+          await organizer!.documentSaved(doc.id).catch(error => log("knowledge enqueue failed", { error: String(error) }))
+          return { kind: "document", ...doc, stale: false, citations: [] }
+        },
+        deleteDocument: async (id, revision) => {
+          await knowledge.deleteDocument(id, revision)
+          await organizer!.documentDeleted(id).catch(error => log("knowledge cleanup failed", { error: String(error) }))
+        },
         folders: async () => ({ folders: await knowledge.folders() }),
         createFolder: name => knowledge.createFolder(name),
         read: async (kind: "source" | "wiki" | "document", id: string, hash?: string) => {
@@ -334,6 +359,7 @@ export class DesktopRuntime {
       stopSink,
       manager,
       registry,
+      organizer,
       subappModels: resolveModels,
       subappDefaultModel: () => {
         const modelId = modelRef.current?.snapshot()?.modelId
@@ -370,7 +396,7 @@ export class DesktopRuntime {
 
   #closeViews(): Promise<void> {
     this.#viewsClosing ??= (async () => {
-      const results = await Promise.allSettled([this.hub.closeAll(), this.#manager.closeWatches()])
+      const results = await Promise.allSettled([this.hub.closeAll(), this.#manager.closeWatches(), this.#organizer?.close()])
       const errors = results.flatMap(result => result.status === "rejected" ? [result.reason] : [])
       if (errors.length > 0) throw new AggregateError(errors, "会话订阅清理失败。")
     })()

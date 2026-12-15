@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react"
+import { useCallback, useEffect, useRef, useState } from "react"
 
 import { EntryKind, failedInput, hostUnavailable, submissionFailure } from "@pi/shared-types"
 import type { ChatImage, SubappInstallation } from "@pi/shared-types"
@@ -39,6 +39,7 @@ import { useSubmission } from "./hooks/useSubmission.ts"
 import { useSubapps } from "./hooks/useSubapps.ts"
 import { useBrowser } from "./hooks/useBrowser.ts"
 import { ChatDrafts } from "./lib/chatDrafts.ts"
+import { Button } from "./components/ui/Button.tsx"
 
 export function App() {
   // 获取应用信息和状态，host.status 左侧会话列表的汇总信息
@@ -50,11 +51,22 @@ export function App() {
   const [knowledgeOpen, setKnowledgeOpen] = useState(false)
   const [knowledgeDirty, setKnowledgeDirty] = useState(false)
   const [knowledgeBusy, setKnowledgeBusy] = useState(false)
+  const knowledgeFlush = useRef<(() => Promise<boolean>) | undefined>(undefined)
+  const knowledgeLeaving = useRef(false)
   const [pendingLeave, setPendingLeave] = useState<(() => void) | undefined>()
   const requestKnowledgeLeave = (action: () => void): void => {
-    if (knowledgeOpen && knowledgeBusy) return
-    if (knowledgeOpen && knowledgeDirty) { setPendingLeave(() => action); return }
-    action()
+    if (!knowledgeOpen) { action(); return }
+    if (knowledgeBusy || knowledgeLeaving.current) return
+    knowledgeLeaving.current = true
+    void (async () => {
+      try {
+        const saved = await (knowledgeFlush.current?.() ?? Promise.resolve(!knowledgeDirty))
+        if (saved) action()
+        else setPendingLeave(() => action)
+      } catch {
+        setPendingLeave(() => action)
+      } finally { knowledgeLeaving.current = false }
+    })()
   }
   useEffect(() => { window.pi?.setKnowledgeDirty(knowledgeOpen && (knowledgeDirty || knowledgeBusy)) }, [knowledgeOpen, knowledgeDirty, knowledgeBusy])
   useEffect(() => {
@@ -65,6 +77,7 @@ export function App() {
   }, [knowledgeOpen, knowledgeDirty, knowledgeBusy])
   // 侧栏收起后保留窄栏，展开按钮始终可发现；偏好在本机持久化。
   const [sidebarCollapsed, setSidebarCollapsed] = useState(() => localStorage.getItem("pi.sidebar.collapsed") === "true")
+  const [recentExpanded, setRecentExpanded] = useState(() => localStorage.getItem("pi.sidebar.recentExpanded") !== "false")
   const [error, setError] = useState<string | undefined>(undefined)
   const subapps = useSubapps(host.loaded, setError)
   const browser = useBrowser(setError)
@@ -89,6 +102,7 @@ export function App() {
     localStorage.setItem("pi.sidebar.collapsed", String(sidebarCollapsed))
     void window.pi?.subapps.setWorkspaceSidebarCollapsed(sidebarCollapsed).catch(() => {})
   }, [sidebarCollapsed])
+  useEffect(() => { localStorage.setItem("pi.sidebar.recentExpanded", String(recentExpanded)) }, [recentExpanded])
   // 文件在卡片内被编辑后，用它触发「本轮改动」刷新
   const [changesRevision, setChangesRevision] = useState(0)
   const [busyAction, setBusyAction] = useState<string | undefined>(undefined)
@@ -254,9 +268,10 @@ export function App() {
       <div className={`pi-shell grid min-h-0 flex-1 ${sidebarCollapsed ? "grid-cols-[64px_minmax(0,1fr)]" : "grid-cols-[264px_minmax(0,1fr)]"}`}>
         <aside
           aria-label="会话侧栏"
+          data-collapsed={sidebarCollapsed}
           className={sidebarCollapsed
-            ? "flex min-h-0 flex-col items-center border-r border-divider bg-sidebar pb-3"
-            : "flex min-h-0 flex-col border-r border-divider bg-sidebar px-3 pb-3"}
+            ? "pi-sidebar flex min-h-0 flex-col items-center border-r border-divider bg-sidebar pb-3"
+            : "pi-sidebar flex min-h-0 flex-col border-r border-divider bg-sidebar px-3 pb-3"}
         >
           {sidebarCollapsed ? (
             <>
@@ -270,7 +285,7 @@ export function App() {
                 disabled={createDisabled}
                 onClick={() => requestKnowledgeLeave(create)}
               >
-                <Icon name="plus" className="size-4" />
+                <Icon name="new-conversation" className="size-4" />
               </button>
               <button
                 className={`mt-1 flex size-9 items-center justify-center rounded-lg ${conversationVisible ? "bg-selection text-primary" : "text-secondary hover:bg-hover hover:text-primary"}`}
@@ -327,16 +342,18 @@ export function App() {
               <div className="pi-sidebar-topbar flex shrink-0 items-center justify-end">
                 <SidebarCollapseButton collapsed={false} onClick={() => setSidebarCollapsed(true)} />
               </div>
-              <div className="pi-titlebar mb-3 flex h-10 shrink-0 items-center gap-2.5 px-2">
-                <AssistantAvatar className="size-8" />
+              <div className="pi-titlebar pi-sidebar-brand mb-4 flex h-8 shrink-0 items-center gap-2.5 px-3">
+                <AssistantAvatar className="size-7" />
                 <div className="min-w-0">
-                  <h1 className="truncate text-[14px] font-semibold tracking-tight">WorkPi</h1>
-                  <p className="text-[10px] text-tertiary">你的 AI 工作空间</p>
+                  <h1 className="truncate text-[15px] font-semibold tracking-tight">WorkPi</h1>
                 </div>
+                <span className="pi-brand-version">2.0</span>
               </div>
-          {/* 侧栏第一行：新建会话。当前会话还没开始（没有标题）时它就是那个草稿，再点无效，但按钮保持正常样式。 */}
-          <button
-            className={`flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-[13px] font-medium active:bg-selection ${draftOpen && conversationVisible ? "bg-selection text-primary" : "text-primary hover:bg-hover"}`}
+          <nav aria-label="工作空间" className="pi-sidebar-navigation shrink-0">
+          {/* 新建会话与子应用、知识库共用列表导航。 */}
+          <Button
+            variant="ghost"
+            className="pi-sidebar-nav-item"
             disabled={createDisabled}
             aria-current={draftOpen && conversationVisible ? "page" : undefined}
             onClick={() => requestKnowledgeLeave(create)}
@@ -346,13 +363,13 @@ export function App() {
                 : "新建一个空会话"
             }
           >
-            <Icon name="plus" className="size-4" />
+            <Icon name="new-conversation" className="size-4" />
             新建会话
-          </button>
-          <div className="mt-1 shrink-0">
-            <div className="flex items-center">
+          </Button>
+          <div className="shrink-0">
+            <div className={`pi-sidebar-subapps-row flex items-center${subapps.workshopOpen ? " is-active" : ""}`}>
             <button
-              className={`flex min-w-0 flex-1 items-center gap-2.5 rounded-lg px-3 py-2 text-left text-[13px] font-medium ${subapps.workshopOpen ? "bg-selection text-primary" : "text-secondary hover:bg-hover hover:text-primary"}`}
+              className="pi-sidebar-nav-item min-w-0 flex-1"
               aria-current={subapps.workshopOpen ? "page" : undefined}
               onClick={openWorkshop}
               data-tooltip="打开子应用"
@@ -367,7 +384,7 @@ export function App() {
                 type="button"
                 aria-label={subapps.expanded ? "收起子应用" : "展开子应用"}
                 aria-expanded={subapps.expanded}
-                className="mr-1.5 flex size-7 shrink-0 items-center justify-center rounded-md text-tertiary hover:bg-hover hover:text-primary"
+                className="mr-1.5 flex size-7 shrink-0 items-center justify-center rounded-md text-tertiary hover:text-primary"
                 onClick={() => subapps.setExpanded(value => !value)}
               >
                 <Icon name="chevron" className={`size-3 transition-transform ${subapps.expanded ? "rotate-90" : ""}`} />
@@ -388,7 +405,7 @@ export function App() {
           </div>
 
           <button
-            className={`mt-1 flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-[13px] font-medium ${knowledgeOpen ? "bg-selection text-primary" : "text-secondary hover:bg-hover hover:text-primary"}`}
+            className="pi-sidebar-nav-item"
             aria-current={knowledgeOpen ? "page" : undefined}
             onClick={openKnowledge}
             data-tooltip="打开知识库"
@@ -396,18 +413,20 @@ export function App() {
             <Icon name="knowledge" className="size-4" />
             知识库
           </button>
+          </nav>
 
-          <div className="mt-5 flex shrink-0 items-center justify-between px-3">
-            <h2 className="text-[11px] font-medium text-tertiary">最近会话</h2>
-          </div>
+          <h2 className="mt-5 shrink-0">
+            <button type="button" className="pi-sidebar-section-toggle" aria-expanded={recentExpanded} aria-controls="recent-conversations" onClick={() => setRecentExpanded(value => !value)}>
+              最近会话
+              <Icon name="chevron" className={`ml-auto size-3.5 transition-transform ${recentExpanded ? "rotate-90" : ""}`} />
+            </button>
+          </h2>
 
-          <div
-            className="mt-2 min-h-0 flex-1 space-y-1 overflow-y-auto"
-            aria-label="最近会话"
-          >
-            {recent.length === 0 ? (
-              <p className="px-2 py-1.5 text-[12px] leading-5 text-tertiary">
-                还没有会话：发一条消息就会出现在这里。
+          <div className="mt-1 min-h-0 flex-1">
+            <div id="recent-conversations" className="h-full space-y-1 overflow-y-auto" aria-label="最近会话" hidden={!recentExpanded}>
+            {!recentExpanded ? null : recent.length === 0 ? (
+              <p className="px-3 py-2 text-[12px] leading-5 text-tertiary">
+                你的工作，从一次对话开始。
               </p>
             ) : (
               <ConversationTree
@@ -418,15 +437,18 @@ export function App() {
                 now={now}
               />
             )}
+            </div>
           </div>
 
           <button
-            className="mt-2 flex w-full shrink-0 items-center gap-2.5 rounded-lg px-3 py-2 text-left text-[13px] font-medium text-secondary hover:bg-hover hover:text-primary"
+            className="pi-sidebar-settings mt-2 flex w-full shrink-0 items-center gap-2.5 rounded-lg px-3 py-2 text-left text-[14px] font-medium text-primary hover:bg-hover"
             onClick={() => setSettingsOpen(true)}
+            aria-label="设置"
             data-tooltip="模型与密钥设置"
           >
-            <Icon name="gear" className="size-3.5 text-tertiary" />
+            <Icon name="gear" className="size-4 text-tertiary" />
             设置
+            <span className="ml-auto text-[11px] font-normal text-tertiary">本机工作区</span>
           </button>
             </>
           )}
@@ -443,7 +465,7 @@ export function App() {
             if (href !== undefined && href !== null && /^https?:\/\//i.test(href)) { event.preventDefault(); browser.show(href) }
           }}
         >
-          {knowledgeOpen ? <KnowledgePanel onReturnToConversation={() => requestKnowledgeLeave(returnToConversation)} onDirtyChange={setKnowledgeDirty} onBusyChange={setKnowledgeBusy} requestLeave={requestKnowledgeLeave} /> : subapps.workshopOpen ? (
+          {knowledgeOpen ? <KnowledgePanel onReturnToConversation={() => requestKnowledgeLeave(returnToConversation)} onDirtyChange={setKnowledgeDirty} onBusyChange={setKnowledgeBusy} requestLeave={requestKnowledgeLeave} flushTarget={knowledgeFlush} /> : subapps.workshopOpen ? (
             <SubappWorkshop
               installations={subapps.installations}
               jobs={subapps.jobs}
@@ -466,13 +488,6 @@ export function App() {
               onRotateSigning={subapps.rotateSigning}
             />
           ) : <>
-          <div className="pi-titlebar flex h-14 shrink-0 items-center gap-2 border-b border-divider px-6">
-            <Icon name="message" className="size-4 text-tertiary" />
-            <span className="min-w-0 flex-1 truncate text-[12px] font-medium text-secondary">{host.conversations.find(item => item.id === selected)?.title ?? "新会话"}</span>
-            <button aria-label="打开浏览器" data-tooltip="打开浏览器" onClick={() => browser.show()} className={`flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-[12px] ${browser.open ? "border-accent/20 bg-selection text-accent" : "border-transparent text-secondary hover:bg-hover hover:text-primary"}`}>
-              <Icon name="globe" className="size-3.5" />浏览器
-            </button>
-          </div>
           <ApprovalBar
             pending={approvals.pending}
             onRespond={(id, approved) => {
@@ -488,6 +503,11 @@ export function App() {
             queued={queued}
             installations={subapps.installations}
             installCandidateId={subapps.installCandidateId}
+            onPrompt={text => {
+              if (selected === undefined || unavailable) return
+              drafts.update(selected, draft => ({ ...draft, text }))
+              document.querySelector<HTMLTextAreaElement>('[aria-label="消息输入"]')?.focus()
+            }}
             onOpenFile={(path) => {
               void run("打开文件", async () => { await invoke("file.open", { path }) })
             }}
@@ -521,6 +541,7 @@ export function App() {
             onThinkingChange={async level => selected === undefined ? false : await run("切换思考强度", async () => { await invoke("conv.setThinking", { conversationId: selected, thinkingLevel: level }) })}
             onSend={send}
             onAbort={abort}
+            controls={<Button variant="ghost" size="icon" className="pi-composer-browser" aria-label="打开浏览器" aria-pressed={browser.open} data-tooltip="打开浏览器" onClick={() => browser.show()}><Icon name="globe" className="size-4" /></Button>}
           />
           </>}
         </section>

@@ -1,3 +1,24 @@
+import type { ImageMimeType } from "./images.ts"
+
+const IMAGE_EXTENSIONS: Readonly<Record<string, ImageMimeType>> = {
+  png: "image/png", jpg: "image/jpeg", gif: "image/gif", webp: "image/webp",
+}
+
+/** 文档使用相对路径引用知识库附件，禁止任意路径和远程图片。 */
+export function knowledgeImageReference(value: string): { digest: string; mimeType: ImageMimeType; width?: number } | undefined {
+  const match = /^\.\.\/assets\/([a-f0-9]{64})\.(png|jpg|gif|webp)(?:#width=([1-9][0-9]{0,3}))?$/.exec(value)
+  if (match === null) return undefined
+  const width = match[3] === undefined ? undefined : Number(match[3])
+  if (width !== undefined && width > 4096) return undefined
+  return { digest: match[1]!, mimeType: IMAGE_EXTENSIONS[match[2]!]!, ...(width === undefined ? {} : { width }) }
+}
+
+export function knowledgeImagePath(digest: string, mimeType: ImageMimeType): string {
+  const extension = Object.keys(IMAGE_EXTENSIONS).find(key => IMAGE_EXTENSIONS[key] === mimeType)
+  if (!/^[a-f0-9]{64}$/.test(digest) || extension === undefined) throw new Error("无效的图片引用。")
+  return `../assets/${digest}.${extension}`
+}
+
 export type KnowledgeItem = {
   readonly kind: "source" | "wiki" | "document"
   readonly id: string
@@ -30,3 +51,24 @@ export type KnowledgeDocument = KnowledgeItem & {
 }
 
 export type KnowledgeFolder = { readonly id: string; readonly name: string }
+
+export type KnowledgeCard = {
+  readonly id: string
+  readonly title: string
+  readonly summary: string
+  readonly updatedAt: string
+  readonly stale: boolean
+  readonly target: { readonly kind: "document" | "source"; readonly id: string; readonly hash?: string }
+}
+
+export type KnowledgeOrganizeJob = {
+  readonly documentId: string
+  readonly documentTitle: string
+  readonly revision: string
+  readonly status: "queued" | "running" | "ready" | "failed" | "applied" | "dismissed"
+  readonly updatedAt: string
+  readonly model?: string
+  readonly wikiId?: string
+  readonly error?: string
+  readonly proposal?: { readonly title: string; readonly content: string; readonly cardSummary?: string; readonly related?: readonly { readonly id: string; readonly title: string }[] }
+}

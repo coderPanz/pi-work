@@ -25,6 +25,7 @@ export function useKnowledge() {
   const [loading, setLoading] = useState(false)
   const [reading, setReading] = useState(false)
   const [busy, setBusy] = useState(false)
+  const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string>()
   const listGeneration = useRef(0)
   const readGeneration = useRef(0)
@@ -70,6 +71,7 @@ export function useKnowledge() {
     return () => { listGeneration.current += 1; readGeneration.current += 1 }
   }, [load])
   const search = (value: string): void => { setSearchText(value); setQuery(value.trim()); void load(value) }
+  const refreshList = useCallback((): void => { void load(query) }, [load, query])
   const more = (): void => { if (!loading && nextOffset !== null) void load(query, nextOffset) }
   const open = async (kind: KnowledgeItem["kind"], id: string, hash?: string): Promise<void> => {
     const generation = ++readGeneration.current
@@ -83,18 +85,17 @@ export function useKnowledge() {
   }
   const clearDocument = (): void => { readGeneration.current += 1; setReading(false); setDocument(undefined) }
   const refresh = (): void => { void load(query); if (document !== undefined) void open(document.kind, document.id, document.hash) }
-  const save = async (input: SaveInput): Promise<boolean> => {
-    if (!input.title.trim()) { setError("请输入文档标题。"); return false }
-    if (!input.content.trim()) { setError("请输入文档正文。"); return false }
-    if (new TextEncoder().encode(input.content).byteLength > 128 * 1024) { setError("文档正文不能超过 128 KiB。"); return false }
-    setBusy(true); setError(undefined)
+  const save = async (input: SaveInput): Promise<KnowledgeDocument | undefined> => {
+    if (!input.title.trim()) { setError("请输入文档标题。"); return undefined }
+    if (new TextEncoder().encode(input.content).byteLength > 128 * 1024) { setError("文档正文不能超过 128 KiB。"); return undefined }
+    setSaving(true); setError(undefined)
     try {
       const result = await invoke("knowledge.saveDocument", input)
       readGeneration.current += 1; setDocument(result); remember(result)
       await load(query)
-      return true
-    } catch (cause) { setError(cause instanceof Error ? cause.message : "保存文档失败。"); return false }
-    finally { setBusy(false) }
+      return result
+    } catch (cause) { setError(cause instanceof Error ? cause.message : "保存文档失败。"); return undefined }
+    finally { setSaving(false) }
   }
   const remove = async (id: string, revision: string): Promise<boolean> => {
     setBusy(true); setError(undefined)
@@ -147,9 +148,9 @@ export function useKnowledge() {
       const bytes = new Uint8Array(await file.arrayBuffer())
       if (bytes.includes(0)) throw new Error("仅支持 UTF-8 文本或 Markdown 文件。")
       const content = new TextDecoder("utf-8", { fatal: true }).decode(bytes)
-      return await save({ title: file.name, content, ...(folderId === undefined ? {} : { folderId }) })
+      return (await save({ title: file.name, content, ...(folderId === undefined ? {} : { folderId }) })) !== undefined
     } catch (cause) { setError(cause instanceof Error && cause.message.includes("UTF-8") ? cause.message : "无法读取文件，请选择 UTF-8 文本或 Markdown 文件。"); return false }
   }
   const reportError = (message: string): void => setError(message)
-  return { items, folders, recent, document, query, searchText, setSearchText, nextOffset, truncated, loading, reading, busy, error, search, refresh, more, open, clearDocument, save, remove, removeById, changeDocument, createFolder, importFile, reportError }
+  return { items, folders, recent, document, query, searchText, setSearchText, nextOffset, truncated, loading, reading, busy, saving, error, search, refresh, refreshList, more, open, clearDocument, save, remove, removeById, changeDocument, createFolder, importFile, reportError, clearError: () => setError(undefined) }
 }

@@ -27,7 +27,7 @@ import type {
   OpenedView,
   WhenBusy,
 } from "@pi/shared-types"
-import { IpcError, toIpcErrorPayload } from "@pi/shared-types"
+import { IpcError, isImageMimeType, toIpcErrorPayload } from "@pi/shared-types"
 
 import type { ApprovalBroker } from "../approvals/broker.ts"
 import { inspectHarness } from "../diagnostics/inspect.ts"
@@ -55,7 +55,15 @@ export type IpcRouterOptions = {
   readonly openFile?: (path: string) => Promise<void>
   /** 本地知识库操作，具体存储由桌面宿主提供。 */
   readonly knowledge?: {
+    organizerList: () => Promise<IpcResponse<"knowledge.organizer.list">>
+    organizerEnable: (enabled: boolean) => Promise<void>
+    organizerEnqueue: (id: string) => Promise<void>
+    organizerApply: (id: string) => Promise<void>
+    organizerDismiss: (id: string) => Promise<void>
+    saveImage: (image: IpcRequest<"knowledge.saveImage">["image"]) => Promise<IpcResponse<"knowledge.saveImage">>
+    readImage: (path: string) => Promise<IpcResponse<"knowledge.readImage">>
     list: (offset: number) => Promise<IpcResponse<"knowledge.list">>
+    cards: (offset: number) => Promise<IpcResponse<"knowledge.cards">>
     search: (query: string) => Promise<IpcResponse<"knowledge.search">>
     saveDocument: (input: IpcRequest<"knowledge.saveDocument">) => Promise<IpcResponse<"knowledge.saveDocument">>
     deleteDocument: (id: string, revision: string) => Promise<void>
@@ -130,9 +138,42 @@ export class IpcRouter {
       this.#host?.assertAvailable()
     }
     switch (channel) {
+      case "knowledge.organizer.list": {
+        if (this.#knowledge === undefined) throw new IpcError("UNKNOWN", "当前运行模式不支持知识库。")
+        return await this.#knowledge.organizerList() as IpcResponse<K>
+      }
+      case "knowledge.organizer.enable": {
+        if (this.#knowledge === undefined) throw new IpcError("UNKNOWN", "当前运行模式不支持知识库。")
+        if (typeof input["enabled"] !== "boolean") throw new IpcError("INVALID_ARGUMENT", "自动整理设置无效。")
+        await this.#knowledge.organizerEnable(input["enabled"]); return {} as IpcResponse<K>
+      }
+      case "knowledge.organizer.enqueue":
+      case "knowledge.organizer.apply":
+      case "knowledge.organizer.dismiss": {
+        if (this.#knowledge === undefined) throw new IpcError("UNKNOWN", "当前运行模式不支持知识库。")
+        const id = requiredText(input, "id")
+        if (channel === "knowledge.organizer.enqueue") await this.#knowledge.organizerEnqueue(id)
+        else if (channel === "knowledge.organizer.apply") await this.#knowledge.organizerApply(id)
+        else await this.#knowledge.organizerDismiss(id)
+        return {} as IpcResponse<K>
+      }
+      case "knowledge.saveImage": {
+        if (this.#knowledge === undefined) throw new IpcError("UNKNOWN", "当前运行模式不支持知识库。")
+        const images = parseChatInput({ text: "", images: [input["image"]] })
+        if (!Array.isArray(images) || images.length !== 1 || images[0]?.type !== "image" || !isImageMimeType(images[0].mimeType)) throw new IpcError("INVALID_ARGUMENT", "图片格式不正确。")
+        return await this.#knowledge.saveImage({ type: "image", mimeType: images[0].mimeType, data: images[0].data }) as IpcResponse<K>
+      }
+      case "knowledge.readImage": {
+        if (this.#knowledge === undefined) throw new IpcError("UNKNOWN", "当前运行模式不支持知识库。")
+        return await this.#knowledge.readImage(requiredText(input, "path")) as IpcResponse<K>
+      }
       case "knowledge.list": {
         if (this.#knowledge === undefined) throw new IpcError("UNKNOWN", "当前运行模式不支持知识库。")
         return await this.#knowledge.list(optionalInteger(input, "offset", 0) ?? 0) as IpcResponse<K>
+      }
+      case "knowledge.cards": {
+        if (this.#knowledge === undefined) throw new Error("知识库不可用。")
+        return await this.#knowledge.cards(optionalInteger(input, "offset", 0) ?? 0) as IpcResponse<K>
       }
       case "knowledge.search": {
         if (this.#knowledge === undefined) throw new IpcError("UNKNOWN", "当前运行模式不支持知识库。")
@@ -151,7 +192,9 @@ export class IpcRouter {
         const revision = optionalText(input, "revision")
         const folderId = input["folderId"]
         if (folderId !== undefined && folderId !== null && typeof folderId !== "string") throw new IpcError("INVALID_ARGUMENT", "无效的文件夹。")
-        return await this.#knowledge.saveDocument({ title: requiredText(input, "title"), content: requiredText(input, "content"), ...(id === undefined ? {} : { id }), ...(revision === undefined ? {} : { revision }), ...(folderId === undefined ? {} : { folderId }) }) as IpcResponse<K>
+        const content = input["content"]
+        if (typeof content !== "string") throw new IpcError("INVALID_ARGUMENT", "文档正文必须是字符串。")
+        return await this.#knowledge.saveDocument({ title: requiredText(input, "title"), content, ...(id === undefined ? {} : { id }), ...(revision === undefined ? {} : { revision }), ...(folderId === undefined ? {} : { folderId }) }) as IpcResponse<K>
       }
       case "knowledge.folders": {
         if (this.#knowledge === undefined) throw new IpcError("UNKNOWN", "当前运行模式不支持知识库。")

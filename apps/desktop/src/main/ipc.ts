@@ -11,7 +11,15 @@ import type { DesktopRuntime } from "./runtime.ts"
 
 // 渲染进程调用命令白名单
 const CHANNEL_LIST = [
+  "knowledge.organizer.list",
+  "knowledge.organizer.enable",
+  "knowledge.organizer.enqueue",
+  "knowledge.organizer.apply",
+  "knowledge.organizer.dismiss",
+  "knowledge.saveImage",
+  "knowledge.readImage",
   "knowledge.list",
+  "knowledge.cards",
   "knowledge.search",
   "knowledge.read",
   "knowledge.saveDocument",

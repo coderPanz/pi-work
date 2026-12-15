@@ -59,6 +59,7 @@ export type {
 
 export type { ChatImage, ImageMimeType } from "./images.ts"
 export { contentImages, entryImages, imageDataUrl, isImageMimeType, MAX_CHAT_IMAGES, MAX_CHAT_IMAGE_BYTES, MAX_CHAT_IMAGES_BYTES } from "./images.ts"
+export { knowledgeImagePath, knowledgeImageReference } from "./knowledge.ts"
 
 export type { InputSubmissionView } from "./submission.ts"
 export { failedInput, failedInputText, mergeSubmissionView, submissionFailure } from "./submission.ts"
@@ -131,4 +132,4 @@ export type {
   SubappRuntimeStatus,
 } from "./subapps.ts"
 
-export type { KnowledgeItem, KnowledgeSearchItem, KnowledgeCitation, KnowledgeDocument, KnowledgeFolder } from "./knowledge.ts"
+export type { KnowledgeItem, KnowledgeSearchItem, KnowledgeCitation, KnowledgeDocument, KnowledgeFolder, KnowledgeOrganizeJob, KnowledgeCard } from "./knowledge.ts"
