@@ -39,6 +39,9 @@ export type GatewayConfig = {
   readonly modelId: string
   readonly baseUrl: string
   readonly catalog?: "tokenplan"
+  /** 仅覆盖当前选定模型，单位为 token。 */
+  readonly contextWindow?: number
+  readonly maxTokens?: number
 }
 
 export type GatewayModel = Model<"anthropic-messages">
@@ -48,17 +51,31 @@ const TOKENPLAN_MODELS: ReadonlyArray<{
   readonly id: string
   readonly name: string
   readonly maxTokens: number
+  readonly contextWindow: number
   readonly adaptive?: boolean
 }> = [
-  { id: "deepseek-v4.1-flash", name: "DeepSeek V4.1 Flash", maxTokens: 128_000 },
-  { id: "MiniMax-M4", name: "MiniMax-M4", maxTokens: 262_000 },
-  { id: "gpt-5.6-luna", name: "Haiku", maxTokens: 128_000, adaptive: true },
-  { id: "gpt-5.6-terra", name: "GPT-5.6 Terra", maxTokens: 128_000, adaptive: true },
-  { id: "gpt-6.1-terra", name: "GPT-6.1 Terra", maxTokens: 128_000, adaptive: true },
-  { id: "gpt-6.1-sol", name: "GPT-6.1 Sol", maxTokens: 128_000, adaptive: true },
-  { id: "gpt-6.2-sol", name: "GPT-6.2 Sol", maxTokens: 128_000, adaptive: true },
-  { id: "gemini-4-hydrogen", name: "Gemini 4 Hydrogen", maxTokens: 943_000 },
+  { id: "deepseek-v4.1-flash", name: "DeepSeek V4.1 Flash", contextWindow: 1_000_000, maxTokens: 128_000 },
+  { id: "MiniMax-M4", name: "MiniMax-M4", contextWindow: 1_000_000, maxTokens: 262_000 },
+  { id: "gpt-5.6-luna", name: "Haiku", contextWindow: 1_000_000, maxTokens: 128_000, adaptive: true },
+  { id: "gpt-5.6-terra", name: "GPT-5.6 Terra", contextWindow: 1_000_000, maxTokens: 128_000, adaptive: true },
+  { id: "gpt-6.1-terra", name: "GPT-6.1 Terra", contextWindow: 1_000_000, maxTokens: 128_000, adaptive: true },
+  { id: "gpt-6.1-sol", name: "GPT-6.1 Sol", contextWindow: 1_000_000, maxTokens: 128_000, adaptive: true },
+  { id: "gpt-6.2-sol", name: "GPT-6.2 Sol", contextWindow: 1_000_000, maxTokens: 128_000, adaptive: true },
+  { id: "gemini-4-hydrogen", name: "Gemini 4 Hydrogen", contextWindow: 1_000_000, maxTokens: 943_000 },
 ]
+
+/** 用户配置覆盖仅作用于默认模型，避免将一个网关值误用于整个目录。 */
+export function gatewayLimitsFromEnv(env: NodeJS.ProcessEnv): Pick<GatewayConfig, "contextWindow" | "maxTokens"> {
+  const read = (name: string, min: number): number | undefined => {
+    const value = env[name]?.trim()
+    if (!value) return undefined
+    if (!/^\d+$/.test(value) || !Number.isSafeInteger(Number(value)) || Number(value) < min || Number(value) > 10_000_000) throw new ConfigError(`${name} 必须是 ${min}–10000000 之间的整数。`)
+    return Number(value)
+  }
+  const contextWindow = read("PI_MODEL_CONTEXT_WINDOW", 65_536)
+  const maxTokens = read("PI_MODEL_MAX_TOKENS", 1)
+  return { ...(contextWindow === undefined ? {} : { contextWindow }), ...(maxTokens === undefined ? {} : { maxTokens }) }
+}
 
 /** 从环境变量读网关配置 */
 export function gatewayConfigFromEnv(env: NodeJS.ProcessEnv = process.env): GatewayConfig {
@@ -69,12 +86,16 @@ export function gatewayConfigFromEnv(env: NodeJS.ProcessEnv = process.env): Gate
     modelId,
     baseUrl: env.ANTHROPIC_BASE_URL?.trim() || DEFAULT_BASE_URL,
     ...(env.PI_MODEL_CATALOG?.trim() === "tokenplan" ? { catalog: "tokenplan" as const } : {}),
+    ...gatewayLimitsFromEnv(env),
   }
 }
 
 /** 建一个网关模型描述。改字段等于改成本/上限，谨慎。 */
 export function createGatewayModel(config: GatewayConfig): GatewayModel {
   const entry = config.catalog === "tokenplan" ? TOKENPLAN_MODELS.find(model => model.id === config.modelId) : undefined
+  const contextWindow = config.contextWindow ?? entry?.contextWindow ?? 128_000
+  const maxTokens = config.maxTokens ?? Math.min(entry?.maxTokens ?? 32_000, contextWindow)
+  if (!Number.isSafeInteger(contextWindow) || contextWindow < 65_536 || contextWindow > 10_000_000 || !Number.isSafeInteger(maxTokens) || maxTokens < 1 || maxTokens > contextWindow) throw new ConfigError("模型上下文窗口或输出上限无效：输出上限不能超过上下文窗口。")
   return {
     id: config.modelId,
     name: entry?.name ?? (config.modelId === "deepseek-v4.1-flash" ? "DeepSeek V4.1 Flash" : config.modelId),
@@ -85,8 +106,8 @@ export function createGatewayModel(config: GatewayConfig): GatewayModel {
     input: ["text", "image"],
     cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
     reasoning: true,
-    contextWindow: entry === undefined ? 128_000 : 1_000_000,
-    maxTokens: entry?.maxTokens ?? 32_000,
+    contextWindow,
+    maxTokens,
     headers: config.catalog === "tokenplan" ? TOKENPLAN_HEADERS : GATEWAY_HEADERS,
     ...(entry?.adaptive === true ? { compat: { forceAdaptiveThinking: true } } : {}),
     ...(entry?.id === "deepseek-v4.1-flash" ? {
@@ -99,7 +120,7 @@ export function createGatewayModels(config: GatewayConfig): GatewayModel[] {
   const ids = config.catalog === "tokenplan"
     ? [config.modelId, ...TOKENPLAN_MODELS.map(model => model.id)]
     : [config.modelId]
-  return [...new Set(ids)].map(modelId => createGatewayModel({ ...config, modelId }))
+  return [...new Set(ids)].map(modelId => createGatewayModel(modelId === config.modelId ? config : { modelId, baseUrl: config.baseUrl, ...(config.catalog === undefined ? {} : { catalog: config.catalog }) }))
 }
 
 /**

@@ -18,7 +18,7 @@ import {
 import { anthropicMessagesApi } from "@earendil-works/pi-ai/api/anthropic-messages.lazy"
 
 import { ConfigError } from "../errors.ts"
-import { createGatewayModels, DEFAULT_BASE_URL, PROVIDER_ID } from "./models.ts"
+import { createGatewayModels, DEFAULT_BASE_URL, gatewayLimitsFromEnv, PROVIDER_ID } from "./models.ts"
 
 /** 配置来源：env 用于开发与 CI，settings 是用户在应用内保存的。 */
 export type ModelConfigSource = "env" | "settings"
@@ -84,7 +84,7 @@ function buildRegistry(snapshot: ModelSettingsSnapshot | undefined, auth: ApiKey
       name: "Coding Gateway",
       baseUrl: snapshot.baseUrl,
       auth: { apiKey: auth },
-      models: createGatewayModels({ modelId: snapshot.modelId, baseUrl: snapshot.baseUrl, ...(env["PI_MODEL_CATALOG"]?.trim() === "tokenplan" ? { catalog: "tokenplan" } : {}) }),
+      models: createGatewayModels({ modelId: snapshot.modelId, baseUrl: snapshot.baseUrl, ...gatewayLimitsFromEnv(env), ...(env["PI_MODEL_CATALOG"]?.trim() === "tokenplan" ? { catalog: "tokenplan" } : {}) }),
       api: anthropicMessagesApi(),
     }),
   )
