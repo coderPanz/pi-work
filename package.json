@@ -26,6 +26,7 @@
     "check:subapp-ai-models": "pnpm --filter @pi/desktop build && tsx apps/desktop/checks/subapp-ai-models.ts && tsx apps/desktop/checks/run-subapp-ai-models-runtime-e2e.ts",
     "check:subapp-browser": "pnpm --filter @pi/desktop build && tsx apps/desktop/checks/run-subapp-browser-e2e.ts",
     "check:sidebar-overlays": "pnpm --filter @pi/desktop build && tsx apps/desktop/checks/run-sidebar-overlays-e2e.ts",
+    "check:workpi-ui": "pnpm --filter @pi/desktop build && tsx apps/desktop/checks/run-workpi-ui-e2e.ts",
     "check:subapp-ui-controls": "tsx apps/desktop/checks/run-subapp-ui-controls-e2e.ts",
     "p0:subapps:sandbox": "pnpm --filter @pi/desktop exec electron checks/subapp-p0-sandbox.mjs",
     "p0:subapps:public-sdk": "pnpm --filter @pi/desktop exec electron checks/subapp-p0-public-sdk.mjs",

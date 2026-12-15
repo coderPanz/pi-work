@@ -1,0 +1,187 @@
+@layer theme, base, components, utilities;
+
+/* WorkPi 2.0 controls. Scoped classes keep other surfaces independent. */
+@layer components {
+.workpi-button,
+.workpi-field,
+.workpi-dialog,
+.workpi-feedback,
+.workpi-select {
+  box-sizing: border-box;
+}
+
+.workpi-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  gap: 6px;
+  min-height: 36px;
+  padding: 8px 12px;
+  border: 1px solid transparent;
+  border-radius: var(--pi-radius-control, 8px);
+  background: var(--pi-surface, #fff);
+  color: var(--pi-text, #19191b);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 18px;
+  text-align: center;
+  box-shadow: none;
+  -webkit-app-region: no-drag;
+  transition: background-color var(--pi-motion-duration, 140ms) ease, border-color var(--pi-motion-duration, 140ms) ease, color var(--pi-motion-duration, 140ms) ease;
+}
+
+.workpi-button--primary { background: var(--pi-accent, #19191b); color: var(--pi-surface, #fff); }
+.workpi-button--primary:hover:not(:disabled) { background: var(--pi-accent-hover, #36363b); }
+.workpi-button--primary:active:not(:disabled) { background: var(--pi-accent-active, #09090b); }
+.workpi-button--secondary { border-color: var(--pi-divider, #eeeef0); }
+.workpi-button--secondary:hover:not(:disabled) { background: var(--pi-subtle, #f7f7f8); border-color: var(--pi-control-border, #dedee3); }
+.workpi-button--ghost { background: transparent; color: var(--pi-tertiary, #77777d); }
+.workpi-button--ghost:hover:not(:disabled) { background: var(--pi-subtle, #f7f7f8); color: var(--pi-text, #19191b); }
+.workpi-button--danger { border-color: var(--pi-divider, #eeeef0); color: var(--pi-danger, #b34343); }
+.workpi-button--danger:hover:not(:disabled) { background: var(--pi-danger-soft, #fcf2f2); border-color: var(--pi-danger, #b34343); }
+.workpi-button--sm { min-height: 30px; padding: 5px 10px; }
+.workpi-button--icon { width: 32px; min-height: 32px; padding: 7px; }
+.workpi-button:disabled { opacity: .45; cursor: default; }
+.workpi-button[aria-busy="true"] { cursor: progress; }
+.workpi-button:focus-visible { outline: 2px solid var(--pi-text, #19191b); outline-offset: 3px; }
+.workpi-spinner { flex-shrink: 0; animation: workpi-spin 900ms linear infinite; }
+@keyframes workpi-spin { to { transform: rotate(360deg); } }
+
+.workpi-field { display: flex; min-width: 0; flex-direction: column; gap: 7px; }
+.workpi-field-label { color: var(--pi-text, #19191b); font-size: 12px; font-weight: 500; line-height: 18px; }
+.workpi-input-shell { position: relative; min-width: 0; }
+.workpi-input {
+  box-sizing: border-box;
+  display: block;
+  width: 100%;
+  min-width: 0;
+  min-height: 38px;
+  padding: 9px 11px;
+  border: 1px solid var(--pi-divider, #eeeef0);
+  border-radius: var(--pi-radius-control, 8px);
+  background: var(--pi-surface, #fff);
+  color: var(--pi-text, #19191b);
+  font: inherit;
+  font-size: 13px;
+  line-height: 18px;
+  box-shadow: none;
+  -webkit-app-region: no-drag;
+  transition: border-color var(--pi-motion-duration, 140ms) ease, background-color var(--pi-motion-duration, 140ms) ease;
+}
+.workpi-input::placeholder { color: var(--pi-tertiary, #77777d); opacity: 1; }
+.workpi-input:hover:not(:disabled) { border-color: var(--pi-control-border, #dedee3); }
+.workpi-input:focus-visible { border-color: var(--pi-tertiary, #77777d); outline: 2px solid var(--pi-control-border, #dedee3); outline-offset: 2px; }
+.workpi-input[aria-invalid="true"] { border-color: var(--pi-danger, #b34343); }
+.workpi-input:disabled { background: var(--pi-subtle, #f7f7f8); color: var(--pi-tertiary, #77777d); cursor: default; }
+.workpi-input-shell--adorned .workpi-input { padding-right: 44px; }
+.workpi-input-trailing { position: absolute; top: 0; right: 4px; display: flex; height: 100%; align-items: center; }
+.workpi-field-hint,
+.workpi-field-error { margin: 0; font-size: 11px; line-height: 18px; overflow-wrap: anywhere; }
+.workpi-field-hint { color: var(--pi-tertiary, #77777d); }
+.workpi-field-error { color: var(--pi-danger, #b34343); }
+}
+
+/* The existing picker base is unlayered; keep its scoped overrides at the same level. */
+.workpi-select .pi-select-trigger {
+  min-height: 38px;
+  padding: 9px 11px;
+  border-color: var(--pi-divider, #eeeef0);
+  border-radius: var(--pi-radius-control, 8px);
+  background: var(--pi-surface, #fff);
+  color: var(--pi-text, #19191b);
+  font-size: 13px;
+  line-height: 18px;
+  box-shadow: none;
+}
+.workpi-select .pi-select-trigger:hover:not(:disabled),
+.workpi-select .pi-select-trigger[aria-expanded="true"] { border-color: var(--pi-control-border, #dedee3); background: var(--pi-subtle, #f7f7f8); }
+.workpi-select .pi-select-trigger:focus-visible,
+.workpi-select .pi-select-search input:focus-visible { outline: 2px solid var(--pi-control-border, #dedee3); outline-offset: 2px; }
+.workpi-select .pi-select-trigger:disabled { background: var(--pi-subtle, #f7f7f8); color: var(--pi-tertiary, #77777d); opacity: .65; }
+.workpi-select .pi-select-trigger--compact { min-height: 28px; padding: 4px 8px; font-size: 11px; line-height: 18px; }
+.workpi-select .pi-select-panel {
+  max-width: min(360px, calc(100vw - 64px));
+  border-color: var(--pi-divider, #eeeef0);
+  background: var(--pi-surface, #fff);
+  border-radius: var(--pi-radius-panel, 12px); box-shadow: var(--pi-shadow-popover, 0 4px 16px rgb(25 25 27 / 7%));
+}
+.workpi-select .pi-select-option { color: var(--pi-text, #19191b); }
+.workpi-select .pi-select-option.is-active,
+.workpi-select .pi-select-option:hover { background: var(--pi-subtle, #f7f7f8); }
+.workpi-select .pi-select-search { border-color: var(--pi-divider, #eeeef0); }
+.workpi-select .pi-select-search input { color: var(--pi-text, #19191b); }
+.workpi-select .pi-select-icon,
+.workpi-select .pi-select-empty { color: var(--pi-tertiary, #77777d); }
+
+@layer components {
+.workpi-dialog-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: color-mix(in srgb, var(--pi-text, #19191b) 22%, transparent);
+  -webkit-app-region: no-drag;
+  animation: workpi-backdrop-enter var(--pi-motion-duration, 140ms) ease-out both;
+}
+.workpi-dialog {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  max-width: 480px;
+  max-height: 100%;
+  min-height: 0;
+  border: 1px solid var(--pi-divider, #eeeef0);
+  border-radius: var(--pi-radius-dialog, 16px);
+  background: var(--pi-surface, #fff);
+  color: var(--pi-text, #19191b);
+  font: inherit;
+  box-shadow: var(--pi-shadow-dialog, 0 8px 32px rgb(25 25 27 / 10%));
+  outline: none;
+  animation: workpi-dialog-enter var(--pi-motion-duration, 140ms) ease-out both;
+}
+.workpi-dialog--sm { max-width: 400px; }
+.workpi-dialog--lg { max-width: 640px; }
+.workpi-dialog-header { display: flex; flex-shrink: 0; align-items: flex-start; justify-content: space-between; gap: 16px; padding: 24px 24px 20px; }
+.workpi-dialog-heading { min-width: 0; }
+.workpi-dialog-title { margin: 0; color: var(--pi-text, #19191b); font-size: 17px; font-weight: 600; line-height: 24px; letter-spacing: -.02em; overflow-wrap: anywhere; }
+.workpi-dialog-description { margin: 6px 0 0; color: var(--pi-tertiary, #77777d); font-size: 12px; line-height: 20px; overflow-wrap: anywhere; }
+.workpi-dialog-body { min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 3px 24px 24px; }
+.workpi-dialog-footer { display: flex; flex-shrink: 0; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; border-top: 1px solid var(--pi-divider, #eeeef0); padding: 16px 24px; }
+
+.workpi-feedback { display: flex; align-items: flex-start; gap: 8px; border: 1px solid var(--pi-divider, #eeeef0); border-radius: var(--pi-radius-control, 8px); background: var(--pi-subtle, #f7f7f8); padding: 10px 12px; color: var(--pi-tertiary, #77777d); font-size: 12px; line-height: 20px; }
+.workpi-feedback > svg { flex-shrink: 0; margin-top: 2px; }
+.workpi-feedback-content { min-width: 0; overflow-wrap: anywhere; }
+.workpi-feedback--success { background: var(--pi-success-soft, #f0f7f2); color: var(--pi-success, #35734f); }
+.workpi-feedback--error { background: var(--pi-danger-soft, #fcf2f2); color: var(--pi-danger, #b34343); }
+.workpi-feedback strong { font-weight: 600; }
+
+.workpi-model-settings-form { display: flex; flex-direction: column; gap: 16px; }
+.workpi-model-settings-note { margin: 0; color: var(--pi-tertiary, #77777d); font-size: 11px; line-height: 19px; }
+.workpi-footer-actions { display: flex; align-items: center; justify-content: flex-end; gap: 8px; margin-left: auto; }
+.workpi-model-settings-clear { padding-right: 0; padding-left: 0; font-weight: 400; }
+
+@media (max-width: 480px) {
+  .workpi-dialog-backdrop { padding: 16px; }
+  .workpi-dialog-header { padding: 20px 20px 16px; }
+  .workpi-dialog-body { padding: 3px 20px 20px; }
+  .workpi-dialog-footer { padding: 14px 20px; }
+  .workpi-model-settings-clear { margin-right: auto; }
+}
+@media (max-height: 560px) {
+  .workpi-dialog-header { padding-top: 16px; padding-bottom: 12px; }
+  .workpi-dialog-footer { padding-top: 12px; padding-bottom: 12px; }
+}
+}
+@media (prefers-reduced-motion: reduce) {
+  .workpi-button, .workpi-input { transition: none; }
+  .workpi-spinner { animation: none; }
+  .workpi-dialog-backdrop, .workpi-dialog { animation: none; }
+}
+
+@keyframes workpi-backdrop-enter { from { opacity: 0; } to { opacity: 1; } }
+@keyframes workpi-dialog-enter { from { opacity: 0; transform: scale(.98); } to { opacity: 1; transform: scale(1); } }

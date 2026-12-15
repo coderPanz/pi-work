@@ -1,0 +1,136 @@
+/* 仅作用于消息区；主窗口与共享聊天使用同一套中性色和排版。 */
+.pi-agent-chat {
+  container: agent-chat / inline-size;
+  color: var(--pi-text);
+  background: var(--pi-surface);
+}
+
+.pi-agent-chat :where(button, a, summary):focus-visible {
+  outline: 2px solid var(--pi-text);
+  outline-offset: 2px;
+}
+.pi-agent-chat :where(summary, button[aria-expanded]):focus-visible { outline-offset: -2px; }
+.pi-agent-transcript > * + * { margin-top: 28px; }
+.pi-agent-transcript > .pi-agent-disclosure + .pi-agent-disclosure { margin-top: 10px; }
+.pi-agent-transcript > .pi-agent-user-message { margin-top: 36px; }
+.pi-agent-message-heading { display: flex; align-items: center; gap: 8px; margin-bottom: 12px; font-size: 12px; font-weight: 600; color: var(--pi-text); }
+.pi-agent-status { display: inline-flex; flex: none; align-items: center; gap: 5px; font-size: 11px; font-weight: 400; line-height: 1.5; white-space: nowrap; color: var(--pi-secondary); }
+.pi-agent-status-emphasis { font-weight: 600; color: var(--pi-danger); }
+.pi-agent-message-heading > .pi-agent-status { margin-left: 4px; }
+.pi-agent-user-bubble { border: 1px solid var(--pi-divider); border-radius: 14px; background: var(--pi-user); }
+.pi-agent-user-bubble a { color: inherit; }
+
+.pi-agent-empty { width: 100%; max-width: 640px; padding: 24px 0 48px; text-align: center; }
+.pi-agent-empty-mark { display: inline-flex; align-items: center; justify-content: center; width: 44px; height: 44px; margin-bottom: 24px; border: 1px solid var(--pi-divider); border-radius: 12px; background: var(--pi-subtle); }
+.pi-agent-empty h2 { margin: 0; font-size: clamp(24px, 3vw, 30px); font-weight: 600; line-height: 1.4; letter-spacing: -.04em; }
+.pi-agent-empty > p { margin: 12px 0 0; font-size: 14px; line-height: 1.8; color: var(--pi-secondary); }
+.pi-agent-suggestions { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin-top: 32px; }
+.pi-agent-suggestion { display: flex; min-width: 0; align-items: flex-start; gap: 10px; padding: 16px 12px; border: 1px solid var(--pi-divider); border-radius: 10px; background: var(--pi-surface); text-align: left; }
+.pi-agent-suggestion > svg { margin-top: 2px; color: var(--pi-secondary); }
+.pi-agent-suggestion > span { min-width: 0; }
+.pi-agent-suggestion strong { display: block; font-size: 13px; font-weight: 500; color: var(--pi-text); }
+.pi-agent-suggestion span span { display: block; margin-top: 6px; font-size: 11px; line-height: 1.6; color: var(--pi-secondary); }
+.pi-agent-suggestion .pi-agent-suggestion-arrow { margin-left: auto; }
+.pi-agent-suggestion:hover:not(:disabled) { background: var(--pi-subtle); }
+
+.pi-agent-disclosure, .pi-agent-changes { overflow: hidden; border: 1px solid var(--pi-divider); border-radius: 10px; background: var(--pi-surface); }
+.pi-agent-changes { overflow: visible; }
+.pi-agent-changes-header { border-radius: inherit; }
+.pi-agent-disclosure-heading { display: flex; width: 100%; align-items: center; gap: 9px; padding: 12px 14px; font-size: 12px; line-height: 1.5; list-style: none; color: var(--pi-secondary); }
+.pi-agent-disclosure-heading:hover { background: var(--pi-subtle); }
+.pi-agent-disclosure-heading::-webkit-details-marker { display: none; }
+.pi-agent-disclosure-title { flex: none; font-size: 13px; font-weight: 500; color: var(--pi-text); }
+.pi-agent-disclosure-meta { font-size: 12px; color: var(--pi-secondary); }
+.pi-agent-chevron { transition: transform 140ms ease; }
+.pi-agent-disclosure[open] > summary .pi-agent-chevron, .pi-agent-diff[open] > summary .pi-agent-chevron { transform: rotate(90deg); }
+.pi-agent-thinking { background: var(--pi-subtle); }
+.pi-agent-thinking-content { padding: 14px 18px; border-top: 1px solid var(--pi-divider); }
+.pi-agent-tool-list { padding: 4px 10px 8px; border-top: 1px solid var(--pi-divider); }
+.pi-agent-tool-row + .pi-agent-tool-row { border-top: 1px solid var(--pi-divider); }
+.pi-agent-tool-heading { padding: 10px 4px; border-radius: 6px; }
+.pi-agent-tool-heading:hover { background: var(--pi-subtle); color: var(--pi-text); }
+.pi-agent-tool-detail { min-width: 0; margin-bottom: 8px; padding: 12px; overflow: hidden; border: 1px solid var(--pi-divider); border-radius: 8px; background: var(--pi-subtle); }
+.pi-agent-tool-result > .pi-agent-tool-detail { margin: 0; border: 0; border-top: 1px solid var(--pi-divider); border-radius: 0; }
+.pi-agent-tool-output { padding-top: 12px; border-top: 1px solid var(--pi-divider); }
+.pi-agent-action { flex: none; padding: 4px 8px; border: 1px solid var(--pi-divider); border-radius: 6px; background: var(--pi-surface); font-size: 11px; line-height: 1.5; white-space: nowrap; color: var(--pi-secondary); }
+.pi-agent-action:hover { background: var(--pi-subtle); color: var(--pi-text); }
+.pi-agent-action-confirm { font-weight: 600; color: var(--pi-text); }
+
+.pi-agent-changes-header > .pi-select { margin-right: 12px; }
+.pi-agent-changes-content { padding: 4px 14px 14px; border-top: 1px solid var(--pi-divider); }
+.pi-agent-change-file { padding: 10px 0; }
+.pi-agent-change-file + .pi-agent-change-file { border-top: 1px solid var(--pi-divider); }
+.pi-agent-file-path { padding: 5px 0; }
+.pi-agent-change-count { flex: none; font-size: 11px; white-space: nowrap; color: var(--pi-secondary); }
+.pi-agent-note { font-size: 12px; line-height: 1.7; overflow-wrap: anywhere; color: var(--pi-secondary); }
+.pi-agent-note[role="alert"] { font-weight: 500; color: var(--pi-danger); }
+.pi-agent-changes-content > .pi-agent-note:first-child { margin-top: 10px; }
+.pi-agent-diff { overflow: hidden; border: 1px solid var(--pi-divider); border-radius: 8px; background: var(--pi-surface); }
+.pi-agent-diff > summary { padding: 8px 10px; font-size: 11px; background: var(--pi-subtle); }
+.pi-agent-diff pre { padding: 8px 0; border-top: 1px solid var(--pi-divider); }
+.pi-agent-diff-line { display: inline-block; min-width: 100%; padding: 0 12px; color: var(--pi-secondary); }
+.pi-agent-diff-added { background: var(--pi-subtle); color: var(--pi-success); }
+.pi-agent-diff-removed { color: var(--pi-danger); }
+.pi-agent-chat .pi-select-panel { box-shadow: none; }
+
+/* 保留安全 Markdown 渲染与代码复制，只调整此消息区的阅读节奏。 */
+.pi-agent-chat .pi-markdown { font-size: 15px; line-height: 1.85; color: var(--pi-text); overflow-wrap: anywhere; }
+.pi-agent-chat .pi-markdown :where(p, ul, ol, blockquote) { margin-top: 14px; margin-bottom: 14px; }
+.pi-agent-chat .pi-markdown :where(h1, h2, h3, h4, h5, h6) { line-height: 1.5; letter-spacing: -.02em; }
+.pi-agent-chat .pi-markdown h1 { margin-top: 28px; margin-bottom: 12px; font-size: 24px; }
+.pi-agent-chat .pi-markdown h2 { margin-top: 24px; margin-bottom: 10px; font-size: 20px; }
+.pi-agent-chat .pi-markdown h3 { margin-top: 20px; margin-bottom: 8px; font-size: 17px; }
+.pi-agent-chat .pi-markdown :where(h4, h5, h6) { margin-top: 18px; margin-bottom: 8px; font-size: 15px; }
+.pi-agent-chat .pi-markdown li > :where(p, ul, ol) { margin-top: 6px; margin-bottom: 6px; }
+.pi-agent-chat .pi-markdown blockquote { border-color: var(--pi-divider); color: var(--pi-secondary); }
+.pi-agent-chat .pi-markdown :not(pre) > code { background: var(--pi-subtle); font-size: .9em; }
+.pi-agent-chat .pi-markdown pre { line-height: 1.7; }
+.pi-agent-chat .pi-markdown pre code { line-height: inherit; }
+.pi-agent-chat .pi-markdown a { color: var(--pi-text); text-decoration-color: var(--pi-secondary); }
+.pi-agent-chat .pi-markdown :where(th, td) { padding: 10px 12px; }
+.pi-agent-chat .pi-markdown > :first-child { margin-top: 0; }
+.pi-agent-chat .pi-markdown > :last-child { margin-bottom: 0; }
+.pi-agent-thinking-content .pi-markdown { font-size: 13px; line-height: 1.8; color: var(--pi-secondary); }
+.pi-agent-thinking-content .pi-markdown :where(h1, h2, h3, h4, h5, h6) { font-size: 14px; }
+
+@media (max-width: 640px) {
+  .pi-agent-content { padding: 24px 16px; }
+  .pi-agent-empty { padding-bottom: 24px; }
+  .pi-agent-suggestions { grid-template-columns: 1fr; gap: 8px; margin-top: 24px; }
+  .pi-agent-suggestion { padding: 12px 14px; }
+  .pi-agent-suggestion span span { margin-top: 3px; }
+  .pi-agent-change-file-heading > .pi-agent-file-actions { width: 100%; padding-left: 22px; }
+  .pi-agent-changes-header .pi-agent-change-count { display: none; }
+}
+
+/* Respond to the available workspace width, including the expanded rail and browser split. */
+@container agent-chat (max-width: 620px) {
+  .pi-agent-content { padding: 20px 16px; }
+  .pi-agent-empty { padding: 0 0 16px; }
+  .pi-agent-empty h2 { font-size: 22px; }
+  .pi-agent-empty > p { font-size: 12px; }
+  .pi-agent-empty-mark { width: 32px; height: 32px; margin-bottom: 12px; }
+  .pi-agent-suggestions { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin-top: 20px; }
+  .pi-agent-suggestion { align-items: center; justify-content: center; gap: 6px; padding: 10px 8px; }
+  .pi-agent-suggestion strong { font-size: 12px; white-space: nowrap; }
+  .pi-agent-suggestion > svg { width: 14px; height: 14px; margin-top: 0; }
+  .pi-agent-suggestion span span, .pi-agent-suggestion .pi-agent-suggestion-arrow { display: none; }
+}
+@container agent-chat (max-width: 360px) {
+  .pi-agent-suggestions { grid-template-columns: 1fr; margin-top: 16px; }
+  .pi-agent-suggestion { justify-content: flex-start; padding: 8px 12px; }
+  .pi-agent-empty-mark { display: none; }
+}
+@media (max-height: 560px) {
+  .pi-agent-content { padding-top: 20px; padding-bottom: 20px; }
+  .pi-agent-empty { padding-top: 0; padding-bottom: 12px; }
+  .pi-agent-empty-mark { display: none; }
+  .pi-agent-empty h2 { font-size: 22px; }
+  .pi-agent-empty > p { margin-top: 8px; font-size: 12px; }
+  .pi-agent-suggestions { margin-top: 16px; }
+  .pi-agent-suggestion span span { display: none; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pi-agent-chat *, .pi-agent-chat *::before, .pi-agent-chat *::after { animation: none !important; transition: none !important; }
+}

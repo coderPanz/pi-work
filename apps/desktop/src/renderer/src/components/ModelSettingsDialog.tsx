@@ -4,11 +4,13 @@
  * 规则由主进程决定：环境变量优先时（locked）不允许改；密钥只显示“已保存/来自环境变量”，不回显。
  * 保存后只影响新会话——旧会话保持原模型，这里明确写出来，避免“改了没生效”的误解。
  */
-import { useEffect, useRef, useState } from "react"
+import { useEffect, useId, useState, type FormEvent } from "react"
 import type { ModelSettingsView } from "@pi/shared-types"
+import { Eye, EyeOff } from "lucide-react"
 
-import { Icon } from "./Icon.tsx"
-import { useDialogFocus } from "../hooks/useDialogFocus.ts"
+import { Button, Dialog, Feedback, Input, Select } from "./ui/index.ts"
+
+const CUSTOM_MODEL = "__workpi_custom_model__"
 
 export type ModelSettingsDialogProps = {
   readonly view: ModelSettingsView | undefined
@@ -22,108 +24,105 @@ export function ModelSettingsDialog({ view, disabled, onClose, onSave, onClearKe
   const [modelId, setModelId] = useState("")
   const [baseUrl, setBaseUrl] = useState("")
   const [apiKey, setApiKey] = useState("")
-  const [busy, setBusy] = useState(false)
+  const [showKey, setShowKey] = useState(false)
+  const [customModel, setCustomModel] = useState(false)
+  const [pending, setPending] = useState<"save" | "clear" | undefined>(undefined)
   const [error, setError] = useState<string | undefined>(undefined)
-  const [saved, setSaved] = useState(false)
-  const dialog = useRef<HTMLDivElement>(null)
-  const closeButton = useRef<HTMLButtonElement>(null)
-  useDialogFocus(dialog, closeButton, onClose)
+  const [success, setSuccess] = useState<"saved" | "cleared" | undefined>(undefined)
+  const formId = useId()
 
   // 打开时用当前生效值填充；密钥永远留空（不回显）。
   useEffect(() => {
     setModelId(view?.modelId ?? "")
     setBaseUrl(view?.baseUrl ?? "")
     setApiKey("")
+    setShowKey(false)
+    setCustomModel(false)
     setError(undefined)
     // 保存成功后 view 会变，这里不能清掉提示；用户再次编辑时才清。
   }, [view?.modelId, view?.baseUrl])
 
   const locked = view?.locked === true
-  const run = async (action: () => Promise<void>) => {
-    setBusy(true)
+  const busy = pending !== undefined
+  const fieldsDisabled = locked || busy || disabled
+  const models = view?.models ?? []
+  const isCustomModel = customModel || !models.some(model => model.id === modelId)
+  const edited = () => setSuccess(undefined)
+  const run = async (operation: "save" | "clear", action: () => Promise<void>) => {
+    if (busy) return
+    setPending(operation)
     setError(undefined)
+    setSuccess(undefined)
     try {
       await action()
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause))
     } finally {
-      setBusy(false)
+      setPending(undefined)
     }
   }
 
-  const save = () => {
-    void run(async () => {
+  const save = (event: FormEvent) => {
+    event.preventDefault()
+    if (fieldsDisabled || modelId.trim() === "") return
+    void run("save", async () => {
       await onSave({
         modelId: modelId.trim(),
         ...(baseUrl.trim() === "" ? {} : { baseUrl: baseUrl.trim() }),
         ...(apiKey.trim() === "" ? {} : { apiKey: apiKey.trim() }),
       })
       setApiKey("")
-      setSaved(true)
+      setShowKey(false)
+      setSuccess("saved")
     })
   }
 
   return (
-    <div ref={dialog} className="fixed inset-0 z-50 flex items-center justify-center bg-black/25 p-6 backdrop-blur-sm" role="dialog" aria-modal="true" aria-label="模型设置" tabIndex={-1} onMouseDown={onClose}>
-      <div className="max-h-full w-full max-w-[440px] overflow-y-auto rounded-2xl border border-divider bg-surface p-6 shadow-xl" onMouseDown={event => event.stopPropagation()}>
-        <div className="flex items-center justify-between">
-          <div>
-            <h2 className="text-[17px] font-semibold tracking-tight text-primary">模型设置</h2>
-            <p className="mt-1 text-[12px] text-tertiary">配置 WorkPi 使用的模型与连接</p>
-          </div>
-          <button ref={closeButton} className="rounded p-1 text-tertiary hover:bg-hover hover:text-primary" aria-label="关闭" onClick={onClose}>
-            <Icon name="close" className="size-4" />
-          </button>
-        </div>
-
-        {locked ? (
-          <p className="mt-3 rounded-lg border border-warning/15 bg-warning-soft px-3 py-2 text-[12px] leading-5 text-warning">
-            当前由环境变量 ANTHROPIC_* 提供默认配置；可在输入框右下角切换当前会话的模型。要修改默认配置，请先移除环境变量。
-          </p>
-        ) : null}
-
-        <label className="mt-4 block text-[12px] font-medium text-secondary">
-          模型 id
-          <input className="pi-field mt-1.5" value={modelId} disabled={locked || busy || disabled} placeholder="例如 deepseek-v4.1-flash" onChange={event => { setModelId(event.target.value); setSaved(false) }} />
-        </label>
-
-        <label className="mt-3 block text-[12px] font-medium text-secondary">
-          网关地址（可留空用默认）
-          <input className="pi-field mt-1.5" value={baseUrl} disabled={locked || busy || disabled} placeholder="https://api.anthropic.com" onChange={event => { setBaseUrl(event.target.value); setSaved(false) }} />
-        </label>
-
-        <label className="mt-3 block text-[12px] font-medium text-secondary">
-          API Key
-          <input type="password" className="pi-field mt-1.5" value={apiKey} disabled={locked || busy || disabled} placeholder={view?.key.stored === true ? "已保存（留空表示不修改）" : "未保存，请填写"} onChange={event => { setApiKey(event.target.value); setSaved(false) }} />
-        </label>
-
-        <p className="mt-2 text-[11px] leading-5 text-tertiary">
-          密钥用系统密钥链加密保存在本机；不会写入会话库或以明文出现在日志里。
-          当前凭证来源：{describeKey(view)}
-        </p>
-
-        {error === undefined ? null : (
-          <p role="alert" className="mt-3 rounded-lg border border-danger/15 bg-danger-soft px-3 py-2 text-[12px] leading-5 text-danger">{error}</p>
-        )}
-        {saved ? (
-          <p className="mt-3 rounded-lg border border-success/20 bg-success-soft px-3 py-2 text-[12px] leading-5 text-success">
-            配置已保存，将用于<strong>新建会话</strong>。当前已有会话仍使用各自原来的模型。
-          </p>
-        ) : null}
-
-        <div className="mt-5 flex items-center justify-between gap-2">
-          <button className="rounded-lg border border-control-border px-3 py-2 text-[12px] text-secondary hover:bg-hover disabled:opacity-50" disabled={locked || busy || disabled || view?.key.stored !== true} onClick={() => { void run(onClearKey) }}>
-            清除已保存密钥
-          </button>
-          <div className="flex items-center gap-2">
-            <button className="rounded-lg border border-control-border px-3 py-2 text-[12px] text-secondary hover:bg-hover" onClick={onClose}>取消</button>
-            <button className="rounded-lg bg-accent px-3.5 py-2 text-[12px] font-medium text-white hover:bg-accent-hover disabled:opacity-50" disabled={locked || busy || disabled || modelId.trim() === ""} onClick={save}>
-              {busy ? "保存中…" : "保存"}
-            </button>
-          </div>
-        </div>
+    <Dialog title="模型设置" description="配置 WorkPi 使用的默认模型与连接" onClose={onClose} busy={busy} className="workpi-model-settings" footer={<>
+      <Button variant="ghost" className="workpi-model-settings-clear" loading={pending === "clear"} disabled={fieldsDisabled || view?.key.stored !== true} onClick={() => {
+        void run("clear", async () => { await onClearKey(); setSuccess("cleared") })
+      }}>{pending === "clear" ? "清除中…" : "清除已保存密钥"}</Button>
+      <div className="workpi-footer-actions">
+        <Button disabled={busy} onClick={onClose}>取消</Button>
+        <Button type="submit" form={formId} variant="primary" loading={pending === "save"} disabled={fieldsDisabled || modelId.trim() === ""}>{pending === "save" ? "保存中…" : "保存"}</Button>
       </div>
-    </div>
+    </>}>
+      <form id={formId} onSubmit={save} className="workpi-model-settings-form" aria-busy={busy || undefined}>
+        {locked ? (
+          <Feedback>
+            当前由环境变量 ANTHROPIC_* 提供默认配置；可在输入框右下角切换当前会话的模型。要修改默认配置，请先移除环境变量。
+          </Feedback>
+        ) : null}
+
+        <div className="workpi-field">
+          <span className="workpi-field-label">模型</span>
+          <Select label="默认模型" searchable value={isCustomModel ? CUSTOM_MODEL : modelId} disabled={fieldsDisabled} options={[
+            ...models.map(model => ({ value: model.id, label: model.name })),
+            { value: CUSTOM_MODEL, label: "自定义模型 id" },
+          ]} onChange={next => {
+            if (next === CUSTOM_MODEL) setCustomModel(true)
+            else { setModelId(next); setCustomModel(false) }
+            edited()
+          }} />
+          {isCustomModel ? null : <p className="workpi-field-hint">模型 id：{modelId}</p>}
+        </div>
+
+        {isCustomModel ? <Input label="模型 id" value={modelId} disabled={fieldsDisabled} placeholder="例如 deepseek-v4.1-flash" autoComplete="off" spellCheck={false} onChange={event => { setModelId(event.target.value); setCustomModel(true); edited() }} /> : null}
+
+        <Input label="网关地址" hint="使用兼容 Anthropic Messages 的网关；可留空使用默认地址。" value={baseUrl} disabled={fieldsDisabled} placeholder="https://api.anthropic.com" inputMode="url" autoComplete="off" spellCheck={false} onChange={event => { setBaseUrl(event.target.value); edited() }} />
+
+        <Input label="API Key" type={showKey ? "text" : "password"} value={apiKey} disabled={fieldsDisabled} autoComplete="new-password" spellCheck={false} autoCapitalize="none" placeholder={view?.key.stored === true ? "已保存（留空表示不修改）" : view?.key.env === true ? "来自环境变量（留空表示不修改）" : "未保存，请填写"} hint={<>密钥用系统密钥链加密保存在本机；不会写入会话库或以明文出现在日志里。<br />当前凭证来源：{describeKey(view)}</>} onChange={event => { setApiKey(event.target.value); edited() }} trailing={
+          <Button variant="ghost" size="icon" disabled={fieldsDisabled} aria-label={showKey ? "隐藏 API Key" : "显示 API Key"} aria-pressed={showKey} onClick={() => setShowKey(value => !value)}>
+            {showKey ? <EyeOff size={16} strokeWidth={1.75} aria-hidden="true" /> : <Eye size={16} strokeWidth={1.75} aria-hidden="true" />}
+          </Button>
+        } />
+
+        <p className="workpi-model-settings-note">默认配置仅用于新建会话；已有会话保留各自的模型。</p>
+        {error === undefined ? null : <Feedback tone="error">{error}</Feedback>}
+        {success === "saved" ? <Feedback tone="success">配置已保存，将用于<strong>新建会话</strong>。当前已有会话仍使用各自原来的模型。</Feedback> : null}
+        {success === "cleared" ? <Feedback tone="success">已清除保存的密钥。{view?.key.env === true ? "将使用 ANTHROPIC_API_KEY 环境变量作为凭证。" : "请填写 API Key 后保存以配置凭证。"}</Feedback> : null}
+      </form>
+    </Dialog>
   )
 }
 

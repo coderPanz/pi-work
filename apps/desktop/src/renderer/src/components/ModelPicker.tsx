@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react"
 import type { ModelSettingsView, ModelThinkingLevel } from "@pi/shared-types"
 import { Icon } from "./Icon.tsx"
-import { Select } from "../../../subapp-ui-kit/Select.tsx"
+import { Select } from "./ui/Select.tsx"
 
 const LEVEL_LABELS: Record<ModelThinkingLevel, string> = {
   off: "关闭", minimal: "极低", low: "低", medium: "中", high: "高", xhigh: "极高", max: "最高",
@@ -15,9 +15,10 @@ export type ModelPickerProps = {
   readonly onModelChange: (modelId: string) => Promise<boolean>
   readonly onThinkingChange: (level: ModelThinkingLevel) => Promise<boolean>
   readonly allowThinking?: boolean
+  readonly label?: string
 }
 
-export function ModelPicker({ models, modelId, thinkingLevel, disabled, onModelChange, onThinkingChange, allowThinking = true }: ModelPickerProps) {
+export function ModelPicker({ models, modelId, thinkingLevel, disabled, onModelChange, onThinkingChange, allowThinking = true, label = "选择模型与思考强度" }: ModelPickerProps) {
   const [open, setOpen] = useState(false)
   const [pending, setPending] = useState(false)
   const root = useRef<HTMLDivElement>(null)
@@ -60,7 +61,7 @@ export function ModelPicker({ models, modelId, thinkingLevel, disabled, onModelC
     }).finally(() => { saving.current = false; setPending(false) })
   }
 
-  return <div ref={root} className="relative shrink-0">
+  return <div ref={root} className="pi-model-picker relative shrink-0">
     {open ? <div className="absolute right-0 bottom-full z-20 mb-3 w-72 max-w-[calc(100vw-3rem)] rounded-xl border border-control-border bg-surface p-4 shadow-control" role="group" aria-label="模型与思考强度">
       <span className="block text-[11px] font-medium text-tertiary">模型</span>
       <Select className="mt-1" label="当前会话模型" searchable value={modelId ?? ""} disabled={disabled || pending || models.length === 0} options={model === undefined ? [{ value: modelId ?? "", label: modelId ?? "未选择模型" }, ...models.map(item => ({ value: item.id, label: item.name }))] : models.map(item => ({ value: item.id, label: item.name }))} onChange={next => {
@@ -78,7 +79,7 @@ export function ModelPicker({ models, modelId, thinkingLevel, disabled, onModelC
         <div className="mt-1 flex justify-between gap-1 text-[10px] text-tertiary">{levels.map(level => <span key={level}>{LEVEL_LABELS[level]}</span>)}</div>
       </> : <p className="mt-2 text-[11px] text-tertiary">此会话未提供思考强度设置。</p>}</> : null}
     </div> : null}
-    <button type="button" aria-label="选择模型与思考强度" aria-expanded={open} disabled={disabled || models.length === 0} onClick={() => setOpen(value => !value)} className={`flex max-w-44 min-w-0 items-center gap-1 rounded-lg px-2 py-1.5 text-[12px] text-secondary hover:bg-hover hover:text-primary disabled:opacity-50 ${open ? "bg-hover text-primary" : ""}`} data-tooltip="选择模型与思考强度">
+    <button type="button" aria-label={label} aria-expanded={open} disabled={disabled || models.length === 0} onClick={() => setOpen(value => !value)} className={`flex max-w-44 min-w-0 items-center gap-1 rounded-lg px-2 py-1.5 text-[12px] text-secondary hover:bg-hover hover:text-primary disabled:opacity-50 ${open ? "bg-hover text-primary" : ""}`} data-tooltip={label}>
       <span className="min-w-0 truncate">{model?.name ?? modelId ?? "未配置模型"}</span>{allowThinking ? <span className="shrink-0 text-tertiary">{LEVEL_LABELS[thinkingLevel]}</span> : null}<Icon name="chevron" className="size-3 shrink-0 rotate-90 text-tertiary" />
     </button>
   </div>

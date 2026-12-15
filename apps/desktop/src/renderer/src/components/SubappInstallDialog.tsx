@@ -1,17 +1,14 @@
 import { useRef } from "react"
-import { createPortal } from "react-dom"
 
 import { useSubappInstallReview } from "../hooks/useSubappInstallReview.ts"
-import { useDialogFocus } from "../hooks/useDialogFocus.ts"
 import { Icon } from "./Icon.tsx"
+import { Button, Dialog } from "./ui/index.ts"
 
 type Props = { candidateId: string; onClose: () => void; onInstalled?: () => void }
 
 export function SubappInstallDialog({ candidateId, onClose, onInstalled }: Props) {
   const { review, target, targetId, grants, error, busy, selectTarget, toggleGrant, confirm, reload } = useSubappInstallReview(candidateId)
   const cancelButton = useRef<HTMLButtonElement>(null)
-  const dialog = useRef<HTMLElement>(null)
-  useDialogFocus(dialog, cancelButton, onClose, busy)
 
   const expires = review === undefined ? "" : new Date(review.expiresAt).toLocaleString()
   const submit = async (): Promise<void> => {
@@ -20,46 +17,11 @@ export function SubappInstallDialog({ candidateId, onClose, onInstalled }: Props
     if (succeeded) onClose()
   }
 
-  return createPortal(
-    <div
-      className="fixed inset-0 z-[100] flex items-center justify-center bg-black/30 p-4 backdrop-blur-[2px]"
-      role="presentation"
-      onMouseDown={event => {
-        if (event.target === event.currentTarget && !busy) onClose()
-      }}
-    >
-      <section
-        ref={dialog}
-        className="flex max-h-[min(720px,calc(100dvh-32px))] w-full max-w-[560px] flex-col overflow-hidden rounded-2xl border border-divider bg-surface text-primary shadow-2xl"
-        role="dialog"
-        tabIndex={-1}
-        aria-modal="true"
-        aria-labelledby="subapp-install-title"
-        aria-describedby="subapp-install-description"
-        onMouseDown={event => event.stopPropagation()}
-      >
-        <header className="flex shrink-0 items-start gap-3 border-b border-divider px-5 py-4">
-          <span className="mt-0.5 flex size-9 shrink-0 items-center justify-center rounded-xl border border-accent/15 bg-accent/8 text-accent">
-            <Icon name="shield" className="size-[18px]" />
-          </span>
-          <div className="min-w-0 flex-1">
-            <p className="text-[11px] font-medium tracking-wide text-accent">{target === undefined ? "安装子应用" : "升级子应用"}</p>
-            <h2 id="subapp-install-title" className="mt-1 truncate text-[17px] font-semibold tracking-tight">
-              {review?.manifest.name ?? "读取安装信息…"}
-            </h2>
-          </div>
-          <button
-            type="button"
-            className="rounded-lg p-1.5 text-tertiary hover:bg-hover hover:text-primary disabled:opacity-40"
-            aria-label="关闭安装提示"
-            disabled={busy}
-            onClick={onClose}
-          >
-            <Icon name="close" className="size-4" />
-          </button>
-        </header>
-
-        <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">
+  return (
+    <Dialog title={<span className="flex items-center gap-2"><Icon name="shield" className="size-[18px]" />{review?.manifest.name ?? "读取安装信息…"}</span>} description={target === undefined ? "安装子应用" : "升级子应用"} className="max-w-[560px]" busy={busy} initialFocusRef={cancelButton} closeLabel="关闭安装提示" onClose={onClose} footer={<>
+      <Button ref={cancelButton} disabled={busy} onClick={onClose}>取消</Button>
+      <Button variant="primary" loading={busy} disabled={review === undefined} onClick={() => void submit()}>{busy ? (target === undefined ? "正在安装…" : "正在升级…") : (target === undefined ? "确认安装" : "确认升级并授权")}</Button>
+    </>}>
           {review === undefined ? (
             error === undefined ? <p className="py-6 text-center text-[12px] text-secondary">正在校验安装包…</p> : null
           ) : (
@@ -196,29 +158,6 @@ export function SubappInstallDialog({ candidateId, onClose, onInstalled }: Props
               <button type="button" className="ml-2 underline" disabled={busy} onClick={reload}>重新读取审核信息</button>
             </p>
           )}
-        </div>
-
-        <footer className="flex shrink-0 items-center justify-end gap-2 border-t border-divider bg-toolbar/80 px-5 py-3.5">
-          <button
-            ref={cancelButton}
-            type="button"
-            className="rounded-lg border border-control-border bg-surface px-3.5 py-2 text-[12px] font-medium text-secondary hover:bg-subtle hover:text-primary disabled:opacity-50"
-            disabled={busy}
-            onClick={onClose}
-          >
-            取消
-          </button>
-          <button
-            type="button"
-            className="rounded-lg bg-accent px-4 py-2 text-[12px] font-medium text-white hover:bg-accent-hover active:bg-accent-active disabled:opacity-50"
-            disabled={review === undefined || busy}
-            onClick={() => void submit()}
-          >
-            {busy ? (target === undefined ? "正在安装…" : "正在升级…") : (target === undefined ? "确认安装" : "确认升级并授权")}
-          </button>
-        </footer>
-      </section>
-    </div>,
-    document.body,
+    </Dialog>
   )
 }

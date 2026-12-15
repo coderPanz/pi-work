@@ -1,5 +1,5 @@
 /** Enter 发送（包括粘贴的图片），Shift+Enter 换行。 */
-import { useLayoutEffect, useRef, useSyncExternalStore } from "react"
+import { useLayoutEffect, useRef, useState, useSyncExternalStore } from "react"
 import type { ClipboardEvent, ReactNode } from "react"
 import { imageDataUrl, isImageMimeType, MAX_CHAT_IMAGE_BYTES, MAX_CHAT_IMAGES, MAX_CHAT_IMAGES_BYTES } from "@pi/shared-types"
 import type { ChatImage, ConversationId, ImageMimeType, ModelSettingsView, ModelThinkingLevel } from "@pi/shared-types"
@@ -7,6 +7,7 @@ import type { ChatImage, ConversationId, ImageMimeType, ModelSettingsView, Model
 import type { ChatDrafts, ImageRead } from "../lib/chatDrafts.ts"
 import { Icon } from "./Icon.tsx"
 import { ModelPicker } from "./ModelPicker.tsx"
+import { Button } from "./ui/Button.tsx"
 
 export type ComposerProps = {
   readonly conversationId: ConversationId | undefined
@@ -34,6 +35,8 @@ export function Composer({ conversationId, drafts, disabled, running, modelOptio
   const { text: draft, images, sending, imageError } = useSyncExternalStore(drafts.subscribe, () => drafts.get(conversationId))
   const textarea = useRef<HTMLTextAreaElement>(null)
   const fileInput = useRef<HTMLInputElement>(null)
+  const dragDepth = useRef(0)
+  const [dragging, setDragging] = useState(false)
 
   useLayoutEffect(() => {
     const input = textarea.current
@@ -108,9 +111,28 @@ export function Composer({ conversationId, drafts, disabled, running, modelOptio
   }
 
   return (
-    <div className="shrink-0 px-4 pt-3 pb-4 sm:px-6 sm:pb-5">
+    <div className="pi-composer-workspace shrink-0 px-4 pt-3 pb-4 sm:px-6 sm:pb-5">
       <div className="mx-auto w-full max-w-[var(--pi-content-max)]">
-        <div className="pi-composer rounded-[20px] border border-control-border bg-surface px-4 pt-3 pb-2.5 transition-[border-color,box-shadow] duration-150 hover:border-black/20 focus-within:border-black/30">
+        <div className={`pi-composer relative border border-control-border bg-surface px-4 pt-3 pb-3 transition-[border-color,box-shadow] duration-150 hover:border-black/20 focus-within:border-black/30 ${dragging ? "is-dragging" : ""}`}
+          onDragEnter={event => {
+            if (!allowImages || disabled || sending || !event.dataTransfer.types.includes("Files")) return
+            event.preventDefault(); dragDepth.current += 1; setDragging(true)
+          }}
+          onDragOver={event => {
+            if (!event.dataTransfer.types.includes("Files")) return
+            event.preventDefault(); event.dataTransfer.dropEffect = allowImages && !disabled && !sending ? "copy" : "none"
+          }}
+          onDragLeave={event => {
+            if (!event.dataTransfer.types.includes("Files")) return
+            event.preventDefault(); dragDepth.current = Math.max(0, dragDepth.current - 1)
+            if (dragDepth.current === 0) setDragging(false)
+          }}
+          onDrop={event => {
+            if (!event.dataTransfer.types.includes("Files")) return
+            event.preventDefault(); dragDepth.current = 0; setDragging(false)
+            if (allowImages && !disabled && !sending) addImages(Array.from(event.dataTransfer.files))
+          }}>
+          {dragging ? <div className="pi-composer-drop" aria-live="polite"><Icon name="upload" className="size-5" /><span>松开以添加图片</span><span className="text-[11px] text-tertiary">PNG、JPEG、GIF、WebP</span></div> : null}
           {images.length === 0 ? null : <div className="mb-2 flex flex-wrap gap-2" aria-label="待发送的图片">
             {images.map((image, index) => <div key={image.id} className="relative h-20 w-20 rounded-lg border border-divider bg-subtle">
               {image.preview === undefined ? <span className="flex h-full items-center justify-center text-[11px] text-tertiary">{image.error === undefined ? "读取中…" : "读取失败"}</span> : <img src={imageDataUrl(image.preview)} alt={`待发送图片 ${index + 1}`} className="h-full w-full rounded-lg object-cover" />}
@@ -120,8 +142,8 @@ export function Composer({ conversationId, drafts, disabled, running, modelOptio
           <textarea
             ref={textarea}
             aria-label="消息输入"
-            className="block max-h-[220px] min-h-[52px] w-full resize-none overflow-y-auto bg-transparent py-1 text-[14px] leading-6 text-primary outline-none placeholder:text-tertiary"
-            placeholder={disabled ? "先选一个会话…" : placeholder ?? "告诉 WorkPi 你想做什么…"}
+            className="block max-h-[220px] min-h-[64px] w-full resize-none overflow-y-auto bg-transparent py-1 text-[14px] leading-6 text-primary outline-none placeholder:text-tertiary"
+            placeholder={disabled ? "先选一个会话…" : placeholder ?? "描述任务，交给 WorkPi…"}
             rows={1}
             maxLength={maxLength}
             value={draft}
@@ -141,20 +163,23 @@ export function Composer({ conversationId, drafts, disabled, running, modelOptio
               addImages(Array.from(event.currentTarget.files ?? []))
               event.currentTarget.value = ""
             }} />
-            <button type="button" aria-label="添加图片" data-tooltip="添加图片，也可直接粘贴" disabled={disabled || sending} onClick={() => fileInput.current?.click()} className="flex size-8 shrink-0 items-center justify-center rounded-lg text-secondary hover:bg-hover hover:text-primary active:bg-selection">
+            <button type="button" aria-label="添加图片" data-tooltip="添加图片 · 支持粘贴或拖拽" disabled={disabled || sending} onClick={() => fileInput.current?.click()} className="flex size-7 shrink-0 items-center justify-center rounded-lg text-secondary hover:bg-hover hover:text-primary active:bg-selection">
               <Icon name="attachment" className="size-[18px]" />
             </button></> : null}
-            {controls}
-            <span role="status" className="min-w-0 flex-1 truncate text-[11px] text-tertiary">{sending ? "正在发送…" : running ? allowAbort ? "正在生成 · 新消息将排队" : "正在生成…" : "Enter 发送 · Shift + Enter 换行"}</span>
+            <span className="pi-composer-mode"><Icon name="tool" className="size-3.5" />Agent</span>
+            <span className="pi-composer-divider" />
             <ModelPicker models={modelOptions} modelId={modelId} thinkingLevel={thinkingLevel} disabled={modelDisabled || sending} onModelChange={onModelChange} onThinkingChange={onThinkingChange} allowThinking={allowThinking} />
-            {running && allowAbort ? <button type="button" aria-label="停止生成" className="flex size-8 shrink-0 items-center justify-center rounded-full border border-control-border text-primary hover:bg-hover active:bg-selection" onClick={onAbort} data-tooltip="停止生成">
+            {controls}
+            <span role="status" className="pi-composer-status min-w-0 flex-1 truncate text-[11px] text-tertiary">{sending ? "正在发送…" : running ? allowAbort ? "新消息将排队" : "正在生成…" : ""}</span>
+            {running && allowAbort ? <Button variant="secondary" size="icon" aria-label="停止生成" onClick={onAbort} data-tooltip="停止生成">
               <Icon name="stop" className="size-3.5" />
-            </button> : null}
-            <button type="button" aria-label={sending ? "发送中" : "发送消息"} data-tooltip={running ? "发送并排队" : "发送消息"} className="flex size-8 shrink-0 items-center justify-center rounded-full bg-accent text-white hover:bg-accent-hover active:bg-accent-active disabled:opacity-30" disabled={disabled || sending || (draft.trim() === "" && images.length === 0)} onClick={() => { void send() }}>
-              <Icon name="arrow-up" className="size-4" />
-            </button>
+            </Button> : null}
+            <Button variant="primary" size="icon" loading={sending} aria-label={sending ? "发送中" : "发送消息"} data-tooltip={running ? "发送并排队" : "发送消息"} disabled={disabled || (draft.trim() === "" && images.length === 0)} onClick={() => { void send() }}>
+              {sending ? null : <Icon name="arrow-up" className="size-4" />}
+            </Button>
           </div>
         </div>
+        <div className="pi-composer-footer"><span>在本机工作区中执行任务</span><span><kbd>Enter</kbd> 发送<span className="mx-2">·</span><kbd>Shift + Enter</kbd> 换行</span></div>
       </div>
     </div>
   )

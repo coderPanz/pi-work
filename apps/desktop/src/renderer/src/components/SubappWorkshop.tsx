@@ -1,6 +1,7 @@
 import type { SubappCapabilityName, SubappDiagnosticEvent, SubappInstallation, SubappJobSummary } from "@pi/shared-types"
 
 import { Icon } from "./Icon.tsx"
+import { Button } from "./ui/Button.tsx"
 
 export function SubappWorkshop(props: {
   readonly installations: readonly SubappInstallation[] | undefined
@@ -48,7 +49,7 @@ export function SubappWorkshop(props: {
         </button>
       </div>
 
-      <div className="min-h-0 flex-1 overflow-y-auto px-6 py-10">
+      <div className="pi-subapp-workspace min-h-0 flex-1 overflow-y-auto px-6 py-8">
         <div className="mx-auto w-full max-w-[var(--pi-content-max)]">
           <section className="rounded-2xl border border-accent/10 bg-selection/45 p-6 sm:p-8">
             <div className="flex flex-wrap items-start justify-between gap-5">
@@ -59,13 +60,13 @@ export function SubappWorkshop(props: {
                 <h2 className="mt-5 text-[22px] font-semibold tracking-tight">让想法变成应用</h2>
                 <p className="mt-2 text-[13px] leading-6 text-secondary">在对话中描述你的需求，创建专属于你的应用。在这里管理安装、权限和运行状态。</p>
               </div>
-              <button
-                className="inline-flex items-center gap-2 rounded-xl bg-accent px-4 py-2.5 text-[12px] font-medium text-white shadow-control hover:bg-accent-hover active:bg-accent-active"
+              <Button
+                variant="primary"
                 onClick={props.onStartConversation}
               >
                 <Icon name="plus" className="size-3.5" />
                 创建应用
-              </button>
+              </Button>
             </div>
           </section>
 

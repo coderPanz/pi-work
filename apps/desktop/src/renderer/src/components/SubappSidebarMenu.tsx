@@ -30,7 +30,7 @@ export function SubappSidebarMenu(props: {
   }
 
   return (
-    <div className="py-0.5" role="tree" aria-label="已安装子应用">
+    <div className="pi-subapp-tree" role="tree" aria-label="已安装子应用">
       {props.installations === undefined ? (
         <p className="px-2.5 py-1.5 text-[11px] text-tertiary">正在读取应用…</p>
       ) : props.installations.length === 0 ? (
@@ -41,9 +41,9 @@ export function SubappSidebarMenu(props: {
         const active = props.activeId === installation.installationId
         const name = installation.displayName ?? installation.packageId
         return (
-          <div key={installation.installationId} className="group/app flex items-center gap-1">
+          <div key={installation.installationId} className={`pi-subapp-tree-row group/app relative flex items-center ${active ? "is-active" : ""}`}>
             {renamingId === installation.installationId ? (
-              <form className="min-w-0 flex-1 py-1.5 pr-1 pl-9" onSubmit={event => { event.preventDefault(); commitRename(installation) }}>
+              <form className="min-w-0 flex-1 px-2 py-1" onSubmit={event => { event.preventDefault(); commitRename(installation) }}>
                 <input
                   ref={renameInput}
                   autoFocus
@@ -72,11 +72,12 @@ export function SubappSidebarMenu(props: {
               aria-disabled={!startable}
               disabled={!startable}
               data-tooltip={installation.recovery?.message ?? (ready ? `打开 ${name}` : startable ? `启动并打开 ${name}` : `当前状态：${installation.state}`)}
-              className={`flex min-w-0 flex-1 items-center gap-2 rounded-lg py-1.5 pr-1 pl-9 text-left text-[12px] ${active ? "bg-selection text-primary" : startable ? "text-secondary hover:bg-hover hover:text-primary" : "cursor-default text-tertiary opacity-70"}`}
+              className={`pi-subapp-tree-link flex min-w-0 flex-1 items-center gap-2.5 text-left ${startable ? "text-primary" : "cursor-default text-tertiary opacity-70"}`}
               onClick={() => props.onOpenApp(installation)}
             >
-              <span className={`size-1.5 shrink-0 rounded-full ${ready ? (active ? "bg-accent" : "bg-success") : installation.state === "failed" ? "bg-danger" : "bg-tertiary"}`} />
+              <Icon name={installation.state === "failed" ? "alert" : "app-window"} className={`size-4 ${installation.state === "failed" ? "text-danger" : "text-tertiary"}`} />
               <span className="min-w-0 flex-1 truncate font-semibold">{name}</span>
+              {!ready ? <span className="sr-only">，当前状态：{installation.state}</span> : null}
             </button>
             <button
               type="button"
@@ -85,13 +86,13 @@ export function SubappSidebarMenu(props: {
               aria-haspopup="menu"
               aria-expanded={menu?.id === installation.installationId}
               data-tooltip="子应用操作"
-              className={`mr-1 flex size-7 shrink-0 items-center justify-center rounded-md text-secondary hover:bg-hover hover:text-primary focus-visible:opacity-100 ${active || menu?.id === installation.installationId ? "opacity-100" : "opacity-0 group-hover/app:opacity-100"}`}
+              className={`pi-subapp-tree-action absolute right-1 top-1/2 flex size-7 -translate-y-1/2 items-center justify-center rounded-md text-secondary hover:text-primary focus-visible:opacity-100 ${menu?.id === installation.installationId ? "opacity-100" : "opacity-0 group-hover/app:opacity-100 group-focus-within/app:opacity-100"}`}
               onClick={event => {
                 const anchor = event.currentTarget.getBoundingClientRect()
                 setMenu(current => current?.id === installation.installationId ? undefined : { id: installation.installationId, anchor })
               }}
             >
-              <Icon name="more" className="size-5" />
+              <Icon name="more" className="size-4" />
             </button>
             {menu?.id === installation.installationId ? (
               <ActionMenu anchor={menu.anchor} height={active ? 144 : 72} label={`${name} 的操作`} triggerSelector="[data-subapp-menu]" align="end" onClose={closeMenu}>
@@ -109,10 +110,10 @@ export function SubappSidebarMenu(props: {
       })}
       <button
         type="button"
-        className={`mt-0.5 flex w-full items-center gap-2 rounded-lg py-1.5 pr-2 pl-9 text-left text-[11px] ${props.workshopActive ? "text-primary" : "text-tertiary hover:bg-hover hover:text-primary"}`}
+        className="pi-subapp-tree-manage flex w-full items-center gap-2.5 text-left text-primary"
         onClick={props.onOpenWorkshop}
       >
-        <Icon name="plus" className="size-3" />
+        <Icon name="plus" className="size-4" />
         管理子应用
       </button>
     </div>

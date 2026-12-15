@@ -110,10 +110,10 @@ export function ConversationRow({ item, active, deletable, deleteBlockedReason, 
             data-conversation-id={item.id}
             data-depth={depth}
             aria-pressed={active}
-            className={`flex min-w-0 flex-1 items-center gap-2 py-1.5 pr-3 text-left group-hover:pr-9 group-focus-within:pr-9 ${branch === undefined ? "pl-3" : "pl-1"} ${menu === undefined ? "" : "pr-9"} ${active ? "text-primary" : "text-secondary hover:text-primary"}`}
+            className={`flex min-w-0 flex-1 items-center gap-2 py-1.5 pr-3 text-left text-primary group-hover:pr-9 group-focus-within:pr-9 ${branch === undefined ? "pl-3" : "pl-1"} ${menu === undefined ? "" : "pr-9"}`}
             onClick={() => actions.select(item.id)}
           >
-            <span className={`min-w-0 flex-1 truncate text-[13px] leading-5 ${active ? "font-medium" : "font-normal"}`}>{item.title ?? `会话 #${item.id}`}</span>
+            <span className={`min-w-0 flex-1 truncate text-[14px] leading-5 ${active ? "font-semibold" : "font-medium"}`}>{item.title ?? `会话 #${item.id}`}</span>
             {item.pinned ? <Icon name="pin" className="size-3 text-tertiary" /> : null}
             {item.busy || item.queued > 0 ? <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-tertiary" /> : null}
             <span className="sr-only">{item.pinned ? "，已置顶" : ""}{item.busy ? "，运行中" : ""}{item.queued > 0 ? `，排队 ${item.queued} 条` : ""}{stamp === undefined ? "" : `，${stamp}`}</span>
@@ -156,6 +156,7 @@ export function ConversationRow({ item, active, deletable, deleteBlockedReason, 
           pinned={item.pinned}
           deletable={deletable}
           deleteBlockedReason={deleteBlockedReason}
+          renameDisabled={item.title === undefined}
           onClose={() => setMenu(undefined)}
           onDelete={() => {
             setMenu(undefined)

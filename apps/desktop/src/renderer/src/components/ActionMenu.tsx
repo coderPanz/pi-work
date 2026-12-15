@@ -55,7 +55,7 @@ export function ActionMenu({ anchor, height, label, triggerSelector, align = "st
   const left = Math.max(8, Math.min(align === "end" ? anchor.right - WIDTH : anchor.left, window.innerWidth - WIDTH - 8))
 
   return createPortal(
-    <div ref={ref} role="menu" aria-label={label} style={{ top, left, width: WIDTH }} className="fixed z-50 max-h-[min(300px,calc(100vh-16px))] overflow-y-auto rounded-xl border border-divider bg-surface/97 p-1 shadow-control backdrop-blur-xl">
+    <div ref={ref} role="menu" aria-label={label} style={{ top, left, width: WIDTH }} className="pi-action-menu fixed z-50 max-h-[min(300px,calc(100vh-16px))] overflow-y-auto rounded-xl border border-divider bg-surface p-1 shadow-control">
       {children}
     </div>,
     document.body,

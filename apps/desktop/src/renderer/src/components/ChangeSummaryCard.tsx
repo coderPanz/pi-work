@@ -4,12 +4,12 @@
  * git 仓库才展示逐文件 diff（点开该文件才拉）；非 git 只列本轮触达的路径并说明原因。
  * 故意不落盘 patch：每轮存 diff 会让磁盘长期膨胀。
  */
-import { useState } from "react"
+import { Fragment, useState } from "react"
 import type { ChangeSummaryView } from "@pi/shared-types"
 
 import { Icon } from "./Icon.tsx"
 import { InlineFileEditor } from "./InlineFileEditor.tsx"
-import { Select } from "../../../subapp-ui-kit/Select.tsx"
+import { Select } from "./ui/Select.tsx"
 
 const MAX_LINES = 400
 
@@ -55,79 +55,88 @@ export function ChangeSummaryCard({ summary, touchedPaths, onOpenFile, onEdited,
   }
 
   return (
-    <section aria-label="本轮改动" className="border-t border-divider pt-3">
-      <div className="flex min-w-0 items-center gap-3">
-        <button type="button" className="flex min-w-0 flex-1 items-center gap-2 rounded-md py-1.5 text-left text-secondary hover:text-primary" onClick={toggle} aria-expanded={open}>
-          <Icon name="changes" className="size-4 text-tertiary" />
-          <span className="shrink-0 text-[13px] font-medium text-primary">本轮改动</span>
-          <span className="text-[12px] text-tertiary">{repo ? files.length : touchedPaths.length} 个文件</span>
-          {repo ? <span className="text-[12px] tabular-nums text-tertiary">+{added} <span className="ml-1">−{removed}</span></span> : null}
-          <Icon name="chevron" className={`ml-auto size-3.5 text-tertiary transition-transform ${open ? "rotate-90" : ""}`} />
+    <section aria-label="本轮改动" className="pi-agent-changes">
+      <div className="pi-agent-changes-header flex min-w-0 flex-wrap items-center gap-2">
+        <button type="button" className="pi-agent-disclosure-heading min-w-0 flex-1 text-left" onClick={toggle} aria-expanded={open}>
+          <Icon name="changes" />
+          <span className="pi-agent-disclosure-title">本轮改动</span>
+          <span className="pi-agent-disclosure-meta">{repo ? files.length : touchedPaths.length} 个文件</span>
+          {repo ? <span className="pi-agent-change-count tabular-nums" aria-label={`新增 ${added} 行，删除 ${removed} 行`}>+{added} <span className="ml-1">−{removed}</span></span> : null}
+          <Icon name="chevron" className={`ml-auto size-3.5 transition-transform ${open ? "rotate-90" : ""}`} />
         </button>
         {open && repo && rounds > 1 ? <Select compact label="对比基线" value={String(round)} options={Array.from({ length: Math.min(rounds, 10) }, (_, index) => ({ value: String(index), label: index === 0 ? "本轮" : index === 1 ? "上一轮" : `上 ${index} 轮` }))} onChange={value => onRoundChange(Number(value))} /> : null}
       </div>
 
       {open ? (
-        <div className="mt-2 rounded-lg bg-subtle/50 px-3 py-2.5">
-          {repo && files.length === 0 ? <p className="text-[11px] text-tertiary">所选基线没有可显示的改动。</p> : null}
+        <div className="pi-agent-changes-content">
+          {repo && files.length === 0 ? <p className="pi-agent-note">所选基线没有可显示的改动。</p> : null}
           {repo ? null : (
             <>
-              <p className="mb-2 text-[11px] leading-5 text-tertiary">
-                写入工具报告涉及 {touchedPaths.length} 个文件：{touchedPaths.join("、")}
-              </p>
-              <p className="mb-2 text-[11px] leading-5 text-tertiary">当前工作区不在 Git 仓库，无法核对差异或统计命令产生的改动。</p>
+              <p className="pi-agent-note">写入工具报告涉及 {touchedPaths.length} 个文件。</p>
+              <ul className="my-2 space-y-2" aria-label="涉及的文件">
+                {touchedPaths.map(file => <li key={file} className="flex min-w-0 items-start gap-2 text-[12px] text-primary"><Icon name="file" className="mt-0.5 size-3.5 text-secondary" /><span className="min-w-0 break-all font-mono">{file}</span></li>)}
+              </ul>
+              <p className="pi-agent-note">当前工作区不在 Git 仓库，无法核对差异或统计命令产生的改动。</p>
             </>
           )}
-          {(repo ? files.map(file => file.path) : []).map(file => (
-            <div key={file} className="mb-2 last:mb-0">
-              <div className="flex items-center gap-2">
+          {(repo ? files : []).map(({ path: file, added, removed, binary }) => (
+            <div key={file} className="pi-agent-change-file">
+              <div className="pi-agent-change-file-heading flex min-w-0 flex-wrap items-center gap-2">
+                <Icon name="file" className="size-3.5 text-secondary" />
                 <button
-                  className={`min-w-0 flex-1 truncate text-left font-mono text-[11px] hover:text-accent ${editing === file ? "text-accent" : "text-secondary"}`}
+                  type="button"
+                  className={`pi-agent-file-path min-w-0 flex-1 truncate text-left font-mono text-[12px] hover:text-primary ${editing === file ? "text-primary" : "text-secondary"}`}
                   data-tooltip={`${file}（点击${editing === file ? "收起" : "编辑"}）`}
+                  aria-label={`${editing === file ? "收起编辑" : "编辑文件"} ${file}`}
+                  aria-expanded={editing === file}
                   onClick={() => setEditing(current => (current === file ? undefined : file))}
                 >
                   {file}
                 </button>
-                <button className="shrink-0 rounded-md border border-control-border bg-surface px-2 py-0.5 text-[10px] text-secondary hover:bg-subtle hover:text-accent" onClick={() => { void showPatch(file) }}>diff</button>
-                {confirming === file ? (
-                  <>
-                    <button
-                      className="shrink-0 rounded-md border border-danger/30 bg-danger-soft px-2 py-0.5 text-[10px] text-danger hover:bg-danger/10"
-                      onClick={() => {
-                        setConfirming(undefined)
-                        void onRevert(file).then(ok => {
-                          if (!ok) {
-                            setRevertError(`${file} 撤销失败：可能不在 git 仓库、没有基线，或被外部改过。`)
-                            return
-                          }
-                          setRevertError(undefined)
-                          setPatches(current => {
-                            const next = { ...current }
-                            delete next[file]
-                            return next
+                <span className="pi-agent-change-count tabular-nums">{binary ? "二进制" : `+${added} −${removed}`}</span>
+                <div className="pi-agent-file-actions flex flex-wrap items-center gap-1.5">
+                  <button type="button" className="pi-agent-action" aria-label={`查看差异 ${file}`} onClick={() => { void showPatch(file) }}>差异</button>
+                  {confirming === file ? (
+                    <>
+                      <button
+                        type="button"
+                        className="pi-agent-action pi-agent-action-confirm"
+                        onClick={() => {
+                          setConfirming(undefined)
+                          void onRevert(file).then(ok => {
+                            if (!ok) {
+                              setRevertError(`${file} 撤销失败：可能不在 git 仓库、没有基线，或被外部改过。`)
+                              return
+                            }
+                            setRevertError(undefined)
+                            setPatches(current => {
+                              const next = { ...current }
+                              delete next[file]
+                              return next
+                            })
+                            onEdited()
                           })
-                          onEdited()
-                        })
-                      }}
-                    >
-                      确认撤销
-                    </button>
-                    <button className="shrink-0 rounded-md border border-control-border bg-surface px-2 py-0.5 text-[10px] text-secondary hover:bg-subtle" onClick={() => setConfirming(undefined)}>取消</button>
-                  </>
-                ) : (
-                  <>
-                    <button className="shrink-0 rounded-md border border-control-border bg-surface px-2 py-0.5 text-[10px] text-secondary hover:bg-subtle hover:text-danger" onClick={() => setConfirming(file)}>撤销</button>
-                    <button className="shrink-0 rounded-md border border-control-border bg-surface px-2 py-0.5 text-[10px] text-secondary hover:bg-subtle hover:text-accent" onClick={() => onOpenFile(file)}>打开</button>
-                  </>
-                )}
+                        }}
+                      >
+                        确认撤销
+                      </button>
+                      <button type="button" className="pi-agent-action" onClick={() => setConfirming(undefined)}>取消</button>
+                    </>
+                  ) : (
+                    <>
+                      <button type="button" className="pi-agent-action" onClick={() => setConfirming(file)}>撤销</button>
+                      <button type="button" className="pi-agent-action" onClick={() => onOpenFile(file)}>打开</button>
+                    </>
+                  )}
+                </div>
               </div>
               {editing === file ? <InlineFileEditor path={file} onSaved={onEdited} /> : null}
               {patches[file] === undefined ? null : <DiffView patch={patches[file] ?? ""} />}
             </div>
           ))}
-          {revertError === undefined ? null : <p role="alert" className="mt-2 text-[11px] leading-5 text-danger">{revertError}</p>}
-          {repo ? <p className="mt-2 text-[11px] leading-5 text-tertiary">撤销只针对所选基线：已跟踪文件回到基线版本，新增文件会被删除。</p> : null}
-          {summary?.truncated === true ? <p className="mt-2 text-[11px] text-tertiary">改动较多，只统计了前 200 个文件。</p> : null}
+          {revertError === undefined ? null : <p role="alert" className="pi-agent-note mt-3 font-medium text-primary">{revertError}</p>}
+          {repo ? <p className="pi-agent-note mt-3">撤销只针对所选基线：已跟踪文件回到基线版本，新增文件会被删除。</p> : null}
+          {summary?.truncated === true ? <p className="pi-agent-note mt-2">改动较多，只统计了前 200 个文件。</p> : null}
         </div>
       ) : null}
     </section>
@@ -135,13 +144,18 @@ export function ChangeSummaryCard({ summary, touchedPaths, onOpenFile, onEdited,
 }
 
 function DiffView({ patch }: { readonly patch: string }) {
-  if (patch === "") return <p className="mt-1 text-[11px] text-tertiary">（没有可显示的 diff）</p>
-  const lines = patch.split("\n").slice(0, MAX_LINES)
+  if (patch === "") return <p className="pi-agent-note mt-2">（没有可显示的差异）</p>
+  const allLines = patch.split("\n")
+  const lines = allLines.slice(0, MAX_LINES)
   return (
-    <pre className="mt-1 max-h-72 overflow-auto rounded-lg border border-divider bg-canvas px-3 py-2 font-mono text-[11px] leading-5">
-      {lines.map((line, index) => (
-        <div key={index} className={line.startsWith("+") && !line.startsWith("+++") ? "text-success" : line.startsWith("-") && !line.startsWith("---") ? "text-danger" : "text-secondary"}>{line === "" ? " " : line}</div>
-      ))}
-    </pre>
+    <details open className="pi-agent-diff mt-2">
+      <summary className="pi-agent-disclosure-heading"><Icon name="changes" className="size-3.5" /><span>文件差异</span><Icon name="chevron" className="pi-agent-chevron ml-auto size-3" /></summary>
+      <pre className="max-h-72 overflow-auto font-mono text-[12px] leading-5"><code>
+        {lines.map((line, index) => (
+          <Fragment key={index}><span className={`pi-agent-diff-line ${line.startsWith("+") && !line.startsWith("+++") ? "pi-agent-diff-added" : line.startsWith("-") && !line.startsWith("---") ? "pi-agent-diff-removed" : ""}`}>{line === "" ? " " : line}</span>{"\n"}</Fragment>
+        ))}
+      </code></pre>
+      {allLines.length > MAX_LINES ? <p className="pi-agent-note px-3 py-2">差异较长，仅显示前 {MAX_LINES} 行。</p> : null}
+    </details>
   )
 }

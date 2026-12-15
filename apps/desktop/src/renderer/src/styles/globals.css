@@ -1,33 +1,42 @@
 @import "tailwindcss";
+@import "./workspace.css";
 
 /* 黑白灰语义色：通过明暗、边框和文字区分界面层次与状态。 */
 :root, :host {
   color-scheme: light;
-  --pi-canvas: #fcfcfc;
+  --pi-canvas: #ffffff;
   --pi-surface: #ffffff;
-  --pi-sidebar: #f5f5f5;
-  --pi-toolbar: #fafafa;
-  --pi-subtle: #f2f2f2;
-  --pi-hover: rgb(0 0 0 / 5%);
-  --pi-selection: #e9e9e9;
-  --pi-user: #f0f0f0;
-  --pi-avatar: #ededed;
-  --pi-divider: rgb(0 0 0 / 10%);
-  --pi-control-border: #dedede;
-  --pi-text: #202020;
-  --pi-secondary: #5f5f5f;
-  --pi-tertiary: #777777;
-  --pi-accent: #242424;
-  --pi-accent-hover: #414141;
-  --pi-accent-active: #111111;
-  --pi-success: #505050;
-  --pi-success-soft: #f1f1f1;
-  --pi-warning: #404040;
-  --pi-warning-soft: #f3f3f3;
-  --pi-danger: #292929;
-  --pi-danger-soft: #ededed;
+  --pi-sidebar: #f7f7f8;
+  --pi-toolbar: #f7f7f8;
+  --pi-subtle: #f7f7f8;
+  --pi-hover: #eeeef0;
+  --pi-selection: #e8e8eb;
+  --pi-user: #f7f7f8;
+  --pi-avatar: #eeeef0;
+  --pi-divider: #eeeef0;
+  --pi-control-border: #dedee3;
+  --pi-text: #19191b;
+  --pi-secondary: #64646c;
+  --pi-tertiary: #77777d;
+  --pi-accent: #19191b;
+  --pi-accent-hover: #36363b;
+  --pi-accent-active: #09090b;
+  --pi-success: #35734f;
+  --pi-success-soft: #f0f7f2;
+  --pi-warning: #91601d;
+  --pi-warning-soft: #faf6ee;
+  --pi-danger: #b34343;
+  --pi-danger-soft: #fcf2f2;
+  --pi-space-unit: 4px;
+  --pi-radius-control: 8px;
+  --pi-radius-panel: 12px;
+  --pi-radius-dialog: 16px;
+  --pi-radius-composer: 24px;
+  --pi-shadow-popover: 0 4px 12px rgb(25 25 27 / 4%), 0 12px 36px rgb(25 25 27 / 8%);
+  --pi-shadow-dialog: 0 24px 80px rgb(25 25 27 / 16%), 0 4px 16px rgb(25 25 27 / 6%);
+  --pi-motion-duration: 140ms;
   /* 正文/输入框共用的内容宽度：随窗口变宽，超宽屏再放宽一档。 */
-  --pi-content-max: 820px;
+  --pi-content-max: 800px;
 }
 
 @media (min-width: 1440px) {
@@ -62,8 +71,8 @@
   --color-warning-soft: var(--pi-warning-soft);
   --color-danger: var(--pi-danger);
   --color-danger-soft: var(--pi-danger-soft);
-  --shadow-control: 0 1px 2px rgb(0 0 0 / 4%), 0 4px 12px rgb(0 0 0 / 3%);
-  --shadow-input: 0 4px 12px rgb(0 0 0 / 4%), 0 16px 40px rgb(0 0 0 / 5%);
+  --shadow-control: var(--pi-shadow-popover);
+  --shadow-input: 0 2px 8px rgb(25 25 27 / 3%);
   --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
   --font-mono: "SFMono-Regular", Consolas, "Liberation Mono", monospace;
 }
@@ -102,7 +111,7 @@ button:disabled { opacity: .4; }
 }
 .pi-field:hover:not(:disabled) { border-color: #b9b9b9; }
 .pi-field:focus-visible { outline: none; border-color: #777; box-shadow: 0 0 0 2px rgb(0 0 0 / 7%); }
-.pi-field[aria-invalid="true"] { border-color: #444; box-shadow: 0 0 0 1px #444; }
+.pi-field[aria-invalid="true"] { border-color: var(--pi-danger); box-shadow: 0 0 0 1px var(--pi-danger); }
 .pi-field:disabled { opacity: .5; cursor: not-allowed; }
 .pi-field--compact { min-height: 32px; padding: 5px 10px; font-size: 12px; }
 .pi-field--rename { min-height: 28px; padding: 4px 8px; }
@@ -149,12 +158,8 @@ button:disabled { opacity: .4; }
   height: 32px;
   -webkit-app-region: drag;
 }
-.pi-composer {
-  box-shadow: 0 1px 2px rgb(0 0 0 / 3%), 0 8px 24px rgb(0 0 0 / 4%);
-}
-.pi-composer:focus-within {
-  box-shadow: 0 1px 2px rgb(0 0 0 / 3%), 0 8px 24px rgb(0 0 0 / 5%);
-}
+.pi-composer { border-radius: var(--pi-radius-composer); box-shadow: 0 2px 8px rgb(25 25 27 / 3%); }
+.pi-composer:focus-within { box-shadow: 0 0 0 3px rgb(25 25 27 / 4%); }
 .pi-app[data-platform="darwin"] .pi-sidebar-topbar {
   height: 42px;
 }

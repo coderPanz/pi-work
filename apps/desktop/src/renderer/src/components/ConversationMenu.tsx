@@ -8,6 +8,7 @@ export type ConversationMenuProps = {
   readonly deletable: boolean
   /** 禁用时显示的原因：禁用的 `<button>` 不会弹 `title`，原因得画出来。 */
   readonly deleteBlockedReason?: string
+  readonly renameDisabled?: boolean
   readonly onDelete: () => void
   readonly onPin: () => void
   readonly onRename: () => void
@@ -15,7 +16,7 @@ export type ConversationMenuProps = {
 }
 
 /** 会话行右侧的操作菜单。 */
-export function ConversationMenu({ anchor, pinned, deletable, deleteBlockedReason, onDelete, onPin, onRename, onClose }: ConversationMenuProps) {
+export function ConversationMenu({ anchor, pinned, deletable, deleteBlockedReason, renameDisabled = false, onDelete, onPin, onRename, onClose }: ConversationMenuProps) {
   return (
     <ActionMenu anchor={anchor} height={116} label="会话操作" triggerSelector="[data-conversation-menu]" align="end" onClose={onClose}>
       <ActionMenuItem
@@ -33,7 +34,7 @@ export function ConversationMenu({ anchor, pinned, deletable, deleteBlockedReaso
         hint={pinned ? "取消后按活跃时间排" : "排到「最近」最前面"}
         onClick={onPin}
       />
-      <ActionMenuItem icon="pencil" label="重命名" hint="改侧栏显示的名字" onClick={onRename} />
+      <ActionMenuItem icon="pencil" label="重命名" disabled={renameDisabled} note={renameDisabled ? "先发消息" : undefined} hint={renameDisabled ? "发送第一条消息后可重命名" : "改侧栏显示的名字"} onClick={onRename} />
     </ActionMenu>
   )
 }
