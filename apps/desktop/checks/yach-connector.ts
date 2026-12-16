@@ -1,0 +1,84 @@
+import assert from "node:assert/strict"
+import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
+import os from "node:os"
+import path from "node:path"
+import { createElement } from "react"
+import { renderToStaticMarkup } from "react-dom/server"
+import { ToolTimeline } from "../src/renderer/src/components/ToolTimeline.tsx"
+import { createPiRegistry } from "../../../packages/core/src/harness/registry.ts"
+import { createYachExtension, YachConnector } from "../src/main/yach-connector.ts"
+
+const root = await mkdtemp(path.join(os.tmpdir(), "workpi-yach-check-"))
+try {
+  const home = path.join(root, "home")
+  await mkdir(path.join(home, ".yach-cli"), { recursive: true })
+  await writeFile(path.join(home, ".yach-cli/cli-login-user.json"), "{}")
+  const executable = path.join(home, "yach-cli")
+  await writeFile(executable, `#!${process.execPath}\n` + `
+const fs = require('node:fs');
+const args = process.argv.slice(2);
+fs.writeFileSync(process.env.HOME + '/last-command.json', JSON.stringify(args));
+if (args.includes('status')) console.log(JSON.stringify({ok:true,data:{app_token_prefix:'secret-token'}}));
+else if (args.some(a => a.includes('SLOW'))) { process.on('SIGTERM', () => {}); setInterval(() => {}, 1000); }
+else if (args.some(a => a.includes('FAIL'))) { console.error('secret-cli-error'); process.exit(1); }
+else console.log(JSON.stringify({ok:true,data:{args, body:'内容😀'.repeat(9000)}}));
+`)
+  await chmod(executable, 0o700)
+  const connector = new YachConnector(root, { home, executables: [executable] })
+  await connector.start()
+  const timeline = renderToStaticMarkup(createElement(ToolTimeline, {
+    tools: [
+      { id: "1", name: "yach_search_documents", args: { query: "规范" }, status: "running", output: "", droppedBytes: undefined, droppedLines: undefined },
+      { id: "2", name: "yach_read_document", args: {}, status: "success", output: "", droppedBytes: undefined, droppedLines: undefined },
+      { id: "3", name: "yach_list_schedule", args: {}, status: "failed", output: "出错", droppedBytes: undefined, droppedLines: undefined },
+    ], onOpenFile: () => {}, onCopyPath: () => {},
+  }))
+  for (const label of ["搜索知音楼文档：规范", "读取知音楼文档", "查询知音楼日程", "执行中", "失败"]) assert.ok(timeline.includes(label))
+  const status = await connector.status()
+  assert.deepEqual(status, { enabled: false, mode: "user", installed: true, configured: true, userLoginPresent: true })
+  assert.doesNotMatch(JSON.stringify(status), /secret-token/)
+  await assert.rejects(connector.query("search", { query: "test" }), /未开启/)
+  const registry = createPiRegistry()
+  registry.install(createYachExtension(connector))
+  const registered = registry.snapshot().tools().filter(entry => entry.tool.name.startsWith("yach_"))
+  assert.deepEqual(registered.map(entry => entry.tool.name).sort(), ["yach_list_schedule", "yach_read_document", "yach_search_documents"])
+  const searchTool = registered.find(entry => entry.tool.name === "yach_search_documents")!.tool
+  const disabledToolResult = await searchTool.execute({ query: "test" }, {} as never, {} as never)
+  assert.match(JSON.stringify(disabledToolResult), /未开启/)
+  await connector.configure(true, "user")
+  const enabledToolResult = await searchTool.execute({ query: "test" }, {} as never, {} as never)
+  assert.match(JSON.stringify(enabledToolResult), /知音楼/)
+  const first = await connector.query("document", { id: "--flag-like-id" })
+  assert.equal(first["truncated"], true)
+  assert.equal(typeof first["nextOffset"], "number")
+  const second = await connector.query("document", { id: "--flag-like-id", offset: first["nextOffset"] as number })
+  assert.equal(second["offset"], first["nextOffset"])
+  assert.doesNotMatch(first["content"] as string, /[\uD800-\uDBFF]$/u)
+  let argumentsUsed: string[] = JSON.parse(await readFile(path.join(home, "last-command.json"), "utf8"))
+  assert.deepEqual(argumentsUsed, ["--format", "json", "--for-user", "doc", "doc-md", "--kn-node-id=--flag-like-id"])
+  await connector.configure(true, "app")
+  await connector.query("search", { query: "--query" })
+  argumentsUsed = JSON.parse(await readFile(path.join(home, "last-command.json"), "utf8"))
+  assert.deepEqual(argumentsUsed, ["--format", "json", "lore", "search", "--search-key=--query", "--page-size", "10", "--page", "1"])
+  await connector.query("schedule", { start: 100, end: 200 })
+  argumentsUsed = JSON.parse(await readFile(path.join(home, "last-command.json"), "utf8"))
+  assert.deepEqual(argumentsUsed, ["--format", "json", "schedule", "list", "--start-time", "100", "--end-time", "200"])
+  await assert.rejects(connector.query("search", { query: "a\nb" }), /无效/)
+  await assert.rejects(connector.query("schedule", { start: 0, end: 94 * 86400 }), /93 天/)
+  await assert.rejects(connector.query("document", { id: "FAIL" }), error => error instanceof Error && !error.message.includes("secret-cli-error"))
+  const controller = new AbortController()
+  controller.abort()
+  await assert.rejects(connector.query("document", { id: "SLOW" }, controller.signal), /取消/)
+  const pending = connector.query("document", { id: "SLOW" })
+  await new Promise(resolve => setTimeout(resolve, 250))
+  await connector.configure(false, "app")
+  await assert.rejects(pending, /取消/)
+  const restored = new YachConnector(root, { home, executables: [executable] })
+  await restored.start()
+  assert.equal((await restored.status()).enabled, false)
+  assert.equal((await restored.status()).mode, "app")
+  connector.close(); restored.close()
+  console.log("✓ 知音楼连接器：默认关闭、身份、固定只读命令、分页、校验、失败脱敏、取消和设置持久化")
+} finally {
+  await rm(root, { recursive: true, force: true })
+}

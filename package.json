@@ -62,7 +62,8 @@
     "verify:subapps:provider": "pnpm m3:subapps:provider-e2e",
     "m8:subapps:package-trust": "tsx apps/desktop/checks/subapp-m8-package-trust.ts",
     "m8:subapps:publisher-registry": "tsx apps/desktop/checks/subapp-m8-publisher-registry.ts",
-    "m10:subapps:authoring-tool": "tsx apps/desktop/checks/subapp-m10-authoring-tool.ts"
+    "m10:subapps:authoring-tool": "tsx apps/desktop/checks/subapp-m10-authoring-tool.ts",
+    "check:yach-connector": "tsx --tsconfig apps/desktop/tsconfig.json apps/desktop/checks/yach-connector.ts"
   },
   "devDependencies": {
     "@earendil-works/chord": "1.4.0",
