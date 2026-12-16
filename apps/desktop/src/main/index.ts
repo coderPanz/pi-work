@@ -27,6 +27,13 @@ import { SubappPublisherRegistry } from "./subapps/publisher-registry.ts"
 import { SubappLocalSigning } from "./subapps/local-signing.ts"
 import { createSubappAuthoringExtension } from "./subapps/authoring-tool.ts"
 import { registerBrowser } from "./browser.ts"
+import { installFatalErrorHandlers } from "./fatal-errors.ts"
+
+// 输出管道断开时 Electron 默认会为每个 EPIPE 再弹一次错误框；这里只提示一次并强制退出。
+installFatalErrorHandlers(process, {
+  showDialog: (title, message, detail) => dialog.showErrorBox(title, `${message}\n\n${detail}`),
+  exit: code => app.exit(code),
+})
 
 /** `file://` 协议 URL → 原生绝对路径。 */
 const mainDir = path.dirname(fileURLToPath(import.meta.url))

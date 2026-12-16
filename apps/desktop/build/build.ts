@@ -228,13 +228,24 @@ async function runDev(): Promise<void> {
   // server.resolvedUrls?.local[0]：http://localhost:5173/
   const url = server.resolvedUrls?.local[0] ?? "http://localhost:5173/"
   console.log(`[dev] renderer: ${url}`)
-  let app = spawnApp(url)
 
   // 合并连续构建，并等待旧进程完全退出后再启动，避免两个实例争用数据。
+  let app: ReturnType<typeof spawnApp>
   let restartTimer: ReturnType<typeof setTimeout> | undefined
   let restarting = false
   let restartPending = false
   let shuttingDown = false
+  let shutdown: (exitCode?: number) => Promise<void> = async () => { process.exit(1) }
+  const watchAppExit = (child: ReturnType<typeof spawnApp>): void => {
+    child.once("exit", (code, signal) => {
+      // 热更新重启和主动收尾都属于预期退出；其余退出必须连同 dev server 一起结束，避免残留 5173 端口。
+      if (shuttingDown || restarting || child !== app) return
+      void shutdown(code ?? (signal === null ? 0 : 1))
+    })
+  }
+  app = spawnApp(url)
+  watchAppExit(app)
+
   const restart = () => {
     if (shuttingDown) return
     restartPending = true
@@ -249,6 +260,7 @@ async function runDev(): Promise<void> {
         restarting = false
         if (shuttingDown) return
         app = spawnApp(url)
+        watchAppExit(app)
         if (restartPending) restart()
       }
       if (previous.exitCode !== null || previous.signalCode !== null) done()
@@ -279,7 +291,7 @@ async function runDev(): Promise<void> {
   await preloadCtx.watch() // 启动 preload 层的 watch
 
   // 统一收尾：释放两个 watch 上下文和 dev server，再杀掉 Electron，最后退出
-  const shutdown = async () => {
+  shutdown = async (exitCode = 0) => {
     if (shuttingDown) return
     shuttingDown = true
     if (restartTimer !== undefined) clearTimeout(restartTimer)
@@ -287,7 +299,7 @@ async function runDev(): Promise<void> {
     await preloadCtx.dispose()
     await server.close()
     app.kill()
-    process.exit(0)
+    process.exit(exitCode)
   }
   // Ctrl+C / 被 kill 时也走同一套清理，否则会残留 Electron 子进程和占用的 5173 端口
   process.on("SIGINT", () => void shutdown())
