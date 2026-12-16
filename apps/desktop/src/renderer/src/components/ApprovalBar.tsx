@@ -1,5 +1,5 @@
 /**
- * 待审批请求：工具要执行敏感操作时出现在消息上方。
+ * 待审批请求：工具要执行敏感操作时出现在输入框上方。
  *
  * 只有一条数据来源（`approval.list` + `approval` 推送），答复走 `approval.respond`。
  * 答复后不要本地删除——等主进程把新的 `pending` 推回来，界面才与已提交状态一致。
@@ -18,7 +18,7 @@ export function ApprovalBar({ pending, onRespond }: ApprovalBarProps) {
   if (pending.length === 0) return null
 
   return (
-    <div className="shrink-0 space-y-2 px-6 pt-4" aria-label="待审批操作">
+    <div className="shrink-0 space-y-2 px-4 pt-3 sm:px-6" aria-label="待审批操作">
       {pending.map((request) => (
         <div key={request.id} className="mx-auto flex w-full max-w-[var(--pi-content-max)] items-start gap-3 rounded-xl border border-warning/15 bg-warning-soft px-4 py-3.5">
           <span className="mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-lg bg-warning/8 text-warning"><Icon name="shield" /></span>

@@ -488,14 +488,6 @@ export function App() {
               onRotateSigning={subapps.rotateSigning}
             />
           ) : <>
-          <ApprovalBar
-            pending={approvals.pending}
-            onRespond={(id, approved) => {
-              void run("审批", async () => {
-                await approvals.respond(id, approved)
-              })
-            }}
-          />
           <MessageList
             snapshot={snapshot}
             running={running}
@@ -525,6 +517,14 @@ export function App() {
             }}
             onCopyPath={(path) => {
               void run("复制路径", async () => { await invoke("clipboard.copy", { text: path }) })
+            }}
+          />
+          <ApprovalBar
+            pending={approvals.pending}
+            onRespond={(id, approved) => {
+              void run("审批", async () => {
+                await approvals.respond(id, approved)
+              })
             }}
           />
           <Composer
