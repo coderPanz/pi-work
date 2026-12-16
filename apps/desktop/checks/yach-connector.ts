@@ -34,6 +34,8 @@ else console.log(JSON.stringify({ok:true,data:{args, body:'内容😀'.repeat(90
     ], onOpenFile: () => {}, onCopyPath: () => {},
   }))
   for (const label of ["搜索知音楼文档：规范", "读取知音楼文档", "查询知音楼日程", "执行中", "失败"]) assert.ok(timeline.includes(label))
+  assert.equal((timeline.match(/aria-expanded="false"/g) ?? []).length, 3, "工具详情应默认折叠")
+  assert.ok(!timeline.includes("调用参数与结果") && !timeline.includes("出错"), "失败工具详情不应默认展示")
   const status = await connector.status()
   assert.deepEqual(status, { enabled: false, mode: "user", installed: true, configured: true, userLoginPresent: true })
   assert.doesNotMatch(JSON.stringify(status), /secret-token/)

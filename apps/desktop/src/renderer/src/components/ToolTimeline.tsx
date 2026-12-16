@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from "react"
+import { useId, useState } from "react"
 import type { ComponentProps } from "react"
 
 import type { TimelineTool } from "../lib/conversationTimeline.ts"
@@ -48,13 +48,8 @@ export function ToolTimeline({ tools, onOpenFile, onCopyPath }: {
   const active = tools.some(tool => tool.status === "pending" || tool.status === "running")
   const executing = tools.some(tool => tool.status === "running")
   const failed = tools.some(tool => tool.status === "failed")
-  const [open, setOpen] = useState(true)
-  const previousActivity = useRef({ active, failed })
-  // 新活动或失败出现时展开；持续输出与普通刷新保留用户的折叠选择。
-  useEffect(() => {
-    if ((active && !previousActivity.current.active) || (failed && !previousActivity.current.failed)) setOpen(true)
-    previousActivity.current = { active, failed }
-  }, [active, failed])
+  // 执行过程始终默认收起；状态变化不抢占用户的手动展开或折叠选择。
+  const [open, setOpen] = useState(false)
   const status = executing ? "执行中" : active ? "等待中" : failed ? "有失败" : tools.some(tool => tool.status === "cancelled") ? "有取消" : tools.some(tool => tool.status === "unknown") ? "状态未知" : "已完成"
   if (tools.length === 0) return null
   return (
@@ -78,13 +73,9 @@ function ToolTimelineRow({ tool, onOpenFile, onCopyPath }: {
   readonly onOpenFile: (path: string) => void
   readonly onCopyPath: (path: string) => void
 }) {
-  const [open, setOpen] = useState(tool.status === "failed")
+  // 失败只突出状态，不自动展开参数与输出；详情始终由用户主动打开。
+  const [open, setOpen] = useState(false)
   const detailId = useId()
-  const previousStatus = useRef(tool.status)
-  useEffect(() => {
-    if (tool.status === "failed" && previousStatus.current !== "failed") setOpen(true)
-    previousStatus.current = tool.status
-  }, [tool.status])
   const path = typeof tool.args?.["path"] === "string" && tool.args["path"].trim() !== "" ? tool.args["path"] : undefined
   const command = (tool.name === "bash" || tool.name === "powershell") && typeof tool.args?.["command"] === "string" ? tool.args["command"] : undefined
   const dropped = tool.droppedBytes !== undefined || tool.droppedLines !== undefined
