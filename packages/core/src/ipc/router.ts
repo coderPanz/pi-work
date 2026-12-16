@@ -40,6 +40,7 @@ import { parseChatInput } from "./chat-input.ts"
 
 // 路由配置选项
 export type IpcRouterOptions = {
+  readonly yach?: { status: () => Promise<IpcResponse<"yach.status">>; configure: (enabled: boolean, mode: "user" | "app") => Promise<void> }
   readonly harness: Harness // harness 主机
   readonly manager: SessionManager // 会话管理器
   readonly hub: FrameHub // 会话帧管理器
@@ -90,6 +91,7 @@ export class IpcRouter {
   readonly #openFile: IpcRouterOptions["openFile"]
   readonly #copyText: IpcRouterOptions["copyText"]
   readonly #knowledge: IpcRouterOptions["knowledge"]
+  readonly #yach: IpcRouterOptions["yach"]
   #restarting: Promise<void> | undefined
 
   constructor(options: IpcRouterOptions) {
@@ -105,6 +107,7 @@ export class IpcRouter {
     this.#openFile = options.openFile
     this.#copyText = options.copyText
     this.#knowledge = options.knowledge
+    this.#yach = options.yach
   }
 
   /** 处理渲染进程发过来的命令 */
@@ -140,6 +143,15 @@ export class IpcRouter {
       this.#host?.assertAvailable()
     }
     switch (channel) {
+      case "yach.status": {
+        if (this.#yach === undefined) throw new IpcError("UNKNOWN", "当前运行模式不支持知音楼连接。")
+        return await this.#yach.status() as IpcResponse<K>
+      }
+      case "yach.configure": {
+        if (this.#yach === undefined) throw new IpcError("UNKNOWN", "当前运行模式不支持知音楼连接。")
+        if (typeof input["enabled"] !== "boolean" || (input["mode"] !== "user" && input["mode"] !== "app")) throw new IpcError("INVALID_ARGUMENT", "知音楼连接设置无效。")
+        await this.#yach.configure(input["enabled"], input["mode"]); return {} as IpcResponse<K>
+      }
       case "knowledge.organizer.list": {
         if (this.#knowledge === undefined) throw new IpcError("UNKNOWN", "当前运行模式不支持知识库。")
         return await this.#knowledge.organizerList() as IpcResponse<K>

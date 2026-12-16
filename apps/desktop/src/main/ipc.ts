@@ -11,6 +11,8 @@ import type { DesktopRuntime } from "./runtime.ts"
 
 // 渲染进程调用命令白名单
 const CHANNEL_LIST = [
+  "yach.status",
+  "yach.configure",
   "knowledge.organizer.list",
   "knowledge.organizer.enable",
   "knowledge.organizer.onDemand",

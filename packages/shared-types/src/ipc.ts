@@ -13,6 +13,8 @@ import type { InputSubmissionView } from "./submission.ts"
 export type WhenBusy = "steer" | "followUp" | "reject"
 
 export type IpcMap = {
+  "yach.status": { readonly request: Record<string, never>; readonly response: { readonly enabled: boolean; readonly mode: "user" | "app"; readonly installed: boolean; readonly configured: boolean; readonly userLoginPresent: boolean } }
+  "yach.configure": { readonly request: { readonly enabled: boolean; readonly mode: "user" | "app" }; readonly response: Record<string, never> }
   "knowledge.organizer.list": { readonly request: Record<string, never>; readonly response: { readonly enabled: boolean; readonly onDemand: boolean; readonly jobs: readonly KnowledgeOrganizeJob[]; readonly modelId?: string; readonly dailyTokenLimit: number; readonly usage: KnowledgeOrganizerUsage } }
   "knowledge.organizer.enable": { readonly request: { readonly enabled: boolean }; readonly response: Record<string, never> }
   "knowledge.organizer.onDemand": { readonly request: { readonly enabled: boolean }; readonly response: Record<string, never> }

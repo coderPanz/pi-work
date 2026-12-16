@@ -37,6 +37,7 @@ import type { HostInfo, PushMap, PushChannel, ViewFrame } from "@pi/shared-types
 
 import { createSafeStorageSecret } from "./secret-store.ts"
 import { KnowledgeOrganizer } from "./knowledge-organizer.ts"
+import { createYachExtension, YachConnector } from "./yach-connector.ts"
 
 // 桌面端运行时配置
 export type DesktopRuntimeOptions = {
@@ -96,6 +97,7 @@ export class DesktopRuntime {
   readonly #stopClose: () => void
   readonly #log: NonNullable<DesktopRuntimeOptions["log"]>
   readonly #organizer: KnowledgeOrganizer | undefined
+  readonly #yach: YachConnector
   #viewsClosing: Promise<void> | undefined
 
   private constructor(input: {
@@ -112,6 +114,7 @@ export class DesktopRuntime {
     subappModels: () => Models
     subappDefaultModel: () => { provider: string; modelId: string } | undefined
     organizer: KnowledgeOrganizer | undefined
+    yach: YachConnector
   }) {
     this.paths = input.paths
     this.host = input.host
@@ -123,6 +126,7 @@ export class DesktopRuntime {
     this.subappModels = input.subappModels
     this.subappDefaultModel = input.subappDefaultModel
     this.#organizer = input.organizer
+    this.#yach = input.yach
     this.#publish = input.options.publish
     this.#stopSink = input.stopSink
     this.#manager = input.manager
@@ -168,6 +172,8 @@ export class DesktopRuntime {
     // 创建审批管理
     const approvalsRef: { current?: ApprovalBroker } = {}
     const organizerRef: { current?: KnowledgeOrganizer } = {}
+    const yach = new YachConnector(paths.root)
+    await yach.start()
     // UI 与 Agent 必须共用写入队列，避免来源快照和页面更新互相覆盖。
     const knowledge = options.memory === true ? undefined : new KnowledgeStore({ root: path.join(paths.root, "knowledge"), workspace: paths.workspace })
     if (knowledge !== undefined) await knowledge.reconcileDocuments()
@@ -181,6 +187,7 @@ export class DesktopRuntime {
             approvalsRef.current?.request(request, context) ?? false,
         }),
         createWebSearchExtension(),
+        createYachExtension(yach),
         ...(knowledge === undefined ? [] : [createKnowledgeExtension({ root: path.join(paths.root, "knowledge"), workspace: paths.workspace, store: knowledge, onDemand: id => organizerRef.current?.requestOnDemand(id) ?? Promise.resolve("unavailable") })]),
       ],
     })
@@ -291,6 +298,7 @@ export class DesktopRuntime {
       approvals: broker,
       info,
       host,
+      yach: { status: () => yach.status(), configure: (enabled, mode) => yach.configure(enabled, mode) },
       restart: options.restart,
       models: modelRef.current,
       workspace: paths.workspace,
@@ -368,6 +376,7 @@ export class DesktopRuntime {
       manager,
       registry,
       organizer,
+      yach,
       subappModels: resolveModels,
       subappDefaultModel: () => {
         const modelId = modelRef.current?.snapshot()?.modelId
@@ -394,6 +403,7 @@ export class DesktopRuntime {
     })
     this.#stopSink()
     this.approvals.closeAll()
+    this.#yach.close()
     try {
       await this.#closeViews()
     } finally {
