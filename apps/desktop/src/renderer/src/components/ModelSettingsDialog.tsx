@@ -9,6 +9,7 @@ import type { ModelSettingsView } from "@pi/shared-types"
 import { Eye, EyeOff } from "lucide-react"
 
 import { Button, Dialog, Feedback, Input, Select } from "./ui/index.ts"
+import { YachSettings } from "./YachSettings.tsx"
 
 const CUSTOM_MODEL = "__workpi_custom_model__"
 
@@ -117,6 +118,7 @@ export function ModelSettingsDialog({ view, disabled, onClose, onSave, onClearKe
           </Button>
         } />
 
+        <YachSettings disabled={busy || disabled} />
         <p className="workpi-model-settings-note">默认配置仅用于新建会话；已有会话保留各自的模型。</p>
         {error === undefined ? null : <Feedback tone="error">{error}</Feedback>}
         {success === "saved" ? <Feedback tone="success">配置已保存，将用于<strong>新建会话</strong>。当前已有会话仍使用各自原来的模型。</Feedback> : null}

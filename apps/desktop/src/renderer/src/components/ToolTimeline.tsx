@@ -12,7 +12,7 @@ const STATUS: Record<TimelineTool["status"], string> = {
 const TOOL_ICONS: Readonly<Record<string, ComponentProps<typeof Icon>["name"]>> = {
   read: "file", write: "pencil", edit: "pencil", list_dir: "folder",
   glob: "search", grep: "search", apply_patch: "changes", git_commit: "branch",
-  web_search: "globe",
+  web_search: "globe", yach_search_documents: "search", yach_read_document: "file", yach_list_schedule: "clock",
 }
 
 const STATUS_ICONS: Record<TimelineTool["status"], ComponentProps<typeof Icon>["name"]> = {
@@ -24,6 +24,7 @@ function title(tool: TimelineTool): string {
   const path = typeof args?.["path"] === "string" ? args["path"] : undefined
   const command = typeof args?.["command"] === "string" ? args["command"] : undefined
   if ((tool.name === "bash" || tool.name === "powershell") && command !== undefined) return command
+  if (tool.name === "yach_search_documents" && typeof args?.["query"] === "string") return `搜索知音楼文档：${args["query"]}`
   if (tool.name === "web_search") {
     const query = typeof args?.["query"] === "string" ? args["query"] : Array.isArray(args?.["queries"]) && typeof args["queries"][0] === "string" ? args["queries"][0] : undefined
     if (query) return `搜索网页：${query}`
@@ -32,7 +33,7 @@ function title(tool: TimelineTool): string {
     read: "读取文件", write: "写入文件", edit: "编辑文件", list_dir: "查看目录",
     glob: "查找文件", grep: "搜索内容", apply_patch: "修改文件", git_commit: "提交更改",
     bash: "执行命令", powershell: "执行命令",
-    web_search: "搜索网页",
+    web_search: "搜索网页", yach_search_documents: "搜索知音楼文档", yach_read_document: "读取知音楼文档", yach_list_schedule: "查询知音楼日程",
   }
   const label = names[tool.name] ?? tool.name
   return path === undefined ? label : `${label}：${path}`
