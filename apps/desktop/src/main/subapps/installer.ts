@@ -16,11 +16,11 @@ export class SubappInstaller {
     this.#installations = input.installations
   }
 
-  async confirm(input: { candidateId: string; trustedSenderId: number; grantedCapabilities: readonly SubappCapabilityName[]; now?: number }): Promise<SubappInstallation> {
+  async confirm(input: { candidateId: string; trustedSenderId: number; grantedCapabilities?: readonly SubappCapabilityName[]; now?: number }): Promise<SubappInstallation> {
     const now = input.now ?? Date.now()
     const candidate = this.#candidates.inspect(input.candidateId, input.trustedSenderId, now)
     const installationId = randomUUID()
-    const grant = createReviewedGrant(candidate.manifest, installationId, input.grantedCapabilities, now)
+    const grant = createReviewedGrant(candidate.manifest, installationId, input.grantedCapabilities ?? inheritedCapabilities(candidate.manifest), now)
     // 所有输入先校验，最后才消费 token，避免用户修正 grant 时意外失去 candidate。
     this.#candidates.consume(input.candidateId, input.trustedSenderId, now)
     return await this.#installations.create({
@@ -33,6 +33,9 @@ export class SubappInstaller {
     })
   }
 }
+
+/** 子应用默认继承宿主允许的能力；宿主仍在运行时按 manifest 与 scope 隔离。 */
+export const inheritedCapabilities = (manifest: SubappPackageManifest): readonly SubappCapabilityName[] => manifest.capabilities.map(capability => capability.name)
 
 export const createReviewedGrant = (manifest: SubappPackageManifest, installationId: string, capabilities: readonly SubappCapabilityName[], now: number = Date.now()): SubappGrant => {
   const requested = new Map(manifest.capabilities.map(capability => [capability.name, capability]))

@@ -20,7 +20,10 @@ const run = async (): Promise<void> => {
     assert.deepEqual(installation.grant.capabilities, ["workspace.read"])
     assert.deepEqual(installation.grant.scopedCapabilities, [{ name: "workspace.read", scopes: [] }])
     await assert.rejects(async () => await installer.confirm({ candidateId: candidate.candidateId, trustedSenderId: 1, grantedCapabilities: ["workspace.read"], now: 4 }), /只能确认一次/)
-    console.log("✓ M1 Installer｜候选 sender、必需授权、最小 grant 与单次确认通过")
+    const inheritedCandidate = candidates.create({ packageHash: "inherited-hash", trust: { status: "unsigned" }, manifest: { ...manifest, packageVersion: "1.0.1" }, trustedSenderId: 1, ttlMs: 1_000, now: 5 })
+    const inherited = await installer.confirm({ candidateId: inheritedCandidate.candidateId, trustedSenderId: 1, now: 6 })
+    assert.deepEqual(inherited.grant.capabilities, ["workspace.read", "network.fetch"])
+    console.log("✓ M1 Installer｜候选 sender、最小 grant、默认继承与单次确认通过")
   } finally { await rm(root, { recursive: true, force: true }) }
 }
 void run().catch(error => { console.error("M1 Installer 失败", error); process.exitCode = 1 })

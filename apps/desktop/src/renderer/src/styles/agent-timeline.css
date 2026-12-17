@@ -22,6 +22,7 @@
 
 .pi-agent-empty { width: 100%; max-width: 640px; padding: 24px 0 48px; text-align: center; }
 .pi-agent-empty-mark { display: inline-flex; align-items: center; justify-content: center; width: 44px; height: 44px; margin-bottom: 24px; border: 1px solid var(--pi-divider); border-radius: 12px; background: var(--pi-subtle); }
+.pi-agent-empty-eyebrow { display: block; margin: -10px 0 10px; color: var(--pi-secondary); font-size: 11px; font-weight: 500; }
 .pi-agent-empty h2 { margin: 0; font-size: clamp(24px, 3vw, 30px); font-weight: 600; line-height: 1.4; letter-spacing: -.04em; }
 .pi-agent-empty > p { margin: 12px 0 0; font-size: 14px; line-height: 1.8; color: var(--pi-secondary); }
 .pi-agent-suggestions { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin-top: 32px; }
@@ -45,6 +46,25 @@
 .pi-agent-disclosure[open] > summary .pi-agent-chevron, .pi-agent-diff[open] > summary .pi-agent-chevron { transform: rotate(90deg); }
 .pi-agent-thinking { background: var(--pi-subtle); }
 .pi-agent-thinking-content { padding: 14px 18px; border-top: 1px solid var(--pi-divider); }
+.pi-agent-process { overflow: visible; border: 0; border-radius: 0; background: transparent; }
+.pi-agent-process > .pi-agent-disclosure-heading { gap: 8px; padding: 5px 0; }
+.pi-agent-process > .pi-agent-disclosure-heading:hover { background: transparent; color: var(--pi-text); }
+.pi-agent-process > .pi-agent-disclosure-heading > svg:first-child { color: var(--pi-secondary); }
+.pi-agent-process .pi-agent-disclosure-title { font-weight: 600; }
+.pi-agent-process .pi-agent-disclosure-meta { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pi-agent-process-content { margin: 3px 0 8px 7px; border: 0; border-left: 1px solid var(--pi-divider); padding-left: 15px; }
+.pi-agent-process-section + .pi-agent-process-section { margin-top: 8px; }
+.pi-agent-process-section-heading { display: flex; align-items: center; gap: 7px; padding: 4px 0 5px; font-size: 11px; font-weight: 500; color: var(--pi-tertiary); }
+.pi-agent-process-section-heading > span { font-weight: 400; color: var(--pi-tertiary); }
+.pi-agent-process-thinking-list { padding: 0 0 4px; }
+.pi-agent-process-thinking-list .pi-agent-thinking-content { padding: 5px 0 8px; border: 0; background: transparent; }
+.pi-agent-process-thinking-list .pi-agent-thinking-content + .pi-agent-thinking-content { margin-top: 6px; border-top: 1px solid var(--pi-divider); }
+.pi-agent-process-section .pi-agent-tool-list { padding: 0; border: 0; }
+.pi-agent-process .pi-agent-tool-row + .pi-agent-tool-row { border: 0; }
+.pi-agent-process .pi-agent-tool-heading { padding: 7px 0; border-radius: 0; color: var(--pi-secondary); }
+.pi-agent-process .pi-agent-tool-heading:hover { background: transparent; color: var(--pi-text); }
+.pi-agent-process .pi-agent-tool-heading > span:nth-child(2) { text-decoration: underline dotted var(--pi-divider); text-underline-offset: 4px; }
+.pi-agent-process .pi-agent-tool-detail { margin: 0 0 8px; background: var(--pi-subtle); }
 .pi-agent-tool-list { padding: 4px 10px 8px; border-top: 1px solid var(--pi-divider); }
 .pi-agent-tool-row + .pi-agent-tool-row { border-top: 1px solid var(--pi-divider); }
 .pi-agent-tool-heading { padding: 10px 4px; border-radius: 6px; }
@@ -86,7 +106,12 @@
 .pi-agent-chat .pi-markdown :not(pre) > code { background: var(--pi-subtle); font-size: .9em; }
 .pi-agent-chat .pi-markdown pre { line-height: 1.7; }
 .pi-agent-chat .pi-markdown pre code { line-height: inherit; }
-.pi-agent-chat .pi-markdown a { color: var(--pi-text); text-decoration-color: var(--pi-secondary); }
+.pi-agent-chat .pi-markdown .pi-markdown-link { color: var(--pi-link-sky); font-weight: 500; text-decoration: none; }
+.pi-agent-chat .pi-markdown .pi-markdown-link:hover { color: var(--pi-link-sky-hover); text-decoration: underline; text-underline-offset: 3px; }
+.pi-markdown-source-heading { display: flex; align-items: center; gap: 7px; margin-top: 22px; margin-bottom: 8px; font-size: 12px; font-weight: 600; color: var(--pi-secondary); }
+.pi-markdown-source-list { display: grid; gap: 8px; margin-top: 0; padding-left: 0; list-style: none; }
+.pi-markdown-source-list > li { display: flex; min-width: 0; align-items: baseline; gap: 8px; margin: 0; color: var(--pi-link-sky); }
+.pi-markdown-source-list > li > svg { color: var(--pi-link-sky); }
 .pi-agent-chat .pi-markdown :where(th, td) { padding: 10px 12px; }
 .pi-agent-chat .pi-markdown > :first-child { margin-top: 0; }
 .pi-agent-chat .pi-markdown > :last-child { margin-bottom: 0; }

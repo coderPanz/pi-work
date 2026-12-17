@@ -329,6 +329,8 @@ export interface SubappInstallReview {
   expiresAt: number
   manifest: SubappPackageManifest
   upgradeTargets: readonly SubappUpgradeTarget[]
+  /** Host 自动选择的更新目标；优先当前打开的同一应用。 */
+  preferredUpgradeTargetId?: string
   /** 当前 package 无法验证，因而不能作为升级目标的安装实例数。 */
   unavailableUpgradeTargets: number
 }
@@ -344,12 +346,13 @@ export interface SubappUpgradeTarget {
 
 export interface SubappInstallConfirmation {
   candidateId: string
-  grantedCapabilities: readonly SubappCapabilityName[]
 }
 
 export interface SubappUpgradeConfirmation extends SubappInstallConfirmation {
   installationId: string
-  reviewToken: string
+  reviewToken?: string
+  /** 兼容旧版调用；安装界面不再传递或配置此字段。 */
+  grantedCapabilities?: readonly SubappCapabilityName[]
 }
 
 export interface SubappRuntimeStatus {

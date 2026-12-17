@@ -39,15 +39,19 @@ export function useConversationNavigation(host: HostHandle, run: (label: string,
   const draftOpen = current !== undefined && current.title === undefined
   const recent = host.conversations.filter(item => item.title !== undefined || drafts.hasContent(item.id))
 
-  const create = (): void => {
+  const create = (onCreated?: (conversationId: ConversationId) => void): void => {
     // 从工坊返回并新建/继续会话。
     onReturnToConversation()
     // 已经有一个还没说话的草稿：二次点击直接忽略（按钮不置灰，只是不再新建）
-    if (draftOpen) return
+    if (draftOpen) {
+      if (selected !== undefined) onCreated?.(selected)
+      return
+    }
     void run("新建", async () => {
       const created = await invoke("conv.create", {})
       await host.refresh()
       setSelected(created.conversationId)
+      onCreated?.(created.conversationId)
     })
   }
 

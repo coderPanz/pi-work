@@ -66,6 +66,7 @@ const preloadOptions = {
   ...shared,
   entryPoints: {
     index: path.join(appRoot, "src/preload/index.ts"),
+    overlay: path.join(appRoot, "src/preload/overlay.ts"),
     subapp: path.join(appRoot, "src/subapp-preload/index.ts"),
   },
   // Electron sandbox preload 只支持 CJS；主窗口与 Subapp 使用不同的窄桥。

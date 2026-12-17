@@ -10,7 +10,7 @@ import type { SubappCapabilityName, SubappDiagnosticEvent, SubappDiagnosticKind,
 import { configureSubappSharedChat, createElectronSubappJobExecutor, createElectronSubappToolRpc, ElectronSubappRuntimeFactory, installSubappProtocol, runSubappRuntimeDiagnostic, type SubappRuntimeDiagnosticAiFixture, type SubappRuntimeDiagnosticCase, type SubappRuntimeDiagnosticNetworkFixture, type SubappRuntimeDiagnosticResult, type SubappRuntimeDiagnosticUiStep } from "./electron-runtime-adapter.ts"
 import { SubappInstallationStore } from "./installation-store.ts"
 import type { StoredInstallation } from "./installation-store.ts"
-import { createReviewedGrant, SubappInstaller } from "./installer.ts"
+import { createReviewedGrant, inheritedCapabilities, SubappInstaller } from "./installer.ts"
 import { SubappPackageBuilder } from "./package-builder.ts"
 import { SubappInstallCandidateStore, SubappPackageError, verifySubappPackage } from "./package-store.ts"
 import { SubappRuntimeManager } from "./runtime-manager.ts"
@@ -447,17 +447,30 @@ export class SubappPlatform {
       }
     }))).filter(target => target !== undefined)
     this.#candidates.inspect(input.candidateId, input.trustedSenderId)
-    return { candidateId: candidate.candidateId, packageHash: candidate.packageHash, trust: candidate.trust, expiresAt: candidate.expiresAt, manifest: candidate.manifest, upgradeTargets, unavailableUpgradeTargets: targets.length - upgradeTargets.length }
+    const preferred = upgradeTargets.find(target => target.installation.installationId === this.#visibleInstallationId)
+      ?? [...upgradeTargets].sort((left, right) => right.installation.updatedAt - left.installation.updatedAt)[0]
+    return { candidateId: candidate.candidateId, packageHash: candidate.packageHash, trust: candidate.trust, expiresAt: candidate.expiresAt, manifest: candidate.manifest, upgradeTargets, preferredUpgradeTargetId: preferred?.installation.installationId, unavailableUpgradeTargets: targets.length - upgradeTargets.length }
   }
 
   #upgradeReviewToken(candidate: SubappInstallCandidate, installation: StoredInstallation, markerVersion: number): string {
     return createHmac("sha256", this.#reviewSecret).update(JSON.stringify([candidate.candidateId, candidate.packageHash, candidate.trustedSenderId, installation, markerVersion])).digest("hex")
   }
 
-  async confirmInstall(input: { candidateId: string; trustedSenderId: number; grantedCapabilities: readonly SubappCapabilityName[] }): Promise<SubappInstallation> {
+  async confirmInstall(input: { candidateId: string; trustedSenderId: number; grantedCapabilities?: readonly SubappCapabilityName[] }): Promise<SubappInstallation> {
     const candidate = this.#candidates.inspect(input.candidateId, input.trustedSenderId)
     await this.#resolvePackage({ packageId: candidate.manifest.packageId, packageVersion: candidate.manifest.packageVersion, packageHash: candidate.packageHash })
-    const installation = await this.#installer.confirm(input)
+    const review = await this.getInstallReview(input)
+    const target = review.upgradeTargets.find(item => item.installation.installationId === review.preferredUpgradeTargetId)
+    if (target !== undefined) {
+      return await this.#upgradeFromCandidate({
+        candidateId: input.candidateId,
+        trustedSenderId: input.trustedSenderId,
+        installationId: target.installation.installationId,
+        reviewToken: target.reviewToken,
+        grantedCapabilities: inheritedCapabilities(candidate.manifest),
+      })
+    }
+    const installation = await this.#installer.confirm({ candidateId: input.candidateId, trustedSenderId: input.trustedSenderId })
     await this.#startInstallation(installation.installationId)
     return (await this.installations.get(installation.installationId)) ?? installation
   }

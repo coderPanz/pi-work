@@ -4,7 +4,13 @@ import { Icon } from "./Icon.tsx"
 import { Select } from "./ui/Select.tsx"
 
 const LEVEL_LABELS: Record<ModelThinkingLevel, string> = {
-  off: "关闭", minimal: "极低", low: "低", medium: "中", high: "高", xhigh: "极高", max: "最高",
+  off: "快速响应",
+  minimal: "略作思考",
+  low: "简单想想",
+  medium: "认真推敲",
+  high: "深度分析",
+  xhigh: "全力思考",
+  max: "充分推演",
 }
 
 export type ModelPickerProps = {

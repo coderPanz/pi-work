@@ -66,15 +66,26 @@ type MissingChannel = Exclude<IpcChannel, (typeof CHANNEL_LIST)[number]>
 const _allChannelsListed: MissingChannel extends never ? true : MissingChannel = true
 const CHANNELS: ReadonlySet<string> = new Set(CHANNEL_LIST)
 
+/** 原生 Host 覆盖层只承载设置弹窗；即使 preload 泄露也不能调用会话、文件或知识库能力。 */
+const HOST_OVERLAY_CHANNELS: ReadonlySet<string> = new Set([
+  "model.get",
+  "model.save",
+  "model.clearKey",
+  "yach.status",
+  "yach.configure",
+])
+
 export type RegisterIpcOptions = {
   readonly runtime: DesktopRuntime
   /** 检查是否为信任窗口发来的调用；不是就拒绝。 */
   readonly isTrustedSender: (event: IpcMainInvokeEvent) => boolean
+  /** 原生 Host 覆盖层 sender；它只能调用 `HOST_OVERLAY_CHANNELS`。 */
+  readonly isTrustedOverlaySender?: (event: IpcMainInvokeEvent) => boolean
 }
 
 /** 注册命令通道，返回注销函数（退出时用）。 */
 export function registerIpc(options: RegisterIpcOptions): () => void {
-  const { runtime, isTrustedSender } = options
+  const { runtime, isTrustedSender, isTrustedOverlaySender } = options
 
   // 监听【渲染进程】发来的 IPC 调用
   ipcMain.handle(
@@ -84,7 +95,9 @@ export function registerIpc(options: RegisterIpcOptions): () => void {
       channel: unknown,
       request: unknown,
     ): Promise<IpcResult<IpcChannel>> => {
-      if (!isTrustedSender(event)) {
+      const trustedHost = isTrustedSender(event)
+      const trustedOverlay = !trustedHost && isTrustedOverlaySender?.(event) === true
+      if (!trustedHost && !trustedOverlay) {
         return {
           ok: false,
           error: { code: "UNKNOWN", message: "不受信任的调用方" },
@@ -96,6 +109,15 @@ export function registerIpc(options: RegisterIpcOptions): () => void {
           error: {
             code: "INVALID_ARGUMENT",
             message: `未知通道：${String(channel)}`,
+          },
+        }
+      }
+      if (trustedOverlay && !HOST_OVERLAY_CHANNELS.has(channel)) {
+        return {
+          ok: false,
+          error: {
+            code: "UNKNOWN",
+            message: `Host 覆盖层不允许调用：${channel}`,
           },
         }
       }

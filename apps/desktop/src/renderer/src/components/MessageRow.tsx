@@ -87,7 +87,7 @@ function UserMessage({ entry }: { readonly entry: ViewEntry }) {
   )
 }
 
-function ImagePreview({ image, onClose }: { readonly image: ChatImage; readonly onClose: () => void }) {
+export function ImagePreview({ image, onClose }: { readonly image: ChatImage; readonly onClose: () => void }) {
   const dialog = useRef<HTMLElement>(null)
   const closeButton = useRef<HTMLButtonElement>(null)
   useDialogFocus(dialog, closeButton, onClose)

@@ -6,6 +6,7 @@ import type { ChatImage, ConversationId, ImageMimeType, ModelSettingsView, Model
 
 import type { ChatDrafts, ImageRead } from "../lib/chatDrafts.ts"
 import { Icon } from "./Icon.tsx"
+import { ImagePreview } from "./MessageRow.tsx"
 import { ModelPicker } from "./ModelPicker.tsx"
 import { Button } from "./ui/Button.tsx"
 
@@ -37,6 +38,7 @@ export function Composer({ conversationId, drafts, disabled, running, modelOptio
   const fileInput = useRef<HTMLInputElement>(null)
   const dragDepth = useRef(0)
   const [dragging, setDragging] = useState(false)
+  const [preview, setPreview] = useState<ChatImage | null>(null)
 
   useLayoutEffect(() => {
     const input = textarea.current
@@ -135,7 +137,7 @@ export function Composer({ conversationId, drafts, disabled, running, modelOptio
           {dragging ? <div className="pi-composer-drop" aria-live="polite"><Icon name="upload" className="size-5" /><span>松开以添加图片</span><span className="text-[11px] text-tertiary">PNG、JPEG、GIF、WebP</span></div> : null}
           {images.length === 0 ? null : <div className="mb-2 flex flex-wrap gap-2" aria-label="待发送的图片">
             {images.map((image, index) => <div key={image.id} className="relative h-20 w-20 rounded-lg border border-divider bg-subtle">
-              {image.preview === undefined ? <span className="flex h-full items-center justify-center text-[11px] text-tertiary">{image.error === undefined ? "读取中…" : "读取失败"}</span> : <img src={imageDataUrl(image.preview)} alt={`待发送图片 ${index + 1}`} className="h-full w-full rounded-lg object-cover" />}
+              {image.preview === undefined ? <span className="flex h-full items-center justify-center text-[11px] text-tertiary">{image.error === undefined ? "读取中…" : "读取失败"}</span> : <button type="button" aria-label={`预览待发送图片 ${index + 1}`} disabled={sending} onClick={() => setPreview(image.preview!)} className="block size-full overflow-hidden rounded-lg"><img src={imageDataUrl(image.preview)} alt={`待发送图片 ${index + 1}`} className="size-full object-cover" /></button>}
               <button type="button" aria-label={`移除图片 ${index + 1}`} disabled={sending} onClick={() => drafts.update(conversationId, value => ({ ...value, images: value.images.filter(item => item.id !== image.id), imageError: undefined }))} className="absolute -top-2 -right-2 rounded-full border border-divider bg-surface p-1 text-secondary shadow-sm hover:text-danger disabled:opacity-50"><Icon name="close" className="size-3" /></button>
             </div>)}
           </div>}
@@ -166,8 +168,6 @@ export function Composer({ conversationId, drafts, disabled, running, modelOptio
             <button type="button" aria-label="添加图片" data-tooltip="添加图片 · 支持粘贴或拖拽" disabled={disabled || sending} onClick={() => fileInput.current?.click()} className="flex size-7 shrink-0 items-center justify-center rounded-lg text-secondary hover:bg-hover hover:text-primary active:bg-selection">
               <Icon name="attachment" className="size-[18px]" />
             </button></> : null}
-            <span className="pi-composer-mode"><Icon name="tool" className="size-3.5" />Agent</span>
-            <span className="pi-composer-divider" />
             <ModelPicker models={modelOptions} modelId={modelId} thinkingLevel={thinkingLevel} disabled={modelDisabled || sending} onModelChange={onModelChange} onThinkingChange={onThinkingChange} allowThinking={allowThinking} />
             {controls}
             <span role="status" className="pi-composer-status min-w-0 flex-1 truncate text-[11px] text-tertiary">{sending ? "正在发送…" : running ? allowAbort ? "新消息将排队" : "正在生成…" : ""}</span>
@@ -181,6 +181,7 @@ export function Composer({ conversationId, drafts, disabled, running, modelOptio
         </div>
         <div className="pi-composer-footer"><span>在本机工作区中执行任务</span><span><kbd>Enter</kbd> 发送<span className="mx-2">·</span><kbd>Shift + Enter</kbd> 换行</span></div>
       </div>
+      {preview === null ? null : <ImagePreview image={preview} onClose={() => setPreview(null)} />}
     </div>
   )
 }

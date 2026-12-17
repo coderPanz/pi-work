@@ -10,6 +10,7 @@ import type { IpcChannel, IpcRequest, ViewSnapshot } from "@pi/shared-types"
 import { DesktopRuntime } from "../src/main/runtime.ts"
 
 app.on("window-all-closed", () => {})
+const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII="
 const waitFor = async (predicate: () => boolean | Promise<boolean>, message: string): Promise<void> => {
   const deadline = Date.now() + 15_000
   while (Date.now() < deadline) {
@@ -82,10 +83,10 @@ async function run(): Promise<void> {
     assert.ok(live)
     await setSnapshot(live)
     await waitFor(async () => await web.executeJavaScript("document.querySelectorAll('[data-tool-call-id]').length === 1") as boolean, "实时调用未展示")
-    assert.equal(await web.executeJavaScript("document.querySelector('[aria-label=\"命令执行过程\"]').open"), false, "执行过程应默认收起")
+    assert.equal(await web.executeJavaScript("document.querySelector('[aria-label=\"执行与思考详情\"]').open"), false, "执行与思考应默认收起")
     assert.equal(await web.executeJavaScript("document.querySelector('[data-tool-call-id] button').getAttribute('aria-expanded')"), "false", "命令详情应默认收起")
-    await web.executeJavaScript("document.querySelector('[aria-label=\"命令执行过程\"] > summary').click()")
-    assert.equal(await web.executeJavaScript("document.querySelector('[aria-label=\"命令执行过程\"]').open"), true, "用户点击后应展开执行过程")
+    await web.executeJavaScript("document.querySelector('[aria-label=\"执行与思考详情\"] > summary').click()")
+    assert.equal(await web.executeJavaScript("document.querySelector('[aria-label=\"执行与思考详情\"]').open"), true, "用户点击后应展开执行与思考")
     assert.equal(await web.executeJavaScript("document.querySelector('[data-tool-call-id] button').textContent.includes('执行中')"), true)
     await web.executeJavaScript("document.querySelector('[data-tool-call-id] button').click()")
     assert.equal(await web.executeJavaScript("document.querySelector('[data-tool-call-id]').textContent.includes('timeline-start')"), true)
@@ -94,7 +95,7 @@ async function run(): Promise<void> {
     await setSnapshot(finished)
     await waitFor(async () => await web.executeJavaScript("document.querySelector('[data-tool-call-id]')?.textContent.includes('timeline-finish')") as boolean, "历史结果未接替实时输出")
     assert.equal(await web.executeJavaScript("document.querySelectorAll('[data-tool-call-id]').length"), 1, "同一调用不能重复")
-    assert.equal(await web.executeJavaScript("document.querySelector('[aria-label=\"命令执行过程\"]').open"), true, "实时切换到历史时应保留用户手动展开状态")
+    assert.equal(await web.executeJavaScript("document.querySelector('[aria-label=\"执行与思考详情\"]').open"), true, "实时切换到历史时应保留用户手动展开状态")
     assert.equal(await web.executeJavaScript("document.querySelector('[data-tool-call-id] button').getAttribute('aria-expanded')"), "true", "实时切换到历史时应保留展开状态")
     assert.equal(await web.executeJavaScript("document.querySelector('[data-tool-call-id] button').textContent.includes('成功')"), true)
     assert.equal(await web.executeJavaScript("document.querySelector('[aria-label=\"会话内容\"]').textContent.includes('操作已经完成。')"), true)
@@ -104,8 +105,8 @@ async function run(): Promise<void> {
     await setSnapshot({ ...restored, conversation: { id: conversationId + 100 } })
     await setSnapshot(restored)
     await waitFor(async () => await web.executeJavaScript("document.querySelectorAll('[data-tool-call-id]').length === 1") as boolean, "切换会话或重启后未恢复记录")
-    assert.equal(await web.executeJavaScript("document.querySelector('[aria-label=\"命令执行过程\"]').open"), false, "重新进入会话后执行过程应恢复默认收起")
-    await web.executeJavaScript("document.querySelector('[aria-label=\"命令执行过程\"] > summary').click()")
+    assert.equal(await web.executeJavaScript("document.querySelector('[aria-label=\"执行与思考详情\"]').open"), false, "重新进入会话后执行与思考应恢复默认收起")
+    await web.executeJavaScript("document.querySelector('[aria-label=\"执行与思考详情\"] > summary').click()")
     await web.executeJavaScript("document.querySelector('[data-tool-call-id] button').click()")
     assert.equal(await web.executeJavaScript("document.querySelector('[data-tool-call-id]').textContent.includes('timeline-finish')"), true)
 
@@ -114,7 +115,7 @@ async function run(): Promise<void> {
         { id: 1, conversationId: 999, kind: "pi.user", model: [{ role: "user", content: "检查项目" }] },
         { id: 2, conversationId: 999, kind: "pi.assistant", model: [{ role: "assistant", content: [
           { type: "thinking", thinking: "模型提供的思考" }, { type: "thinking", thinking: "不应显示", redacted: true },
-          { type: "text", text: "先检查文件。" }, { type: "toolCall", id: "read-1", name: "read", arguments: { path: "README.md" } },
+          { type: "toolCall", id: "read-1", name: "read", arguments: { path: "README.md" } },
           { type: "toolCall", id: "fail-1", name: "bash", arguments: { command: "exit 3" } },
         ] }] },
         { id: 3, conversationId: 999, kind: "pi.tool-result", model: [{ role: "toolResult", toolCallId: "fail-1", toolName: "bash", content: [{ type: "text", text: "exit code 3" }], isError: true }] },
@@ -124,12 +125,13 @@ async function run(): Promise<void> {
     }
     await setSnapshot(fixture)
     await waitFor(async () => await web.executeJavaScript("document.querySelectorAll('[data-tool-call-id]').length === 2") as boolean, "并行调用未展示")
+    assert.equal(await web.executeJavaScript("document.querySelectorAll('[aria-label=\"执行与思考详情\"]').length"), 1, "连续的执行与思考应合并为一个摘要")
     assert.deepEqual(await web.executeJavaScript("[...document.querySelectorAll('[data-tool-call-id]')].map(el => el.getAttribute('data-tool-call-id'))"), ["read-1", "fail-1"], "应按调用顺序而不是结果顺序展示")
-    assert.equal(await web.executeJavaScript("document.querySelector('[aria-label=\"工具执行过程\"]').open"), false, "多工具执行过程应默认收起")
+    assert.equal(await web.executeJavaScript("document.querySelector('[aria-label=\"执行与思考详情\"]').open"), false, "多工具执行过程应默认收起")
     assert.equal(await web.executeJavaScript("document.querySelector('[data-tool-call-id=\"fail-1\"] button').getAttribute('aria-expanded')"), "false", "失败调用应默认折叠")
     assert.equal(await web.executeJavaScript("document.querySelector('[data-tool-call-id=\"fail-1\"]').textContent.includes('exit code 3')"), false, "失败详情不应默认展示")
     assert.equal(await web.executeJavaScript("document.body.textContent.includes('不应显示')"), false, "不得展示被隐藏的思考内容")
-    await web.executeJavaScript("document.querySelector('[aria-label=\"工具执行过程\"] > summary').click()")
+    await web.executeJavaScript("document.querySelector('[aria-label=\"执行与思考详情\"] > summary').click()")
     await web.executeJavaScript("document.querySelector('[data-tool-call-id=\"read-1\"] button').click()")
     await web.executeJavaScript("[...document.querySelectorAll('[data-tool-call-id=\"read-1\"] button')].find(el => el.textContent === '复制路径').click()")
     assert.deepEqual(await web.executeJavaScript("window.timelineCheck.copied"), ["README.md"])
@@ -137,15 +139,68 @@ async function run(): Promise<void> {
     window.show()
     window.focus()
     web.focus()
-    await web.executeJavaScript("document.querySelector('[aria-label=\"工具执行过程\"] > summary').focus()")
+    await web.executeJavaScript("document.querySelector('[aria-label=\"执行与思考详情\"] > summary').focus()")
     assert.equal(await web.executeJavaScript("document.activeElement?.tagName"), "SUMMARY")
     web.sendInputEvent({ type: "keyDown", keyCode: "Enter" })
     web.sendInputEvent({ type: "char", keyCode: "Enter" })
     web.sendInputEvent({ type: "keyUp", keyCode: "Enter" })
-    await waitFor(async () => await web.executeJavaScript("!document.querySelector('[aria-label=\"工具执行过程\"]').open") as boolean, "操作组应可通过键盘折叠")
+    await waitFor(async () => await web.executeJavaScript("!document.querySelector('[aria-label=\"执行与思考详情\"]').open") as boolean, "操作组应可通过键盘折叠")
     window.hide()
     await setSnapshot({ ...fixture })
-    assert.equal(await web.executeJavaScript("document.querySelector('[aria-label=\"工具执行过程\"]').open"), false, "快照刷新不应重置手动折叠状态")
+    assert.equal(await web.executeJavaScript("document.querySelector('[aria-label=\"执行与思考详情\"]').open"), false, "快照刷新不应重置手动折叠状态")
+    const queued: ViewSnapshot = {
+      conversation: { id: 1003 },
+      docs: {
+        "pi.inbox": {
+          items: [
+            { id: 99, mode: "followUp", content: [{ type: "text", text: "去掉" }, { type: "image", mimeType: "image/png", data: png }] },
+            { id: 100, mode: "followUp", content: [{ type: "image", mimeType: "image/png", data: png }] },
+            { id: 101, mode: "write", entry: { kind: "app.note", data: "user opened a file" } },
+          ],
+        },
+      },
+      entries: [],
+    }
+    await setSnapshot(queued)
+    await waitFor(async () => await web.executeJavaScript('document.querySelectorAll(\'[data-queued-id] img\').length === 2') as boolean, "排队消息图片未渲染")
+    const queuedLayout = await web.executeJavaScript(`(() => {
+      const mixed = document.querySelector('[data-queued-id="99"]');
+      const imageOnly = document.querySelector('[data-queued-id="100"]');
+      const record = document.querySelector('[data-queued-id="101"]');
+      const thumbnail = mixed.querySelector('button');
+      const picture = thumbnail.querySelector('img');
+      const bubble = mixed.querySelector('p');
+      const thumbRect = thumbnail.getBoundingClientRect();
+      const bubbleRect = bubble.getBoundingClientRect();
+      return {
+        src: picture.src,
+        width: thumbRect.width,
+        height: thumbRect.height,
+        fit: getComputedStyle(picture).objectFit,
+        above: thumbRect.bottom <= bubbleRect.top,
+        text: bubble.textContent,
+        imageOnlyBubble: imageOnly.querySelector('p') === null,
+        record: record.textContent,
+        placeholder: document.querySelector('[aria-label="排队消息"]').textContent.includes('[1 张图片]'),
+      };
+    })()`)
+    assert.deepEqual(queuedLayout, {
+      src: `data:image/png;base64,${png}`,
+      width: 80,
+      height: 80,
+      fit: "cover",
+      above: true,
+      text: "去掉",
+      imageOnlyBubble: true,
+      record: "（记录）",
+      placeholder: false,
+    }, "排队图片应和已发送图片一样展示，纯图片不显示空气泡，记录项应保留提示")
+    await web.executeJavaScript('document.querySelector(\'[data-queued-id="99"] button\').focus(); document.activeElement.click()')
+    await waitFor(async () => await web.executeJavaScript('!!document.querySelector(\'[role="dialog"][aria-label="图片预览"]\')') as boolean, "排队消息原图预览未打开")
+    assert.equal(await web.executeJavaScript('document.querySelector(\'[role="dialog"] img\').src'), `data:image/png;base64,${png}`, "排队消息预览应使用原始图片")
+    await web.executeJavaScript('document.querySelector(\'[aria-label="关闭图片预览"]\').click()')
+    await waitFor(async () => await web.executeJavaScript('!document.querySelector(\'[role="dialog"]\')') as boolean, "排队消息原图预览应可关闭")
+    assert.equal(await web.executeJavaScript('document.activeElement.getAttribute("aria-label")'), "查看排队消息的图片 1", "关闭预览应恢复缩略图焦点")
     const active: ViewSnapshot = {
       conversation: { id: 1000 },
       docs: { "pi.live": { run: { taskId: 1, inputs: [] }, tools: [{ callId: "pending-1", name: "bash", status: "running", output: "部分输出" }], generation: { message: { content: [

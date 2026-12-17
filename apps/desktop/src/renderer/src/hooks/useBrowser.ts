@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react"
 import type { BrowserState } from "@pi/shared-types"
 
-const emptyState: BrowserState = { url: "", title: "", loading: false, canGoBack: false, canGoForward: false }
+const emptyState: BrowserState = { url: "", title: "", loading: false, canGoBack: false, canGoForward: false, tabs: [] }
 
 export function useBrowser(onError: (message: string) => void) {
   const [open, setOpen] = useState(false)
@@ -11,7 +11,11 @@ export function useBrowser(onError: (message: string) => void) {
   const active = useRef(false)
 
   useEffect(() => {
-    const unsubscribe = window.pi?.browser.onState(value => { if (active.current) setState(value) })
+    const unsubscribe = window.pi?.browser.onState(value => {
+      if (!active.current) return
+      setState(value)
+      if (value.tabs.length === 0) { active.current = false; setOpen(false); setInstallationId(undefined) }
+    })
     return () => { active.current = false; generation.current += 1; unsubscribe?.(); void window.pi?.browser.close().catch(() => {}) }
   }, [])
 
@@ -38,13 +42,28 @@ export function useBrowser(onError: (message: string) => void) {
   const navigate = useCallback((url: string): void => {
     void window.pi?.browser.navigate(url).catch(error => onError(browserError(error, "无法打开网址。")))
   }, [onError])
+  const newTab = useCallback((url?: string): void => {
+    void window.pi?.browser.newTab(url).then(value => {
+      setState(value)
+      setOpen(value.tabs.length > 0)
+    }).catch(error => onError(browserError(error, "无法新建标签页。")))
+  }, [onError])
+  const selectTab = useCallback((tabId: string): void => {
+    void window.pi?.browser.selectTab(tabId).then(setState).catch(error => onError(browserError(error, "无法切换标签页。")))
+  }, [onError])
+  const closeTab = useCallback((tabId: string): void => {
+    void window.pi?.browser.closeTab(tabId).then(value => {
+      setState(value)
+      if (value.tabs.length === 0) { active.current = false; setOpen(false); setInstallationId(undefined) }
+    }).catch(error => onError(browserError(error, "无法关闭标签页。")))
+  }, [onError])
   const action = useCallback((name: "back" | "forward" | "reload"): void => {
     void window.pi?.browser[name]().catch(error => onError(browserError(error, "浏览器操作失败。")))
   }, [onError])
   const setBounds = useCallback((bounds: { x: number; y: number; width: number; height: number } | null): void => {
     void window.pi?.browser.setBounds(bounds).catch(() => {})
   }, [])
-  return { open, installationId, state, show, close, navigate, action, setBounds }
+  return { open, installationId, state, show, close, newTab, selectTab, closeTab, navigate, action, setBounds }
 }
 
 function browserError(error: unknown, fallback: string): string {

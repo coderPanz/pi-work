@@ -28,6 +28,7 @@ import { SubappLocalSigning } from "./subapps/local-signing.ts"
 import { createSubappAuthoringExtension } from "./subapps/authoring-tool.ts"
 import { registerBrowser } from "./browser.ts"
 import { installFatalErrorHandlers } from "./fatal-errors.ts"
+import { registerHostOverlay, rendererFileUrl, type HostOverlayController } from "./host-overlay.ts"
 
 // 输出管道断开时 Electron 默认会为每个 EPIPE 再弹一次错误框；这里只提示一次并强制退出。
 installFatalErrorHandlers(process, {
@@ -54,6 +55,7 @@ if (!gotLock) {
   let subappPlatform: SubappPlatform | undefined
   let unregisterSubappIpc: (() => void) | undefined
   let browserController: ReturnType<typeof registerBrowser> | undefined
+  let hostOverlay: HostOverlayController | undefined
   //  停流程：「停推送 → 结算审批 → 停帧 → 关 Harness」
   let stopping: Promise<void> | undefined
   let knowledgeDirty = false
@@ -129,6 +131,18 @@ if (!gotLock) {
 
     // loadFile/loadURL 期间页面就会调用 IPC，发送方校验必须已经认识这个窗口
     mainWindow = created
+    hostOverlay?.dispose()
+    const overlay = registerHostOverlay({
+      host: created,
+      preload: path.join(mainDir, "../preload/overlay.cjs"),
+      renderer: devServerUrl ?? rendererFileUrl(path.join(mainDir, "../renderer/index.html")),
+      isTrustedSender,
+    })
+    hostOverlay = overlay
+    created.once("closed", () => {
+      overlay.dispose()
+      if (hostOverlay === overlay) hostOverlay = undefined
+    })
     created.once("ready-to-show", () => created.show())
 
     created.webContents.on("did-finish-load", () => {
@@ -167,6 +181,8 @@ if (!gotLock) {
       unregisterIpc = undefined
       unregisterSubappIpc?.()
       unregisterSubappIpc = undefined
+      hostOverlay?.dispose()
+      hostOverlay = undefined
       browserController?.dispose()
       browserController = undefined
       await subappPlatform?.close()
@@ -211,7 +227,11 @@ if (!gotLock) {
         },
       })
 
-      unregisterIpc = registerIpc({ runtime, isTrustedSender })
+      unregisterIpc = registerIpc({
+        runtime,
+        isTrustedSender,
+        isTrustedOverlaySender: event => hostOverlay?.isSender(event) === true,
+      })
       console.log("[main] 运行时就绪", { dataDir: runtime.info.dataDir })
 
       await createWindow(async () => {
@@ -249,7 +269,8 @@ if (!gotLock) {
           workspaceRoot: activeRuntime.paths.workspace,
           trustedSenderId: () => mainWindow?.webContents.id ?? -1,
           onCandidate: candidateId => {
-            // 原生子应用视图会覆盖 DOM 弹窗；先收起它再展示权限审核。
+            // 权限审核是主窗口 DOM 弹窗；关闭其上方的原生设置覆盖层后再展示。
+            hostOverlay?.close()
             subappPlatform?.closeActiveUi()
             mainWindow?.webContents.send("pi:subapps:install-candidate", candidateId)
           },

@@ -1,7 +1,7 @@
 import { useId, useState } from "react"
 import type { ComponentProps } from "react"
 
-import type { TimelineTool } from "../lib/conversationTimeline.ts"
+import type { TimelineProcessItem, TimelineTool } from "../lib/conversationTimeline.ts"
 import { Icon } from "./Icon.tsx"
 import { MarkdownText } from "./Markdown.tsx"
 
@@ -68,7 +68,7 @@ export function ToolTimeline({ tools, onOpenFile, onCopyPath }: {
   )
 }
 
-function ToolTimelineRow({ tool, onOpenFile, onCopyPath }: {
+export function ToolTimelineRow({ tool, onOpenFile, onCopyPath }: {
   readonly tool: TimelineTool
   readonly onOpenFile: (path: string) => void
   readonly onCopyPath: (path: string) => void
@@ -114,5 +114,48 @@ export function ThinkingDisclosure({ text, live }: { readonly text: string; read
       <Icon name="chevron" className="pi-agent-chevron size-3.5" />
     </summary>
     <div className="pi-agent-thinking-content max-h-72 overflow-auto"><MarkdownText text={text} /></div>
+  </details>
+}
+
+export function ProcessDisclosure({ items, onOpenFile, onCopyPath }: {
+  readonly items: readonly TimelineProcessItem[]
+  readonly onOpenFile: (path: string) => void
+  readonly onCopyPath: (path: string) => void
+}) {
+  const tools = items.flatMap(item => item.kind === "tools" ? item.tools : [])
+  const thoughts = items.flatMap(item => item.kind === "thinking" ? [item] : [])
+  const commands = tools.every(tool => tool.name === "bash" || tool.name === "powershell")
+  const active = tools.some(tool => tool.status === "pending" || tool.status === "running")
+  const failed = tools.some(tool => tool.status === "failed")
+  const activeTool = tools.findLast(tool => tool.status === "running" || tool.status === "pending")
+  const status = active ? tools.some(tool => tool.status === "running") ? "执行中" : "等待中" : failed ? "有失败" : thoughts.some(thought => thought.live) ? "正在思考" : "已完成"
+  const processTitle = activeTool === undefined ? "执行与思考" : `${activeTool.status === "running" ? "正在" : "准备"}${title(activeTool)}`
+  const details = [
+    tools.length === 0 ? undefined : `${tools.length} ${commands ? "条命令" : "项操作"}`,
+    thoughts.length === 0 ? undefined : `${thoughts.length} 次思考`,
+  ].filter((value): value is string => value !== undefined)
+  if (items.length === 0) return null
+  return <details className="pi-agent-disclosure pi-agent-process min-w-0" aria-label="执行与思考详情">
+    <summary className="pi-agent-disclosure-heading">
+      <Icon name={activeTool === undefined ? thoughts.length > 0 && tools.length === 0 ? "thinking" : "tool" : TOOL_ICONS[activeTool.name] ?? "tool"} />
+      <span className="pi-agent-disclosure-title min-w-0 truncate">{processTitle}</span>
+      <span className="pi-agent-disclosure-meta">{details.join(" · ")}</span>
+      <span className={`pi-agent-status ml-auto ${failed ? "pi-agent-status-emphasis" : ""}`}>{status}</span>
+      <Icon name="chevron" className="pi-agent-chevron size-3.5" />
+    </summary>
+    <div className="pi-agent-process-content">
+      {thoughts.length === 0 ? null : <section className="pi-agent-process-section">
+        <p className="pi-agent-process-section-heading"><Icon name="thinking" className="size-3.5" />思考记录 <span>{thoughts.length} 次</span></p>
+        <div className="pi-agent-process-thinking-list">
+          {thoughts.map(thought => <div key={thought.key} className="pi-agent-thinking-content"><MarkdownText text={thought.text} /></div>)}
+        </div>
+      </section>}
+      {tools.length === 0 ? null : <section className="pi-agent-process-section">
+        <p className="pi-agent-process-section-heading"><Icon name="tool" className="size-3.5" />执行记录 <span>{tools.length} {commands ? "条命令" : "项操作"}</span></p>
+        <div className="pi-agent-tool-list">
+          {tools.map(tool => <ToolTimelineRow key={tool.id} tool={tool} onOpenFile={onOpenFile} onCopyPath={onCopyPath} />)}
+        </div>
+      </section>}
+    </div>
   </details>
 }

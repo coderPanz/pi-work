@@ -8,6 +8,7 @@ import { app, BrowserWindow, session, WebContentsView } from "electron"
 import type { SubappPackageManifest } from "@pi/shared-types"
 
 import { registerBrowser } from "../src/main/browser.ts"
+import { registerHostOverlay, rendererFileUrl } from "../src/main/host-overlay.ts"
 import { registerSubappScheme } from "../src/main/subapps/electron-runtime-adapter.ts"
 import { registerSubappInstallIpc } from "../src/main/subapps/ipc.ts"
 import { SubappPlatform } from "../src/main/subapps/platform.ts"
@@ -31,6 +32,7 @@ async function run(): Promise<void> {
   let host: BrowserWindow | undefined
   let platform: SubappPlatform | undefined
   let browser: ReturnType<typeof registerBrowser> | undefined
+  let overlay: ReturnType<typeof registerHostOverlay> | undefined
   let unregisterIpc: (() => void) | undefined
   try {
     await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve))
@@ -48,6 +50,8 @@ async function run(): Promise<void> {
     host = new BrowserWindow({ show: false, useContentSize: true, width: 1000, height: 700, webPreferences: { preload: process.env["PI_BROWSER_HOST_PRELOAD"], contextIsolation: true, sandbox: true, nodeIntegration: false } })
     const isTrustedSender = (event: Electron.IpcMainInvokeEvent): boolean => event.sender.id === host?.webContents.id
     browser = registerBrowser({ host, isTrustedSender, isSubappVisible: id => platform?.isUiVisible(id) === true })
+    const overlayControl = registerHostOverlay({ host, preload: process.env["PI_BROWSER_OVERLAY_PRELOAD"]!, renderer: rendererFileUrl(path.resolve("apps/desktop/dist/renderer/index.html")), isTrustedSender })
+    overlay = overlayControl
     platform = await SubappPlatform.open({ dataRoot: root, workspaceRoot: root, host, preload: process.env["PI_BROWSER_SUBAPP_PRELOAD"]!, buildWorker: path.resolve("apps/desktop/dist/build/subapp-build-worker.mjs"), closeSubappBrowser: id => browser?.closeForInstallation(id) })
     unregisterIpc = registerSubappInstallIpc({ platform, isTrustedSender })
     await host.loadURL("data:text/html,<title>Host</title>")
@@ -70,6 +74,28 @@ async function run(): Promise<void> {
     const call = (contents: Electron.WebContents, value: string): Promise<string> => contents.executeJavaScript(`window.piSubapp.browser.open(${JSON.stringify(value)}).then(() => 'ok', error => String(error))`)
     assert.match(await call(ui.webContents, url), /可见/)
     await platform.openUi(installation.installationId)
+    const visibleBounds = { x: 272, y: 8, width: 1000 - 280, height: 700 - 16 }
+    assert.deepEqual(ui.getBounds(), visibleBounds, "Subapp UI 应处于工作区内")
+    await overlayControl.openSettings()
+    assert.deepEqual(ui.getBounds(), visibleBounds, "设置弹窗打开时 Subapp UI 不应隐藏")
+    assert.equal(platform.isUiVisible(installation.installationId), true)
+    assert.equal(host.contentView.children.at(-1) instanceof WebContentsView, true, "设置覆盖层应在 Subapp 视图上方")
+    const overlayView = host.contentView.children.at(-1) as WebContentsView
+    assert.match(overlayView.webContents.getURL(), /\?piHostOverlay=settings#?$/)
+    assert.deepEqual(overlayView.getBounds(), { x: 0, y: 0, width: 1000, height: 700 })
+    await waitFor(async () => await overlayView.webContents.executeJavaScript("document.querySelector('[role=dialog]') !== null") as boolean)
+    assert.equal(await overlayView.webContents.executeJavaScript("typeof window.piHostOverlay"), "object")
+    assert.equal(await overlayView.webContents.executeJavaScript("typeof window.pi.subapps"), "undefined")
+    host.setContentSize(1000, 720)
+    assert.deepEqual(overlayView.getBounds(), { x: 0, y: 0, width: 1000, height: 720 })
+    host.setContentSize(1000, 700)
+    await overlayView.webContents.executeJavaScript("document.querySelector('[role=dialog] [aria-label=关闭]').click()")
+    await waitFor(() => !host!.contentView.children.includes(overlayView))
+    assert.equal(host.contentView.children.includes(overlayView), false, "关闭后应移除设置覆盖层")
+    await platform.setWorkspaceSidebarCollapsed(true)
+    assert.deepEqual(ui.getBounds(), { x: 72, y: 8, width: 1000 - 80, height: 700 - 16 }, "侧栏布局变化只调整 Subapp，不隐藏它")
+    await platform.setWorkspaceSidebarCollapsed(false)
+    assert.deepEqual(ui.getBounds(), visibleBounds)
     assert.match(await call(service.webContents, url), /页面打开/)
     for (const invalid of ["file:///etc/passwd", "javascript:alert(1)", "https://user:password@example.com", "example.com"]) assert.notEqual(await call(ui.webContents, invalid), "ok")
     assert.equal(await call(ui.webContents, url), "ok")
@@ -119,6 +145,7 @@ async function run(): Promise<void> {
   } finally {
     clearTimeout(timeout)
     unregisterIpc?.()
+    overlay?.dispose()
     browser?.dispose()
     await platform?.close()
     host?.destroy()

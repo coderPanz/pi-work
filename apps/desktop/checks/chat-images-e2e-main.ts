@@ -148,6 +148,11 @@ async function run(): Promise<void> {
     await waitFor(async () => await web.executeJavaScript("window.imageCheck.sent.length === 1") as boolean, "粘贴后回车未发送")
     assert.deepEqual(await web.executeJavaScript("window.imageCheck.sent[0]"), { text: "", images: [image] })
     await waitFor(async () => await web.executeJavaScript('!!document.querySelector(\'img[alt="待发送图片 1"]\')') as boolean, "发送失败后图片草稿未保留")
+    await web.executeJavaScript('document.querySelector(\'[aria-label="预览待发送图片 1"]\').click()')
+    await waitFor(async () => await web.executeJavaScript('!!document.querySelector(\'[role="dialog"][aria-label="图片预览"]\')') as boolean, "待发送图片预览未打开")
+    assert.equal(await web.executeJavaScript('document.querySelector(\'[role="dialog"] img\').src'), `data:image/png;base64,${png}`, "待发送图片预览应使用原图")
+    await web.executeJavaScript('document.querySelector(\'[aria-label="关闭图片预览"]\').click()')
+    await waitFor(async () => await web.executeJavaScript('!document.querySelector(\'[role="dialog"]\')') as boolean, "待发送图片预览应可关闭")
     await web.executeJavaScript('window.imageCheck.accept = true; document.querySelector("textarea").dispatchEvent(new KeyboardEvent("keydown", {key:"Enter", bubbles:true, cancelable:true}))')
     await waitFor(async () => await web.executeJavaScript('window.imageCheck.sent.length === 2 && !document.querySelector(\'img[alt="待发送图片 1"]\')') as boolean, "发送成功后图片草稿未清除")
     await web.executeJavaScript(`(() => {

@@ -19,6 +19,13 @@ export type TimelineItem =
   | { readonly kind: "thinking"; readonly key: string; readonly text: string; readonly live: boolean }
   | { readonly kind: "tools"; readonly key: string; readonly tools: TimelineTool[] }
 
+export type TimelineProcessItem = Extract<TimelineItem, { readonly kind: "thinking" | "tools" }>
+export type DisplayTimelineItem = Exclude<TimelineItem, { readonly kind: "thinking" | "tools" }> | {
+  readonly kind: "process"
+  readonly key: string
+  readonly items: readonly TimelineProcessItem[]
+}
+
 type ObjectValue = Record<string, unknown>
 type ToolResult = { readonly message: ObjectValue; readonly entry: ViewEntry }
 const object = (value: unknown): ObjectValue | undefined => typeof value === "object" && value !== null && !Array.isArray(value) ? value as ObjectValue : undefined
@@ -110,6 +117,27 @@ export function conversationTimeline(snapshot: ViewSnapshot | undefined, slots: 
   }
   for (const slot of slots) addTool(slot.callId, slot.name, undefined)
   return items
+}
+
+/** 连续的工具与思考属于同一段工作过程，界面以一个可展开摘要呈现。 */
+export function groupTimelineProcesses(items: readonly TimelineItem[]): DisplayTimelineItem[] {
+  const grouped: DisplayTimelineItem[] = []
+  let process: TimelineProcessItem[] = []
+  const flush = () => {
+    if (process.length === 0) return
+    grouped.push({ kind: "process", key: `process-${process[0]!.key}`, items: process })
+    process = []
+  }
+  for (const item of items) {
+    if (item.kind === "thinking" || item.kind === "tools") {
+      process.push(item)
+      continue
+    }
+    flush()
+    grouped.push(item)
+  }
+  flush()
+  return grouped
 }
 
 /** Keep the provider's block order; redacted thinking and signatures must never be shown. */

@@ -40,11 +40,7 @@ export const registerSubappInstallIpc = (input: {
   ipcMain.handle(channel, async (event, request: unknown) => {
     if (!input.isTrustedSender(event)) throw new Error("不受信任的安装确认调用方。")
     if (!isConfirmation(request)) throw new Error("安装确认参数无效。")
-    return await input.platform.confirmInstall({
-      candidateId: request.candidateId,
-      grantedCapabilities: request.grantedCapabilities,
-      trustedSenderId: event.sender.id,
-    })
+    return await input.platform.confirmInstall({ candidateId: request.candidateId, trustedSenderId: event.sender.id })
   })
   ipcMain.handle(upgradeChannel, async (event, request: unknown) => {
     if (!input.isTrustedSender(event)) throw new Error("不受信任的升级确认调用方。")
@@ -204,10 +200,8 @@ export const registerSubappInstallIpc = (input: {
 const isConfirmation = (value: unknown): value is SubappInstallConfirmation =>
   typeof value === "object" && value !== null
   && typeof (value as { candidateId?: unknown }).candidateId === "string"
-  && Array.isArray((value as { grantedCapabilities?: unknown }).grantedCapabilities)
-  && (value as { grantedCapabilities: unknown[] }).grantedCapabilities.every(capability => typeof capability === "string")
 
 const isUpgradeConfirmation = (value: unknown): value is SubappUpgradeConfirmation =>
   isConfirmation(value)
   && typeof (value as Partial<SubappUpgradeConfirmation>).installationId === "string"
-  && typeof (value as Partial<SubappUpgradeConfirmation>).reviewToken === "string"
+  && ((value as Partial<SubappUpgradeConfirmation>).reviewToken === undefined || typeof (value as Partial<SubappUpgradeConfirmation>).reviewToken === "string")

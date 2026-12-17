@@ -97,8 +97,7 @@
 }
 .workpi-select .pi-select-trigger:hover:not(:disabled),
 .workpi-select .pi-select-trigger[aria-expanded="true"] { border-color: var(--pi-control-border, #dedee3); background: var(--pi-subtle, #f7f7f8); }
-.workpi-select .pi-select-trigger:focus-visible,
-.workpi-select .pi-select-search input:focus-visible { outline: 2px solid var(--pi-control-border, #dedee3); outline-offset: 2px; }
+.workpi-select .pi-select-trigger:focus-visible { outline: 2px solid var(--pi-control-border, #dedee3); outline-offset: 2px; }
 .workpi-select .pi-select-trigger:disabled { background: var(--pi-subtle, #f7f7f8); color: var(--pi-tertiary, #77777d); opacity: .65; }
 .workpi-select .pi-select-trigger--compact { min-height: 28px; padding: 4px 8px; font-size: 11px; line-height: 18px; }
 .workpi-select .pi-select-panel {
@@ -110,8 +109,27 @@
 .workpi-select .pi-select-option { color: var(--pi-text, #19191b); }
 .workpi-select .pi-select-option.is-active,
 .workpi-select .pi-select-option:hover { background: var(--pi-subtle, #f7f7f8); }
-.workpi-select .pi-select-search { border-color: var(--pi-divider, #eeeef0); }
-.workpi-select .pi-select-search input { color: var(--pi-text, #19191b); }
+.workpi-select .pi-select-search { padding: 6px 4px 8px; border: 0; }
+.workpi-select .pi-select-search input {
+  box-sizing: border-box;
+  display: block;
+  width: 100%;
+  min-height: 34px;
+  padding: 7px 10px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  appearance: none;
+  background: var(--pi-subtle, #f7f7f8);
+  color: var(--pi-text, #19191b);
+  font: inherit;
+  font-size: 12px;
+  line-height: 18px;
+  outline: none;
+  transition: border-color var(--pi-motion-duration, 140ms) ease, background-color var(--pi-motion-duration, 140ms) ease, box-shadow var(--pi-motion-duration, 140ms) ease;
+}
+.workpi-select .pi-select-search input::placeholder { color: var(--pi-tertiary, #77777d); opacity: 1; }
+.workpi-select .pi-select-search input:hover { background: color-mix(in srgb, var(--pi-subtle, #f7f7f8) 78%, var(--pi-surface, #fff)); }
+.workpi-select .pi-select-search input:focus-visible { border-color: var(--pi-control-border, #dedee3); background: var(--pi-surface, #fff); box-shadow: 0 0 0 3px rgb(25 25 27 / 5%); }
 .workpi-select .pi-select-icon,
 .workpi-select .pi-select-empty { color: var(--pi-tertiary, #77777d); }
 

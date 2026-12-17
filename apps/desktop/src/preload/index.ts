@@ -10,7 +10,7 @@ import { contextBridge, ipcRenderer, type IpcRendererEvent } from "electron"
 
 // IPC_INVOKE_CHANNEL：“pi:invoke”
 import { IPC_INVOKE_CHANNEL, PUSH_CHANNELS } from "@pi/shared-types"
-import type { BridgeInvoke, BridgeSubscribe, BrowserHostBridge, BrowserState, PiBridge, SubappHostBridge } from "@pi/shared-types"
+import type { BridgeInvoke, BridgeSubscribe, BrowserHostBridge, BrowserState, HostOverlayHostBridge, PiBridge, SubappHostBridge } from "@pi/shared-types"
 
 // 渲染进程发起调用、等待主进程返回结果，返回 Promise
 const invoke: BridgeInvoke = async (channel, request) => await ipcRenderer.invoke(IPC_INVOKE_CHANNEL, channel, request)
@@ -78,8 +78,20 @@ const subapps: SubappHostBridge = Object.freeze({
   },
 })
 
+const hostOverlay: HostOverlayHostBridge = Object.freeze({
+  openSettings: async () => await ipcRenderer.invoke("pi:host-overlay:open-settings"),
+  onClosed: listener => {
+    const handler = (): void => listener()
+    ipcRenderer.on("pi:host-overlay:closed", handler)
+    return () => ipcRenderer.removeListener("pi:host-overlay:closed", handler)
+  },
+})
+
 const browser: BrowserHostBridge = Object.freeze({
   open: async (url, installationId) => await ipcRenderer.invoke("pi:browser:open", { url, installationId }),
+  newTab: async url => await ipcRenderer.invoke("pi:browser:new-tab", url),
+  selectTab: async tabId => await ipcRenderer.invoke("pi:browser:select-tab", tabId),
+  closeTab: async tabId => await ipcRenderer.invoke("pi:browser:close-tab", tabId),
   navigate: async url => await ipcRenderer.invoke("pi:browser:navigate", url),
   back: async () => await ipcRenderer.invoke("pi:browser:back"),
   forward: async () => await ipcRenderer.invoke("pi:browser:forward"),
@@ -99,6 +111,7 @@ const api: PiBridge & { debug: { ping(): string } } = {
   subscribe,
   subapps,
   browser,
+  hostOverlay,
   // 渲染进程是否真的拿到桥：占位页与自测用它确认。
   debug: { ping: () => "pong" },
 }

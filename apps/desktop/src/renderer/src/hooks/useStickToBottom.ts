@@ -22,8 +22,6 @@ export type StickToBottom = {
   readonly onScroll: () => void
   /** 强制回到最新并恢复跟随：「回到最新」按钮、自己发消息、切会话都用它。 */
   readonly follow: () => void
-  /** 只在贴底时重新贴一次：内容结构变化（流式节点换成正式条目）不会触发 ResizeObserver 时用它兜底。 */
-  readonly nudge: () => void
 }
 
 export function useStickToBottom(resetKey: unknown): StickToBottom {
@@ -64,7 +62,27 @@ export function useStickToBottom(resetKey: unknown): StickToBottom {
     const el = scroller.current
     const inner = content.current
     if (el === null || inner === null) return
-    const observer = new ResizeObserver(() => {
+    // 工具完成、状态文案切换和过程归档也会触发 ResizeObserver，但它们不是新消息。
+    // 只在内容实际变高时跟随，避免这些局部更新把用户的视口突然拉到最底部。
+    let contentHeight = inner.getBoundingClientRect().height
+    let viewportHeight = el.clientHeight
+    const observer = new ResizeObserver(entries => {
+      let contentGrew = false
+      let viewportChanged = false
+      for (const entry of entries) {
+        if (entry.target === inner) {
+          const next = entry.contentRect.height
+          contentGrew ||= next > contentHeight + 0.5
+          contentHeight = next
+          continue
+        }
+        if (entry.target === el) {
+          const next = entry.contentRect.height
+          viewportChanged ||= Math.abs(next - viewportHeight) > 0.5
+          viewportHeight = next
+        }
+      }
+      if (!contentGrew && !viewportChanged) return
       if (!sticking.current) return
       const pinned = pinnedTop.current
       if (pinned !== null && Math.abs(el.scrollTop - pinned) > 1) return
@@ -95,9 +113,5 @@ export function useStickToBottom(resetKey: unknown): StickToBottom {
     follow()
   }, [resetKey, follow])
 
-  const nudge = useCallback(() => {
-    if (sticking.current) pin()
-  }, [pin])
-
-  return { scroller, content, stuck, onScroll, follow, nudge }
+  return { scroller, content, stuck, onScroll, follow }
 }

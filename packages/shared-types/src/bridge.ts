@@ -67,6 +67,25 @@ export type SubappHostBridge = {
   readonly onBrowserOpen: (listener: (request: { installationId: string; url: string }) => void) => () => void
 }
 
+/** 主窗口用于打开原生 Host 覆盖层；覆盖层位于 Subapp / 浏览器 WebContentsView 之上。 */
+export type HostOverlayHostBridge = {
+  readonly openSettings: () => Promise<void>
+  readonly onClosed: (listener: () => void) => () => void
+}
+
+/** 仅注入原生 Host 覆盖层的窄桥。 */
+export type HostOverlayBridge = {
+  readonly close: () => Promise<void>
+}
+
+export type BrowserTab = {
+  readonly id: string
+  readonly url: string
+  readonly title: string
+  readonly loading: boolean
+  readonly error?: string
+}
+
 export type BrowserState = {
   readonly url: string
   readonly title: string
@@ -74,10 +93,15 @@ export type BrowserState = {
   readonly canGoBack: boolean
   readonly canGoForward: boolean
   readonly error?: string
+  readonly activeTabId?: string
+  readonly tabs: readonly BrowserTab[]
 }
 
 export type BrowserHostBridge = {
   readonly open: (url?: string, installationId?: string) => Promise<BrowserState>
+  readonly newTab: (url?: string) => Promise<BrowserState>
+  readonly selectTab: (tabId: string) => Promise<BrowserState>
+  readonly closeTab: (tabId: string) => Promise<BrowserState>
   readonly navigate: (url: string) => Promise<void>
   readonly back: () => Promise<void>
   readonly forward: () => Promise<void>
@@ -94,4 +118,5 @@ export type PiBridge = {
   readonly subscribe: BridgeSubscribe
   readonly subapps: SubappHostBridge
   readonly browser: BrowserHostBridge
+  readonly hostOverlay: HostOverlayHostBridge
 }

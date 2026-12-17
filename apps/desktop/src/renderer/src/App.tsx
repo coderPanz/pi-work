@@ -81,6 +81,21 @@ export function App() {
   const [error, setError] = useState<string | undefined>(undefined)
   const subapps = useSubapps(host.loaded, setError)
   const browser = useBrowser(setError)
+  // 原生覆盖层关闭后重新读取设置，确保保存 / 清除密钥后的状态同步回主窗口。
+  useEffect(() => {
+    const bridge = window.pi?.hostOverlay
+    if (bridge === undefined) return
+    return bridge.onClosed(() => { void modelSettings.refresh().catch(() => {}) })
+  }, [modelSettings.refresh])
+  const openSettings = (): void => {
+    const bridge = window.pi?.hostOverlay
+    // Subapp 是独立原生视图，普通 DOM 弹窗会被它盖住；此时改用最上层原生覆盖层。
+    if (subapps.activeId !== undefined && bridge !== undefined) {
+      void bridge.openSettings().catch(error => setError(error instanceof Error ? error.message : "无法显示设置。"))
+      return
+    }
+    setSettingsOpen(true)
+  }
   const returnToConversation = (): void => { setKnowledgeOpen(false); subapps.returnToConversation() }
   const openKnowledge = (): void => { browser.close(); subapps.returnToConversation(); setKnowledgeOpen(true) }
   const openWorkshop = (): void => requestKnowledgeLeave(() => { setKnowledgeOpen(false); browser.close(); subapps.openWorkshop() })
@@ -107,6 +122,7 @@ export function App() {
   const [changesRevision, setChangesRevision] = useState(0)
   const [busyAction, setBusyAction] = useState<string | undefined>(undefined)
   const [drafts] = useState(() => new ChatDrafts())
+  const [subappDraftId, setSubappDraftId] = useState<number | undefined>(undefined)
   // 会话动作共用错误出口；存储失效时同步读取宿主健康状态。
   const run = useCallback(
     async (label: string, action: () => Promise<void>) => {
@@ -180,6 +196,9 @@ export function App() {
   // 「新建会话」只在动作在飞时置灰；当前会话还是空草稿时按钮照旧可点，只是点了不再新建（见 create）
   const createDisabled = unavailable || busyAction !== undefined
   const conversationVisible = !knowledgeOpen && !subapps.workshopOpen && subapps.activeId === undefined
+  const createSubappConversation = (): void => {
+    create(conversationId => setSubappDraftId(conversationId))
+  }
 
   const send = async (text: string, images: readonly ChatImage[]): Promise<boolean> => {
     if (selected === undefined) return false
@@ -331,7 +350,7 @@ export function App() {
                 className="mt-2 flex size-9 shrink-0 items-center justify-center rounded-xl text-secondary hover:bg-hover hover:text-accent"
                 aria-label="设置"
                 data-tooltip="设置"
-                onClick={() => setSettingsOpen(true)}
+                onClick={openSettings}
               >
                 <Icon name="gear" className="size-4" />
               </button>
@@ -442,7 +461,7 @@ export function App() {
 
           <button
             className="pi-sidebar-settings mt-2 flex w-full shrink-0 items-center gap-2.5 rounded-lg px-3 py-2 text-left text-[14px] font-medium text-primary hover:bg-hover"
-            onClick={() => setSettingsOpen(true)}
+            onClick={openSettings}
             aria-label="设置"
             data-tooltip="模型与密钥设置"
           >
@@ -476,7 +495,7 @@ export function App() {
               rotatingSigning={subapps.rotatingSigning}
               signingNotice={subapps.signingNotice}
               onReturnToConversation={returnToConversation}
-              onStartConversation={returnToConversation}
+              onStartConversation={createSubappConversation}
               onRefresh={subapps.refresh}
               onLoadJobs={subapps.loadJobs}
               onLoadDiagnostics={subapps.loadDiagnostics}
@@ -495,6 +514,7 @@ export function App() {
             queued={queued}
             installations={subapps.installations}
             installCandidateId={subapps.installCandidateId}
+            emptyVariant={selected === subappDraftId ? "subapp" : "default"}
             onPrompt={text => {
               if (selected === undefined || unavailable) return
               drafts.update(selected, draft => ({ ...draft, text }))
@@ -548,6 +568,9 @@ export function App() {
         {browser.open && !knowledgeOpen && !subapps.workshopOpen && (browser.installationId === undefined ? subapps.activeId === undefined : browser.installationId === subapps.activeId) ? <BrowserPanel
           state={browser.state}
           suspended={settingsOpen || subapps.installCandidateId !== null}
+          onNewTab={browser.newTab}
+          onSelectTab={browser.selectTab}
+          onCloseTab={browser.closeTab}
           onNavigate={browser.navigate}
           onAction={browser.action}
           onClose={browser.close}

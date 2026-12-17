@@ -1,6 +1,6 @@
 /// <reference types="vite/client" />
 
-import type { PiBridge } from "@pi/shared-types"
+import type { HostOverlayBridge, PiBridge } from "@pi/shared-types"
 
 export {}
 
@@ -17,5 +17,7 @@ declare global {
         ping(): string
       }
     }
+    /** 仅原生 Host 覆盖层注入；主窗口没有这个对象。 */
+    piHostOverlay?: HostOverlayBridge
   }
 }

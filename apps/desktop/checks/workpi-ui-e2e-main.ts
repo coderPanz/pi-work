@@ -224,6 +224,7 @@ async function run(): Promise<void> {
   await capture("10-subapps")
   await clickText('[aria-label="Agent 工作区"]', "创建应用")
   await waitFor(async () => await exists('[aria-label="消息输入"]'), "创建应用未返回会话")
+  assert.equal(await evaluate<boolean>('document.querySelector(".pi-agent-empty h2")?.textContent === "想创建什么应用？"'), true, "创建应用应展示专属的新会话引导")
   web.send("pi:subapps:install-candidate", "workpi-ui-missing-candidate")
   await waitFor(async () => await exists('[aria-label="关闭安装提示"]') && await exists('[role="dialog"] [role="alert"]'), "安装审核错误状态未展示")
   await checkBounds('[role="dialog"]')

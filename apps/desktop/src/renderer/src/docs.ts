@@ -5,7 +5,7 @@
  * 文档 kind 定义在 `@pi/shared-types` 的 `DocKind`；这里只做「读到能用的形状」这一步
  */
 import { contentImages, DocKind, EntryKind } from "@pi/shared-types"
-import type { JsonObject, ModelThinkingLevel, ViewEntry, ViewSnapshot } from "@pi/shared-types"
+import type { ChatImage, JsonObject, ModelThinkingLevel, ViewEntry, ViewSnapshot } from "@pi/shared-types"
 
 function isObject(value: unknown): value is JsonObject {
   return typeof value === "object" && value !== null && !Array.isArray(value)
@@ -48,6 +48,7 @@ export type QueuedItem = {
   readonly id: number
   readonly mode: "steer" | "followUp" | "write"
   readonly text: string
+  readonly images: readonly ChatImage[]
 }
 
 /** `pi.inbox`：等着进上下文的提交。`write` 类型是纯记录，不显示文本。 */
@@ -64,8 +65,7 @@ export function queuedItems(snapshot: ViewSnapshot): readonly QueuedItem[] {
     if (typeof id !== "number") continue
     if (mode !== "steer" && mode !== "followUp" && mode !== "write") continue
     const text = mode === "write" ? "" : contentText(item["content"])
-    const count = mode === "write" ? 0 : contentImages(item["content"]).length
-    queued.push({ id, mode, text: `${text}${count === 0 ? "" : `${text === "" ? "" : " "}[${count} 张图片]`}` })
+    queued.push({ id, mode, text, images: mode === "write" ? [] : contentImages(item["content"]) })
   }
   return queued
 }
