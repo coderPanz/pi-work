@@ -5,7 +5,7 @@
  *   tsx build/build.ts --gate    只构建 main，并用 Electron 跑存储验证
  */
 import { spawn } from "node:child_process" // 创建子进程-跑程序
-import { chmod, copyFile, mkdir } from "node:fs/promises"
+import { chmod, copyFile, cp, mkdir } from "node:fs/promises"
 import { createRequire } from "node:module"
 import path from "node:path"
 import { fileURLToPath } from "node:url" // 将 file URL 转为标准 path
@@ -16,6 +16,7 @@ import { build as esbuild, context as esbuildContext, type Plugin } from "esbuil
 import { build as viteBuild, createServer } from "vite"
 import tailwindcss from "@tailwindcss/vite"
 import react from "@vitejs/plugin-react"
+import { richTextCapability } from "../src/capabilities/registry.ts"
 
 // 桌面应用根目录：/apps/desktop
 const appRoot = fileURLToPath(new URL("..", import.meta.url)) 
@@ -90,12 +91,27 @@ async function buildSubappWorker(): Promise<void> {
   const directory = path.join(outDir, "build")
   await mkdir(directory, { recursive: true })
   await copyFile(path.join(appRoot, "build/subapp-build-worker.mjs"), path.join(directory, "subapp-build-worker.mjs"))
+  const capabilityRoot = path.join(directory, "capabilities")
+  await mkdir(path.dirname(path.join(capabilityRoot, richTextCapability.entry)), { recursive: true })
+  await Promise.all([
+    esbuild({
+      entryPoints: [path.join(appRoot, "src/capabilities/editor.ts")],
+      outfile: path.join(capabilityRoot, richTextCapability.entry),
+      bundle: true, format: "esm", platform: "browser", target: "es2022", minify: true,
+      define: { "process.env.NODE_ENV": '"production"' },
+      logLevel: "warning",
+    }),
+    copyFile(path.join(appRoot, "src/capabilities/editor.css"), path.join(capabilityRoot, richTextCapability.stylesheet)),
+    copyFile(path.join(appRoot, "src/capabilities/editor-v1.d.ts"), path.join(capabilityRoot, richTextCapability.types)),
+  ])
   // Ship the maintained example with the application; authoring never copies from the user's workspace.
   const templateRoot = path.join(directory, "templates/task-board")
   const exampleRoot = path.resolve(appRoot, "../../subapps/task-board")
   await mkdir(path.join(templateRoot, "ui"), { recursive: true })
   await mkdir(path.join(templateRoot, "service"), { recursive: true })
   await Promise.all(["manifest.json", "ui/index.html", "service/index.ts"].map(file => copyFile(path.join(exampleRoot, file), path.join(templateRoot, file))))
+  await cp(path.resolve(appRoot, "../../subapps/weekly-report"), path.join(directory, "templates/weekly-report"), { recursive: true })
+  await cp(path.resolve(appRoot, "../../subapps/knowledge-base"), path.join(directory, "templates/knowledge-base"), { recursive: true })
   const kitRoot = path.join(directory, "templates/ui-kit")
   await mkdir(kitRoot, { recursive: true })
   await Promise.all(["controls.css", "controls.js", "Select.tsx", "pi-icon.tsx", "pi-icons.js", "pi-icons-license.txt"].map(file => copyFile(path.join(appRoot, "src/subapp-ui-kit", file), path.join(kitRoot, file))))

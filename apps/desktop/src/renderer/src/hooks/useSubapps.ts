@@ -18,6 +18,8 @@ export function useSubapps(hostLoaded: boolean, onError: (message: string) => vo
   const [canRotateSigning, setCanRotateSigning] = useState(false)
   const [rotatingSigning, setRotatingSigning] = useState(false)
   const [signingNotice, setSigningNotice] = useState<string>()
+  const [preparingWeeklyReport, setPreparingWeeklyReport] = useState(false)
+  const [preparingKnowledgeBase, setPreparingKnowledgeBase] = useState(false)
   const [installCandidateId, setInstallCandidateId] = useState(candidateRef.current)
 
   const refresh = useCallback((): void => {
@@ -37,12 +39,30 @@ export function useSubapps(hostLoaded: boolean, onError: (message: string) => vo
     // renderer 重载时不能留下无法被新界面识别的原生视图。
     void window.pi?.subapps.closeActiveUi().catch(() => {})
   }, [])
-  useEffect(() => window.pi?.subapps.onInstallCandidate(candidateId => {
+  const showInstallCandidate = useCallback((candidateId: string) => {
     uiGeneration.current += 1
     setActiveId(undefined)
     candidateRef.current = candidateId
     setInstallCandidateId(candidateId)
-  }), [])
+  }, [])
+  useEffect(() => window.pi?.subapps.onInstallCandidate(showInstallCandidate), [showInstallCandidate])
+
+  const prepareWeeklyReport = (): void => {
+    const bridge = window.pi?.subapps
+    if (bridge === undefined || preparingWeeklyReport) return
+    setPreparingWeeklyReport(true)
+    void bridge.prepareWeeklyReport().then(showInstallCandidate)
+      .catch(error => onError(error instanceof Error ? error.message : "无法准备研发周报应用。"))
+      .finally(() => setPreparingWeeklyReport(false))
+  }
+  const prepareKnowledgeBase = (): void => {
+    const bridge = window.pi?.subapps
+    if (bridge === undefined || preparingKnowledgeBase) return
+    setPreparingKnowledgeBase(true)
+    void bridge.prepareKnowledgeBase().then(showInstallCandidate)
+      .catch(error => onError(error instanceof Error ? error.message : "无法准备知识库应用。"))
+      .finally(() => setPreparingKnowledgeBase(false))
+  }
   useEffect(() => window.pi?.subapps.onUiClosed(id => setActiveId(current => current === id ? undefined : current)), [])
   useEffect(() => {
     if (hostLoaded) refresh()
@@ -102,6 +122,12 @@ export function useSubapps(hostLoaded: boolean, onError: (message: string) => vo
   const uninstallApp = (id: string): void => {
     const bridge = window.pi?.subapps
     if (bridge === undefined || uninstallingId !== undefined) return
+    const installation = installations?.find(item => item.installationId === id)
+    const name = installation?.displayName ?? installation?.packageId ?? id
+    const retention = installation?.packageId === "knowledge-base"
+      ? "知识文档、Wiki、来源快照、图片和 Agent 检索数据保留不动；只移除知识库应用实例。"
+      : "卸载会删除安装实例、应用本地数据和后台任务。"
+    if (!window.confirm(`${retention}若能唯一确认工作区 subapps/ 中对应的源码目录，也会一并移入系统废纸篓（可恢复）。继续卸载“${name}”？`)) return
     setUninstallingId(id)
     void bridge.uninstallInstallation(id).then(removed => {
       if (!removed) return
@@ -169,5 +195,5 @@ export function useSubapps(hostLoaded: boolean, onError: (message: string) => vo
     setInstallCandidateId(null)
   }
 
-  return { installations, workshopOpen, expanded, setExpanded, activeId, uninstallingId, diagnostics, jobs, clearingJobsId, jobNotice, installCandidateId, canRotateSigning, rotatingSigning, signingNotice, refresh, openWorkshop, returnToConversation, openApp, closeApp, reloadApp, renameApp, uninstallApp, loadJobs, loadDiagnostics, toggleApp, revokeCapability, cancelJob, clearCompletedJobs, closeInstallDialog, rotateSigning }
+  return { preparingWeeklyReport, prepareWeeklyReport, preparingKnowledgeBase, prepareKnowledgeBase, installations, workshopOpen, expanded, setExpanded, activeId, uninstallingId, diagnostics, jobs, clearingJobsId, jobNotice, installCandidateId, canRotateSigning, rotatingSigning, signingNotice, refresh, openWorkshop, returnToConversation, openApp, closeApp, reloadApp, renameApp, uninstallApp, loadJobs, loadDiagnostics, toggleApp, revokeCapability, cancelJob, clearCompletedJobs, closeInstallDialog, rotateSigning }
 }

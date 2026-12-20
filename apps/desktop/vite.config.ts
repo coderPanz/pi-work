@@ -11,6 +11,12 @@ const here = (relative: string) => fileURLToPath(new URL(relative, import.meta.u
 export default defineConfig({
   root: here("./src/renderer"),
   base: "./",
+  resolve: {
+    alias: {
+      // 主窗口复用共享能力池的编辑器入口；运行时行为与 SubApp 加载的宿主产物一致。
+      "@workpi/capability-editor/v1": here("./src/capabilities/editor.ts"),
+    },
+  },
   plugins: [react(), tailwindcss()],
   server: {
     port: 5173,

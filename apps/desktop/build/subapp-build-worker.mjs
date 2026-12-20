@@ -5,7 +5,7 @@ import path from "node:path"
 
 const { build } = await import(process.env.SUBAPP_ESBUILD_MODULE ?? "esbuild")
 
-const [mode, source, target, uiMode, serviceMode, frameworks] = process.argv.slice(2)
+const [mode, source, target, uiMode, serviceMode, imports = "[]", frameworks] = process.argv.slice(2)
 if (source === undefined || target === undefined) throw new Error("需要 source 与 target 参数")
 const maxBundleBytes = 20 * 1024 * 1024
 
@@ -19,6 +19,8 @@ const reportCompilerFailure = error => {
 }
 
 if (mode === "build") {
+  const sharedImports = new Map(JSON.parse(imports))
+  const externalPaths = new Set(sharedImports.values())
   const ui = path.join(source, "ui")
   const service = path.join(source, "service", "index.ts")
   const uiEntry = await stat(path.join(ui, "index.html")).catch(() => undefined)
@@ -28,6 +30,8 @@ if (mode === "build") {
     return (await stat(filename).catch(() => undefined))?.isFile() === true ? filename : undefined
   }))).filter(Boolean)
   if (uiSources.length > 1) throw new Error("UI 源码入口不唯一。")
+  const moduleEntryError = '使用共享能力的 UI 需要源码入口，并使用 type="module" 的 script 标签加载 ./app.js。'
+  if (sharedImports.size > 0 && uiSources.length === 0) throw new Error(moduleEntryError)
   if (uiEntry?.isFile() !== true && uiMode !== "external-ui") throw new Error("本地应用源码必须包含 ui/index.html")
   if (serviceEntry?.isFile() !== true && (await stat(path.join(source, "service", "index.js")).catch(() => undefined))?.isFile() === true)
     throw new Error("Service 源码须使用 service/index.ts；service/index.js 是构建产物")
@@ -47,12 +51,21 @@ if (mode === "build") {
   if (uiSources.length > 0) {
     if (!frameworks) throw new Error("缺少 Subapp UI 构建依赖，请重新构建应用。")
     const html = await readFile(path.join(target, "ui", "index.html"), "utf8")
-    if (!/<script\b[^>]*\bsrc\s*=\s*["'](?:\.\/)?app\.js["']/i.test(html)) throw new Error("UI 入口必须使用 script 标签加载 ./app.js。")
+    const scripts = html.match(/<script\s[^>]*>/gi) ?? []
+    const entries = scripts.filter(tag => /\ssrc\s*=\s*["'](?:\.\/)?app\.js["']/i.test(tag))
+    if (entries.length === 0) throw new Error("UI 入口必须使用 script 标签加载 ./app.js。")
+    if (sharedImports.size > 0 && (entries.length !== 1 || !/\stype\s*=\s*["']module["']/i.test(entries[0]))) throw new Error(moduleEntryError)
     let outsideDependency = false
     const aliases = new Map([["react", "react.js"], ["react-dom/client", "react-dom-client.js"], ["react/jsx-runtime", "react-jsx-runtime.js"], ["vue", "vue.js"]])
     const snapshotOnly = {
       name: "subapp-ui-snapshot-only",
       setup(builder) {
+        builder.onResolve({ filter: /^@workpi\/capability-/ }, args => {
+          const entry = sharedImports.get(args.path)
+          if (entry !== undefined && (args.kind === "import-statement" || args.kind === "dynamic-import"))
+            return { path: entry, external: true }
+          return { errors: [{ text: `Could not resolve ${args.path}: shared capability is not declared for this UI.` }] }
+        })
         builder.onResolve({ filter: /^(react|react-dom\/client|react\/jsx-runtime|vue)$/ }, args => ({ path: path.join(frameworks, aliases.get(args.path)) }))
         builder.onLoad({ filter: /.*/, namespace: "file" }, async args => {
           const actual = await realpath(args.path).catch(() => undefined)
@@ -65,13 +78,16 @@ if (mode === "build") {
     }
     let result
     try {
-      result = await build({ entryPoints: uiSources, bundle: true, platform: "browser", format: "iife", target: "es2022", jsx: "automatic", outfile: path.join(target, "ui", "app.js"), write: false, tsconfigRaw: {}, plugins: [snapshotOnly] })
+      result = await build({ entryPoints: uiSources, bundle: true, platform: "browser", format: sharedImports.size > 0 ? "esm" : "iife", target: "es2022", jsx: "automatic", outfile: path.join(target, "ui", "app.js"), write: false, metafile: sharedImports.size > 0, tsconfigRaw: {}, plugins: [snapshotOnly] })
     } catch (error) {
       if (outsideDependency) throw new Error("UI 依赖必须位于源码快照或宿主框架目录内。")
       reportCompilerFailure(error)
       throw new Error("Subapp UI compiler failed.")
     }
     const files = result.outputFiles
+    if (result.metafile !== undefined && Object.values(result.metafile.outputs).some(output =>
+      output.imports.some(entry => entry.external && !externalPaths.has(entry.path))))
+      throw new Error("UI 引入了未声明或不受支持的外部模块。")
     if (files.length < 1 || files.some(file => !["app.js", "app.css"].includes(path.basename(file.path)))) throw new Error("UI 构建产物无效。")
     if (files.some(file => path.basename(file.path) === "app.css") && !/<link\b[^>]*\bhref\s*=\s*["'](?:\.\/)?app\.css["']/i.test(html)) throw new Error("UI 引入 CSS 时必须在 index.html 加载 ./app.css。")
     if (await sizeOf(path.join(target, "ui")) + files.reduce((sum, file) => sum + file.contents.byteLength, 0) > maxBundleBytes) throw new Error("Subapp 构建产物超过大小上限。")

@@ -21,6 +21,8 @@ asarUnpack:
   - "node_modules/esbuild/**/*"
   - "dist/build/vendor/esbuild/**/*"
   - "dist/build/vendor/frameworks/**/*"
+  - "dist/build/templates/weekly-report/**/*"
+  - "dist/build/templates/knowledge-base/**/*"
   - "dist/build/subapp-snapshot"
   - "dist/build/subapp-create-file"
   - "dist/build/subapp-replace-file"

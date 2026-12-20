@@ -1,6 +1,10 @@
 import type { SubappCapabilityName, SubappDiagnosticEvent, SubappInstallation, SubappInstallationState, SubappJobSummary } from "@pi/shared-types"
 
+import knowledgeBase from "../../../../../../subapps/knowledge-base/manifest.json"
+import weeklyReport from "../../../../../../subapps/weekly-report/manifest.json"
 import { Icon } from "./Icon.tsx"
+import { SubappEventPanel } from "./SubappEventPanel.tsx"
+import { SubappMethodPanel } from "./SubappMethodPanel.tsx"
 import { Button } from "./ui/Button.tsx"
 
 const STATUS_META: Record<SubappInstallationState, { readonly label: string; readonly className: string; readonly dotClassName: string }> = {
@@ -44,6 +48,7 @@ function Stat(props: { readonly label: string; readonly value: number; readonly 
 
 function InstallationCard(props: {
   readonly installation: SubappInstallation
+  readonly catalog: readonly SubappInstallation[]
   readonly clearing: boolean
   readonly onOpen: () => void
   readonly onToggle: () => void
@@ -115,6 +120,8 @@ function InstallationCard(props: {
             </div>
           )}
         </div>
+        {installation.state === "ready" ? <SubappMethodPanel key={installation.packageHash} installationId={installation.installationId} catalog={props.catalog} /> : null}
+        {installation.state === "ready" ? <SubappEventPanel key={`events-${installation.packageHash}`} installationId={installation.installationId} catalog={props.catalog} /> : null}
       </div>
 
       <div className="flex flex-wrap items-center gap-2 border-t border-divider bg-subtle/55 px-5 py-3">
@@ -205,6 +212,7 @@ function DiagnosticsPanel(props: {
   readonly onLoad: () => void
 }) {
   const names = new Map((props.installations ?? []).map(installation => [installation.installationId, installationName(installation)]))
+  const sourceLabels: Record<string, string> = { agent: "主对话 Agent", host: "主窗口", subapp: "其他 SubApp", ui: "本应用界面", service: "Service 后台" }
 
   return (
     <section className="rounded-2xl border border-divider bg-surface p-5">
@@ -229,7 +237,8 @@ function DiagnosticsPanel(props: {
                 <span className="min-w-0 flex-1 truncate text-[11px] font-medium">{names.get(event.installationId) ?? event.installationId}</span>
                 <span className="shrink-0 text-[10px] text-tertiary">{formatTime(event.at)}</span>
               </div>
-              <p className="mt-1 text-[10px] text-secondary">{event.operation ?? event.state ?? "事件"}{event.outcome ? ` · ${event.outcome}` : ""}{event.code ? ` · ${event.code}` : ""}</p>
+              <p className="mt-1 text-[10px] text-secondary">{event.operation ?? event.state ?? "事件"}{event.source === undefined ? "" : ` · 来源：${sourceLabels[event.source] ?? event.source}`}{event.outcome ? ` · ${event.outcome}` : ""}{event.code ? ` · ${event.code}` : ""}</p>
+              {event.requestId === undefined ? null : <p className="mt-1 break-all font-mono text-[10px] text-tertiary">{event.method} · {event.requestId}</p>}
               {event.usage === undefined ? null : <p className="mt-1 text-[10px] text-tertiary">AI {event.usage.aiTokens} tokens · 网络 {event.usage.networkBytes} B · Blob {event.usage.blobBytes} B</p>}
             </li>
           ))}
@@ -240,6 +249,10 @@ function DiagnosticsPanel(props: {
 }
 
 export function SubappWorkshop(props: {
+  readonly preparingWeeklyReport: boolean
+  readonly onPrepareWeeklyReport: () => void
+  readonly preparingKnowledgeBase: boolean
+  readonly onPrepareKnowledgeBase: () => void
   readonly installations: readonly SubappInstallation[] | undefined
   readonly jobs: readonly SubappJobSummary[] | undefined
   readonly clearingJobsId: string | undefined
@@ -264,6 +277,16 @@ export function SubappWorkshop(props: {
   const installationCount = props.installations?.length ?? 0
   const readyCount = installations.filter(installation => installation.state === "ready").length
   const attentionCount = installations.filter(installation => installation.state === "failed" || installation.recovery !== undefined).length
+  const weeklyReports = installations.filter(installation => installation.packageId === weeklyReport.packageId)
+  const knowledgeBases = installations.filter(installation => installation.packageId === knowledgeBase.packageId)
+  const canInstallWeeklyReport = props.installations !== undefined && weeklyReports.length === 0
+  const canUpdateWeeklyReport = weeklyReports.some(installation => (installation.state === "ready" || installation.state === "disabled")
+    && installation.recovery === undefined)
+    && weeklyReports.every(installation => installation.packageVersion.localeCompare(weeklyReport.packageVersion, "en", { numeric: true }) < 0)
+  const canInstallKnowledgeBase = props.installations !== undefined && knowledgeBases.length === 0
+  const canUpdateKnowledgeBase = knowledgeBases.some(installation => (installation.state === "ready" || installation.state === "disabled")
+    && installation.recovery === undefined)
+    && knowledgeBases.every(installation => installation.packageVersion.localeCompare(knowledgeBase.packageVersion, "en", { numeric: true }) < 0)
 
   return (
     <>
@@ -308,6 +331,18 @@ export function SubappWorkshop(props: {
                   <Icon name="plus" className="size-3.5" />
                   创建应用
                 </Button>
+                {canInstallWeeklyReport || canUpdateWeeklyReport ? (
+                  <Button className="w-full" loading={props.preparingWeeklyReport} onClick={props.onPrepareWeeklyReport}>
+                    <Icon name="file" className="size-3.5" />
+                    {props.preparingWeeklyReport ? "准备研发周报…" : canUpdateWeeklyReport ? "更新研发周报" : "安装研发周报"}
+                  </Button>
+                ) : null}
+                {canInstallKnowledgeBase || canUpdateKnowledgeBase ? (
+                  <Button className="w-full" loading={props.preparingKnowledgeBase} onClick={props.onPrepareKnowledgeBase}>
+                    <Icon name="knowledge" className="size-3.5" />
+                    {props.preparingKnowledgeBase ? "准备知识库…" : canUpdateKnowledgeBase ? "更新知识库" : "安装知识库"}
+                  </Button>
+                ) : null}
                 <div className="grid grid-cols-3 rounded-2xl border border-divider bg-surface/80 px-5 py-4">
                   <Stat label="已安装" value={installationCount} />
                   <Stat label="当前可用" value={readyCount} />
@@ -349,6 +384,7 @@ export function SubappWorkshop(props: {
                   <InstallationCard
                     key={installation.installationId}
                     installation={installation}
+                    catalog={installations}
                     clearing={props.clearingJobsId === installation.installationId}
                     onOpen={() => props.onOpenInstallation(installation)}
                     onToggle={() => props.onToggleInstallation(installation)}

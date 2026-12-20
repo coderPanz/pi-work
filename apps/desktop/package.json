@@ -25,6 +25,7 @@
     "@pi/ext-web": "workspace:*",
     "@pi/shared-docs": "workspace:*",
     "@pi/shared-types": "workspace:*",
+    "@tiptap/core": "3.35.2",
     "@tiptap/extension-image": "3.35.2",
     "@tiptap/extension-placeholder": "3.35.2",
     "@tiptap/extension-table": "3.35.2",
