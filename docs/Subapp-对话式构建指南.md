@@ -218,6 +218,7 @@ Host 会执行隔离构建并创建 candidate，返回结构化候选信息或�
 
 - Agent 不能直接安装、授权或启动 Subapp；
 - Subapp 只能请求 manifest 声明的 capability，用户在确认页决定最终 grant；
+- Service 方法声明 `allowedCallers: ["agent"]` 后，主对话 Agent 可在「应用工坊 → 应用互联」获得授权；宿主会以 `app.<packageId>.<安装指纹>.<方法名>` 生成稳定工具名。写方法（`effect: "write"`，需声明属于 `recordModels` 的 `writeCollection`）每次执行都会向用户逐次确认输入，撤权或停用后旧工具立即失效。输入输出 Schema 仍使用与其他方法相同的受限 JSON Schema 子集；
 - 生产包还需要 Host 信任的 Ed25519 发布者签名；
 - 不能从 `subapps/` 以外的路径构建安装候选。
 

@@ -18,7 +18,7 @@
 | 帧协议与副本同步（`FrameHub` → `ViewFrame` / `ViewSnapshot`） | ✅ CLI 与桌面均已接入 |
 | 契约（IPC / 推送 / 错误码 / `app.*` 文档） | ✅ 代码里，见 `packages/shared-types`、`packages/shared-docs` |
 | 工具（读 / 列目录 / 检索 / 写 / 改 / bash + 三档审批） | ✅ `coding` 扩展：`read` `list_dir` `grep` `glob` `write` `edit` `bash`，CLI 与桌面均可审批 |
-| 本地知识库 | ✅ 主对话可导入文本并整理 Wiki；侧栏可创建和编辑 Markdown 文档、浏览搜索资料及追溯来源 |
+| 本地知识库 | ✅ 主对话可导入文本并整理 Wiki；知识库 SubApp 可通过应用工坊安装、更新和卸载，管理 Markdown 文档、资料与来源 |
 | 网页搜索 | ✅ 桌面主对话可使用 `web_search` 查询互联网并返回来源 |
 | 桌面接线（Harness / IPC / 帧推送 / 审批） | ✅ root 会话已跑通真实模型与工具审批 |
 | 聊天界面（消息、工具卡、审批、排队、流式、Markdown） | ✅ Apple 风格浅色工作区；代码块用 Shiki 高亮（带语言标签与复制）；状态刷新与体验细节待补 |
@@ -174,11 +174,11 @@ PATH 会在系统目录后补常见安装位置（Homebrew、`~/.local/bin`、nv
 
 先按本机 CLI 的方式安装和配置应用（参见 `yach-cli config init --help`）；使用个人身份需另运行 `yach-cli login`。在 WorkPi「设置」的「知音楼连接」中选择个人或应用身份并开启。界面显示找到个人登录记录并不代表身份仍有效或拥有资料权限，实际查询时才会验证。应用身份的访问范围取决于知音楼配置；日程能力是否可用也取决于身份和权限。
 
-例如发送「在知音楼搜索项目交付规范，总结相关文档并标注来源」或「查询我今天的知音楼日程」。工具调用显示在聊天执行过程中；模型按需决定是否调用，查询内容会发送给当前模型并存入会话。CLI 管理凭证，WorkPi 不展示或保存 CLI 返回的凭证。搜索仅返回首页最多 10 条；过长的响应按字符分段，每次读取下一段会重新查询，若源数据变化可能产生不一致。单次返回超过 2 MiB 会失败。遇到错误请检查 CLI 安装、登录、授权和网络。关闭连接或切换身份会取消正在进行的查询。此版本不提供写入、发送消息或自动导入知识库。
+例如发送「在知音楼搜索项目交付规范，总结相关文档并标注来源」或「查询我今天的知音楼日程」。工具调用显示在聊天执行过程中；模型按需决定是否调用，查询内容会发送给当前模型并存入会话。CLI 管理凭证，WorkPi 不展示或保存 CLI 返回的凭证。搜索仅返回首页最多 10 条；过长的响应按字符分段，每次读取下一段会重新查询，若源数据变化可能产生不一致。单次返回超过 2 MiB 会失败。遇到错误请检查 CLI 安装、登录、授权和网络。关闭连接或切换身份会取消正在进行的查询。
 
 ## 本地知识库
 
-通过侧栏「知识库」可创建、编辑、阅读、复制、移动、删除和搜索 Markdown 文档；可创建单层文件夹，导入 UTF-8 的 Markdown、HTML 或文本文件（单文件不超过 128 KiB）。HTML 导入时转换为 Markdown，复杂样式、脚本和图片资源不会导入；知识库不保存 HTML 源文件，本地原文件不变。用户文档默认使用 Tiptap 可视化编辑并保存为 Markdown；如果原文包含暂时无法无损转换的语法，则保留原文编辑，避免保存时丢失内容。编辑文档时可粘贴 PNG、JPEG、GIF 或 WebP 图片，单张不超过 5 MiB，一次最多 4 张、合计不超过 10 MiB；拖动图片右下角可调整宽度，点击图片可预览原图。图片保存在知识库的 `assets/` 目录中，宽度记录在图片引用中；删除文档目前不会自动删除图片附件。也可浏览、搜索和阅读已导入的资料及 Wiki；在主对话中可以要求 Agent 导入工作区中的 UTF-8 文本（单文件不超过 1 MiB）、整理为 Wiki，再按关键词查询。原文按内容 hash 保留版本；Wiki 引用来源及版本，更新资料需重新导入，引用旧版本的页面会标记过期。Wiki 内容由模型生成，回答时仍应核对原文。中文短词使用子串检索；查询有扫描与返回数量上限，结果会注明是否截断。
+通过应用工坊安装的「知识库」子应用，可在侧栏「子应用」列表中打开，并创建、编辑、阅读、复制、移动、删除和搜索 Markdown 文档；也可像其他子应用一样卸载。卸载不会删除知识文档、Wiki、来源快照或图片，也不会影响 Agent 的知识检索；之后可从应用工坊重新安装。可创建单层文件夹，导入 UTF-8 的 Markdown、HTML 或文本文件（单文件不超过 128 KiB）。HTML 导入时转换为 Markdown，复杂样式、脚本和图片资源不会导入；知识库不保存 HTML 源文件，本地原文件不变。用户文档默认使用 Tiptap 可视化编辑并保存为 Markdown；如果原文包含暂时无法无损转换的语法，则保留原文编辑，避免保存时丢失内容。编辑文档时可粘贴 PNG、JPEG、GIF 或 WebP 图片，单张不超过 5 MiB，一次最多 4 张、合计不超过 10 MiB；拖动图片右下角可调整宽度，点击图片可预览原图。图片保存在知识库的 `assets/` 目录中，宽度记录在图片引用中；删除文档目前不会自动删除图片附件。也可浏览、搜索和阅读已导入的资料及 Wiki；在主对话中可以要求 Agent 导入工作区中的 UTF-8 文本（单文件不超过 1 MiB）、整理为 Wiki，再按关键词查询。原文按内容 hash 保留版本；Wiki 引用来源及版本，更新资料需重新导入，引用旧版本的页面会标记过期。Wiki 内容由模型生成，回答时仍应核对原文。中文短词使用子串检索；查询有扫描与返回数量上限，结果会注明是否截断。
 
 例如，把文件放在工作区后发送「把 `notes/design.md` 导入知识库，整理成 Wiki 并标明来源」，再问「知识库里关于设计的内容是什么」。内存模式不启用知识库。移除资料只隐藏当前版本并使引用过期，历史快照和相关 Wiki 仍会保留，Wiki 仍可能被检索到；这不是物理擦除。
 
@@ -200,7 +200,35 @@ PATH 会在系统目录后补常见安装位置（Homebrew、`~/.local/bin`、nv
 
 子应用源码通常位于 `<root>/workspace/subapps/`；仓库里的 `subapps/` 是示例，不会自动覆盖工作区中的应用。安装记录和不可变安装包分别位于 `<root>/subapps/installations/` 与 `packages/`。
 
+从侧栏卸载会删除安装实例；若关联的工作区源码目录存在，会移入系统废纸篓。新安装会记录源码路径；内置包明确记录为没有工作区源码。旧安装只有在工作区中存在唯一且 `packageId` 匹配的源码目录时才会清理。不可变安装包保留在 `<root>/subapps/packages/`，以支持其他安装实例引用。
+
+在应用工坊选择「安装研发周报」或「更新研发周报」并确认授权。周报按本机时区计算周一至周日，将编辑进度保留在此设备。附件通过文件链接添加。开启「设置 → 知音楼连接」的个人身份后，可用「保存草稿」更新知音楼当周的 OKR 周报草稿。
+
+Agent 可用 `find_subapp_capabilities` 查找宿主提供的共享模块和类型声明。`subapps/weekly-report/` 与 `subapps/knowledge-base/` 均声明并按需加载宿主提供的 Tiptap 编辑器（`editor.rich-text@1.1.0`，含标题 1–3、任务列表、表格、代码块、图片和 Markdown 往返）；知识库 UI 的数据访问也经其显式授权的 SubApp SDK 完成。
+
+主对话 Agent 可在「应用工坊 → 应用互联」中被授权调用 SubApp 公开方法。勾选「授权 Agent」后，方法会以 `app.<packageId>.<安装指纹>.<方法名>` 的稳定工具名出现在主对话工具列表；写方法每次执行都会弹出确认并显示写入集合，撤权或应用停用后旧工具立即失效。应用工坊的运行与审计面板会显示每次调用的来源（主窗口、其他 SubApp 或主对话 Agent）与请求编号。
+
 `subapps/task-board/` 展示了 UI 调用 Service 并使用托管 records 保存数据：在 manifest 中声明方法、输入输出 Schema 和所需能力，UI 使用 `piSubapp.service.call` 调用，Service 使用 `piSubapp.service.handle` 注册。每次调用使用独立 Service 环境，跨调用状态应保存在获授权的存储中。调用可用 `timeoutMs` 或 `AbortSignal` 取消；失败时可读取错误的 `code`。
+
+任务清单的 `query_tasks` 向主窗口和获授权的本地 SubApp 公开。可在「应用工坊 → 任务清单 → 应用互联」授权主窗口，输入 `{}` 查看分页结果。同一个面板也可按方法授权或撤销声明过该方法的调用方。授权绑定双方安装实例、当前包和方法，任一方升级后需重新授权。v5 本地应用首次打开时才创建 UI，公开方法在独立会话中执行，只能通过 SDK 读取声明过的本应用托管存储。
+
+调用方使用 v5 并声明 `"interop": { "requests": [{ "packageId": "task-board", "method": "query_tasks", "apiVersion": 1 }] }`。本地 UI 通过 `piSubapp.supports("app.rpc")` 检查宿主支持，用 `await piSubapp.rpc.list()` 获取已授权目标，并将选中的 `installationId`、`packageHash`、`method`、`apiVersion` 与 `input` 传入 `rpc.call`。可指定 `timeoutMs` 或传入第二个参数 `{ signal }` 取消等待中的调用。
+
+公开声明设置 `exposure.execution: "job"` 时，`rpc.call` 返回 `jobId`，任务可脱离调用页面运行。原授权调用方可用 `rpc.getJob(jobId)` 读取状态与结果，或用 `rpc.cancelJob(jobId)` 取消。后台派发与恢复均重检授权，暂停应用或撤权会取消受影响的排队与运行任务。主窗口提交的后台请求可在同一方法面板查询和取消。
+
+任务清单 `1.14.0` 在 `interop.resources` 中发布 `tasks` v1。在「应用互联」选择 `tasks · data.query` 后，可授权主窗口并输入 `{"input":{"label":"研发"},"fields":["id","title"]}`。下一页将返回的 `nextCursor` 放在下一次请求的 `cursor` 中，沿用筛选和字段。游标仅在原授权与宿主会话内有效。单条读取使用 `tasks · data.get`，输入 `{"input":{"id":"任务 ID"}}`。
+
+SubApp 用 `interop.requests` 声明 `packageId`、`resource`、`apiVersion`、`operation` 和读操作的 `fields`，通过 `piSubapp.supports("app.data")` 检查宿主支持。获授权后从 `piSubapp.data.list()` 选择目标实例，再调用 `data.query`、`data.get` 或 `data.write`。传入目标的 `installationId`、`packageHash`、`resource`、`apiVersion` 和 `input`，读操作可选取授权字段的子集。主窗口使用 `window.pi.subapps.data`。每项数据操作独立授权，宿主校验输入输出、投影字段并记录请求编号与结果码。
+
+研发周报 `1.2.0` 的 `weekly_drafts · data.write` 接收周一日期 `weekStart`、由调用方生成的 UUID `draftId` 和六个纯文本 `sections`。用同一 ID 重试相同内容会返回原回执，改用同一 ID 提交不同内容会得到 `conflict`。通过同资源的 `data.get` 或周报页的「本机托管草稿」可读取当周最近一版。周报仍在原编辑区自动保存编辑稿，知音楼提交仍由「保存草稿」按钮触发。
+
+v5 本地应用可在 `interop.events` 中声明 `publishes` 和 `subscriptions`。发布声明包含事件名、`apiVersion` 和 `payloadSchema`，订阅声明指向发布方的 `packageId` 并可选后台 `background: { handler, collection }`。发布授权、主窗口订阅授权和每个 SubApp 订阅授权分别保存在安装记录中，在「应用工坊 → 应用互联」中逐项确认。`piSubapp.events.publish(name, payload, { apiVersion })` 仅允许发布已声明且 payload 符合 Schema 的事件，单条消息限 64 KiB。`piSubapp.events.list()` 返回当前已获准订阅的来源，`piSubapp.events.subscribe(source, handler)` 返回退订函数。
+
+在线订阅只存在于当前可见页面。SubApp 页面隐藏、刷新、导航、销毁或 Runtime 停止时，宿主清理其在线订阅并拒绝隐藏页面的新订阅。主窗口通过 `window.pi.subapps.listEventSources()` 和 `window.pi.subapps.subscribeEvent(source, listener)` 订阅，主窗口导航或销毁时同样释放。主窗口订阅没有后台持久化，未打开主窗口时不会补投。
+
+订阅声明包含 `background` 时，发布成功会为发布时已经 ready 且已授权的后台订阅方登记 outbox，再由现有 Job 调度器投递到订阅方 Service 的 handler。投递采用至少一次语义，失败默认有限重试两次尝试，handler 应以 `eventId` 幂等，例如任务清单在 `draft_events` 中以 `eventId` 作为记录键并用条件写入避免重复。订阅方暂停、启动失败或尚未恢复时不会在发布时入队。撤权、停用、升级、Service 崩溃或宿主重启时，未完成投递按授权 ID、安装 epoch 与包身份重新校验，失效投递被取消或清理。重新授权产生新的 grant ID，不会复活旧投递。正常宿主重启会保留并恢复仍然有效的 pending outbox。
+
+Service 可通过 `piSubapp.events.transactionRecords(actions, topic, payload, conditions, options)` 在同一存储事务中写入 records 并登记事件。`whenAuthorized: true` 表示尚无发布授权时仅提交 records 并返回 `{ ok: true }`，不产生事件，授权后再写入时会同时登记事件。条件冲突时不写 records，也不登记事件。研发周报 `1.2.0` 在 `save_draft` 中发布 `managed_draft_saved` v1，任务清单 `1.14.0` 后台订阅该事件并写入 `draft_events`，同时在页面可见时在线订阅以展示最近事件。
 
 Service 获得 `ai.run` 授权后可以调用独立 AI 会话；非 `analysis` profile 可在获得 `workspace.read` 授权时使用 `read_workspace`，`coding-networked` 和 `automation` 可在获得 `network.fetch` 的 host 与 GET 授权时使用 `fetch_network`。工具输出最多 64 KiB，网络不自动跟随重定向；经 UI–Service RPC 调用时，方法还须声明相关能力。读取的内容会进入会话和模型上下文，会话历史不会随撤权自动删除。
 
@@ -216,7 +244,7 @@ Service 获得 `ai.run` 授权后可以调用独立 AI 会话；非 `analysis` p
 
 任务清单示例支持为任务添加最多 5 个标签，并按标签筛选、每页显示 10 条。Service 原子维护任务与标签关系；支持事务事件的宿主在新增、编辑和删除时同时登记统计任务，条件冲突不会产生事件，旧宿主仅保存数据。编辑和删除需要 `storage.records` 和 `jobs.manage` 授权；事件队列满时变更也会失败。界面会跟踪最新统计任务，包括尚未投递的短暂等待，并可手动刷新状态；超过两分钟仍未找到任务时停止自动等待。筛选按标签精确匹配，结果按记录键分页。示例的 v3 模型还要求标签记录引用存在的任务键；本轮新增行为尚未验收。
 
-示例使用 `formatVersion: 3`：界面可以读取获授权的存储，但 KV、records 和 Blob 写入或删除只能由 Service 发起；后台任务和 Service 方法仍按各自授权执行。v3 在 v2 的写入边界上增加模型和事件声明；旧 Host 会拒绝不认识的格式。旧的 `formatVersion: 1` 保留界面写入行为，从 v2 或 v3 升级为 v1 必须重新确认。
+示例使用 `formatVersion: 5`。界面可以读取获授权的存储，KV、records 和 Blob 写入或删除只能由 Service 发起。v3 增加模型和事件声明，v5 支持声明宿主只读方法。旧 Host 会拒绝不认识的格式。`formatVersion: 1` 保留界面写入行为，从较新格式升级为 v1 必须重新确认。
 
 v3 应用可声明 `recordModels`、`storageSchemaVersion` 和 `storage.records`：每个模型包含集合名、受支持的 JSON Schema、可选的记录键字段 `keyField`、标量字段 `indexes` 和引用 `references`（引用字段指向目标集合的记录键）。Host 启动前检查已有数据，在单次写入或整批 records 事务提交前检查模型和引用；未声明的集合不受模型约束。删除被引用的记录需要在同一批中删除引用。索引字段限小写字母、数字和下划线，查询支持使用对应的标量条件。
 

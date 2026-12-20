@@ -5,7 +5,7 @@ import type { SubappInstallation } from "@pi/shared-types"
 import { ActionMenu, ActionMenuItem } from "./ActionMenu.tsx"
 import { Icon } from "./Icon.tsx"
 
-/** 子应用的二级菜单；需要修复的应用保留可见状态。 */
+/** 子应用二级菜单；这里只展示主进程返回的安装实例。 */
 export function SubappSidebarMenu(props: {
   readonly installations: readonly SubappInstallation[] | undefined
   readonly activeId: string | undefined
@@ -30,7 +30,7 @@ export function SubappSidebarMenu(props: {
   }
 
   return (
-    <div className="pi-subapp-tree" role="tree" aria-label="已安装子应用">
+    <div className="pi-subapp-tree" role="tree" aria-label="子应用">
       {props.installations === undefined ? (
         <p className="px-2.5 py-1.5 text-[11px] text-tertiary">正在读取应用…</p>
       ) : props.installations.length === 0 ? (
@@ -101,7 +101,7 @@ export function SubappSidebarMenu(props: {
                   <ActionMenuItem icon="close" label="关闭" hint="关闭子应用窗口" onClick={() => { closeMenu(); props.onCloseApp(installation.installationId) }} />
                 </> : null}
                 <ActionMenuItem icon="pencil" label="重命名" hint="更改侧栏显示的名称" onClick={() => { closeMenu(); renameCancelled.current = false; setRenamingId(installation.installationId) }} />
-                <ActionMenuItem icon="trash" label="卸载" hint="卸载子应用" danger disabled={props.uninstallingId !== undefined} onClick={() => { closeMenu(); props.onUninstallApp(installation.installationId) }} />
+                <ActionMenuItem icon="trash" label="卸载" hint="删除安装实例；可识别的工作区源码移入废纸篓" danger disabled={props.uninstallingId !== undefined} onClick={() => { closeMenu(); props.onUninstallApp(installation.installationId) }} />
               </ActionMenu>
             ) : null}
             </>}

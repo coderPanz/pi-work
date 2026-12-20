@@ -3,6 +3,7 @@
  */
 import path from "node:path"
 import { clipboard, shell } from "electron"
+import type { SubappWeeklyDraft } from "@pi/shared-types"
 
 import type { Context } from "@earendil-works/chord"
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context"
@@ -37,6 +38,7 @@ import type { HostInfo, PushMap, PushChannel, ViewFrame } from "@pi/shared-types
 
 import { createSafeStorageSecret } from "./secret-store.ts"
 import { KnowledgeOrganizer } from "./knowledge-organizer.ts"
+import { createSubappKnowledgeGateway, type SubappKnowledgeGateway } from "./subapps/knowledge-gateway.ts"
 import { createYachExtension, YachConnector } from "./yach-connector.ts"
 
 // 桌面端运行时配置
@@ -90,6 +92,7 @@ export class DesktopRuntime {
   /** 只读模型网关 resolver；Subapp 仅复用 provider 配置，不复用主 Harness。 */
   readonly subappModels: () => Models
   readonly subappDefaultModel: () => { provider: string; modelId: string } | undefined
+  readonly subappKnowledge: SubappKnowledgeGateway | undefined
   readonly #publish: DesktopRuntimeOptions["publish"] // 推送出口： 用于运行时想把某个状态告诉界面时
   readonly #stopSink: () => void // 停止帧 sink ：用于停止向接受者推送会话帧
   #closing: Promise<void> | undefined // 应用退出，持续关闭
@@ -113,6 +116,7 @@ export class DesktopRuntime {
     registry: ReturnType<typeof createPiRegistry>
     subappModels: () => Models
     subappDefaultModel: () => { provider: string; modelId: string } | undefined
+    subappKnowledge: SubappKnowledgeGateway | undefined
     organizer: KnowledgeOrganizer | undefined
     yach: YachConnector
   }) {
@@ -125,6 +129,7 @@ export class DesktopRuntime {
     this.registry = input.registry
     this.subappModels = input.subappModels
     this.subappDefaultModel = input.subappDefaultModel
+    this.subappKnowledge = input.subappKnowledge
     this.#organizer = input.organizer
     this.#yach = input.yach
     this.#publish = input.options.publish
@@ -226,6 +231,9 @@ export class DesktopRuntime {
     const organizer = knowledge === undefined ? undefined : new KnowledgeOrganizer(path.join(paths.root, "knowledge"), knowledge, resolveModels, () => modelRef.current?.snapshot()?.modelId, log)
     organizerRef.current = organizer
     if (organizer !== undefined) await organizer.start()
+    const subappKnowledge = knowledge === undefined || organizer === undefined
+      ? undefined
+      : createSubappKnowledgeGateway(knowledge, organizer, log)
 
     // 创建会话管理器： 用于管理会话状态
     const manager = await SessionManager.open({
@@ -302,51 +310,6 @@ export class DesktopRuntime {
       restart: options.restart,
       models: modelRef.current,
       workspace: paths.workspace,
-      ...(knowledge === undefined ? {} : { knowledge: {
-        organizerList: () => organizer!.list(),
-        organizerEnable: enabled => organizer!.setEnabled(enabled),
-        organizerOnDemand: enabled => organizer!.setOnDemand(enabled),
-        organizerConfigure: (modelId, dailyTokenLimit) => organizer!.configure(modelId, dailyTokenLimit),
-        organizerEnqueue: id => organizer!.enqueue(id),
-        organizerApply: id => organizer!.apply(id),
-        organizerDismiss: id => organizer!.dismiss(id),
-        saveImage: image => knowledge.saveImage(image),
-        readImage: imagePath => knowledge.readImage(imagePath),
-        list: (offset: number) => knowledge.list(offset),
-        cards: (offset: number) => knowledge.cards(offset),
-        search: (query: string) => knowledge.search(query),
-        saveDocument: async input => {
-          const doc = await knowledge.saveDocument(input)
-          await organizer!.documentSaved(doc.id).catch(error => log("knowledge enqueue failed", { error: String(error) }))
-          return { kind: "document", ...doc, stale: false, citations: [] }
-        },
-        deleteDocument: async (id, revision) => {
-          await knowledge.deleteDocument(id, revision)
-          await organizer!.documentDeleted(id).catch(error => log("knowledge cleanup failed", { error: String(error) }))
-        },
-        folders: async () => ({ folders: await knowledge.folders() }),
-        createFolder: name => knowledge.createFolder(name),
-        read: async (kind: "source" | "wiki" | "document", id: string, hash?: string) => {
-          if (kind === "source") {
-            const { source, content, hash: version } = await knowledge.readSource(id, hash)
-            return { kind, id, title: source.title, content, sourcePath: source.path, hash: version, updatedAt: source.updatedAt, stale: source.removed || source.hash !== version, citations: [] }
-          }
-          if (kind === "document") {
-            const [document, links] = await Promise.all([knowledge.document(id), knowledge.related("document", id)])
-            return { kind, ...document, stale: false, citations: [], related: links.related, relatedTruncated: links.truncated }
-          }
-          const page = await knowledge.page(id)
-          const citations = await Promise.all(page.citations.map(async citation => {
-            try { const source = await knowledge.source(citation.sourceId); return { ...citation, title: source.title, path: source.path } }
-            catch (error) {
-              if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error
-              return { ...citation, title: "来源已缺失", path: "" }
-            }
-          }))
-          const links = await knowledge.related("wiki", id)
-          return { kind, id, title: page.title, content: page.content, updatedAt: page.updatedAt, stale: await knowledge.isStale(page.citations), citations, related: links.related, relatedTruncated: links.truncated }
-        },
-      } }),
       copyText: text => clipboard.writeText(text),
       openFile: async target => {
         // 空字符串表示成功；返回错误信息时抛出去，让界面看到原因。
@@ -375,6 +338,7 @@ export class DesktopRuntime {
       stopSink,
       manager,
       registry,
+      subappKnowledge,
       organizer,
       yach,
       subappModels: resolveModels,
@@ -389,6 +353,10 @@ export class DesktopRuntime {
   close(context: Context = BACKGROUND_CONTEXT): Promise<void> {
     this.#closing ??= this.#close(context)
     return this.#closing
+  }
+
+  async saveSubappWeeklyDraft(draft: SubappWeeklyDraft, signal?: AbortSignal): Promise<void> {
+    await this.#yach.saveWeeklyDraft(draft, signal)
   }
 
   // 关闭运行时

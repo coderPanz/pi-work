@@ -11,11 +11,11 @@ import { fileURLToPath } from "node:url"
  * - `BrowserWindow`：创建渲染进程和 electron 窗口
  * - `IpcMainInvokeEvent`：ipc 调用事件的工具和类型
  */
-import { app, BrowserWindow, dialog, ipcMain, type IpcMainInvokeEvent } from "electron"
+import { app, BrowserWindow, dialog, type IpcMainInvokeEvent } from "electron"
 // 推送通信（通信的一种）
 import type { PushChannel, PushMap } from "@pi/shared-types"
 
-/** 把命令通道绑到 `ipcMain`：发送方校验 + 通道白名单  */
+/** 主窗口命令通道：发送方校验 + 通道白名单 */
 import { registerIpc } from "./ipc.ts"
 /** 纯 Node 的运行时装配（存储 → Harness → 会话/帧/审批/路由）； */
 import { DesktopRuntime } from "./runtime.ts"
@@ -58,17 +58,6 @@ if (!gotLock) {
   let hostOverlay: HostOverlayController | undefined
   //  停流程：「停推送 → 结算审批 → 停帧 → 关 Harness」
   let stopping: Promise<void> | undefined
-  let knowledgeDirty = false
-  ipcMain.on("pi:knowledge:dirty", (event, dirty: unknown) => {
-    if (mainWindow !== undefined && !mainWindow.isDestroyed() && event.sender.id === mainWindow.webContents.id && typeof dirty === "boolean") knowledgeDirty = dirty
-  })
-  const confirmDiscard = (): boolean => {
-    if (!knowledgeDirty || mainWindow === undefined || mainWindow.isDestroyed()) return true
-    const choice = dialog.showMessageBoxSync(mainWindow, { type: "warning", title: "未保存的文档", message: "文档修改尚未保存", detail: "离开后未保存的修改将丢失。", buttons: ["取消", "放弃修改"], defaultId: 0, cancelId: 0, noLink: true })
-    if (choice !== 1) return false
-    knowledgeDirty = false
-    return true
-  }
 
   // 聚焦已有的窗口
   const focusExisting = (): void => {
@@ -157,10 +146,6 @@ if (!gotLock) {
         console.error("[main] 渲染进程加载失败", { code, description, url })
       },
     )
-    created.webContents.on("will-prevent-unload", event => {
-      if (confirmDiscard()) event.preventDefault()
-    })
-
     created.webContents.on("render-process-gone", (_event, details) => {
       console.error("[main] 渲染进程退出", details)
     })
@@ -245,6 +230,8 @@ if (!gotLock) {
         subappPlatform = await SubappPlatform.open({
           dataRoot: activeRuntime.info.dataDir,
           host: activeWindow,
+          saveWeeklyDraft: (draft, signal) => activeRuntime.saveSubappWeeklyDraft(draft, signal),
+          ...(activeRuntime.subappKnowledge === undefined ? {} : { knowledge: activeRuntime.subappKnowledge }),
           closeSubappBrowser: installationId => browserController?.closeForInstallation(installationId),
           preload: path.join(mainDir, "../preload/subapp.cjs"),
           buildWorker: path.join(mainDir, "../build/subapp-build-worker.mjs"),
@@ -276,7 +263,7 @@ if (!gotLock) {
           },
         }))
         // 先注册全部 handler，再恢复运行时；页面不会赶在 handler 注册完成前发请求。
-        unregisterSubappIpc = registerSubappInstallIpc({ platform: subappPlatform, isTrustedSender })
+        unregisterSubappIpc = registerSubappInstallIpc({ platform: subappPlatform, isTrustedSender, hostDocumentUrl: devServerUrl ?? rendererFileUrl(path.join(mainDir, "../renderer/index.html")) })
         await subappPlatform.restore()
       })
     })
@@ -300,7 +287,6 @@ if (!gotLock) {
   app.on("before-quit", event => {
     if (stopping !== undefined) return
     event.preventDefault()
-    if (!confirmDiscard()) return
     void shutdown()
       .catch((error: unknown) => console.error("[main] 收尾失败", error))
       .finally(() => app.quit())

@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>知识库</title>
+  <link rel="stylesheet" href="./app.css">
+  <script type="module" src="./app.js"></script>
+</head>
+<body>
+  <main id="knowledge-base" class="kb-shell">
+    <aside class="kb-sidebar" aria-label="知识库导航">
+      <header class="kb-brand">
+        <span class="kb-brand-mark" aria-hidden="true">知</span>
+        <div class="kb-brand-copy"><strong>知识库</strong><span>本机资料与知识</span></div>
+        <button id="refresh" class="kb-icon-button" type="button" aria-label="刷新知识库" title="刷新知识库">↻</button>
+      </header>
+      <div class="kb-primary-actions">
+        <button id="new-document" class="kb-primary-button" type="button"><span aria-hidden="true">＋</span> 新建文档</button>
+        <button id="import-document" class="kb-secondary-button" type="button"><span aria-hidden="true">↑</span> 导入文件</button>
+      </div>
+      <label class="kb-search">
+        <span aria-hidden="true">⌕</span>
+        <input id="search" type="search" maxlength="200" placeholder="搜索文档和知识…" aria-label="搜索知识库">
+        <kbd>⌘ K</kbd>
+      </label>
+      <nav id="knowledge-tree" class="kb-tree" aria-label="资料列表" aria-busy="true"></nav>
+      <footer class="kb-sidebar-footer">
+        <button id="new-folder" type="button"><span aria-hidden="true">＋</span> 新建文件夹</button>
+        <button id="cards" type="button"><span aria-hidden="true">▤</span> 知识卡片</button>
+        <button id="organizer" type="button"><span aria-hidden="true">✦</span> 知识整理</button>
+        <span id="sidebar-status" role="status" aria-live="polite">正在加载本地资料…</span>
+      </footer>
+      <input id="import-file" type="file" accept=".md,.markdown,.txt,.html,.htm,text/plain,text/markdown,text/html" hidden>
+      <input id="image-file" type="file" accept="image/png,image/jpeg,image/gif,image/webp" hidden>
+    </aside>
+    <section class="kb-main" aria-label="知识工作区">
+      <header class="kb-header">
+        <div id="breadcrumb" class="kb-breadcrumb">知识工作区</div>
+        <div class="kb-header-right">
+          <span id="page-status" class="kb-status" role="status" aria-live="polite">就绪</span>
+          <div id="page-actions" class="kb-page-actions"></div>
+        </div>
+      </header>
+      <section id="page-content" class="kb-content" tabindex="-1"></section>
+    </section>
+  </main>
+</body>
+</html>

@@ -13,23 +13,6 @@ import type { DesktopRuntime } from "./runtime.ts"
 const CHANNEL_LIST = [
   "yach.status",
   "yach.configure",
-  "knowledge.organizer.list",
-  "knowledge.organizer.enable",
-  "knowledge.organizer.onDemand",
-  "knowledge.organizer.configure",
-  "knowledge.organizer.enqueue",
-  "knowledge.organizer.apply",
-  "knowledge.organizer.dismiss",
-  "knowledge.saveImage",
-  "knowledge.readImage",
-  "knowledge.list",
-  "knowledge.cards",
-  "knowledge.search",
-  "knowledge.read",
-  "knowledge.saveDocument",
-  "knowledge.deleteDocument",
-  "knowledge.folders",
-  "knowledge.createFolder",
   "app.info", // 应用与环境信息；
   "app.status", // 宿主状态
   "app.restart", // 宿主失效后重启应用
@@ -66,7 +49,7 @@ type MissingChannel = Exclude<IpcChannel, (typeof CHANNEL_LIST)[number]>
 const _allChannelsListed: MissingChannel extends never ? true : MissingChannel = true
 const CHANNELS: ReadonlySet<string> = new Set(CHANNEL_LIST)
 
-/** 原生 Host 覆盖层只承载设置弹窗；即使 preload 泄露也不能调用会话、文件或知识库能力。 */
+/** 原生 Host 覆盖层只承载设置弹窗；即使 preload 泄露也不能调用会话或文件能力。 */
 const HOST_OVERLAY_CHANNELS: ReadonlySet<string> = new Set([
   "model.get",
   "model.save",

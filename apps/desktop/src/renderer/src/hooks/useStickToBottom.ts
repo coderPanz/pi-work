@@ -30,14 +30,10 @@ export function useStickToBottom(resetKey: unknown): StickToBottom {
   const [stuck, setStuck] = useState(true)
   /** 滚动回调与 ResizeObserver 都要立刻读到，所以用 ref 镜像，不靠 state。 */
   const sticking = useRef(true)
-  /** 上一次由程序贴底后的 scrollTop；用来区分「内容变高」与「用户自己滚走」。 */
-  const pinnedTop = useRef<number | null>(null)
-
   const pin = useCallback(() => {
     const el = scroller.current
     if (el === null) return
     el.scrollTop = el.scrollHeight
-    pinnedTop.current = el.scrollTop
   }, [])
 
   const follow = useCallback(() => {
@@ -55,24 +51,30 @@ export function useStickToBottom(resetKey: unknown): StickToBottom {
     setStuck(current => (current === next ? current : next))
   }, [])
 
-  // 内容变高就跟随；已经走开的不动。
-  // 判据不是「现在离底部多远」（内容一长就不近了），而是「scrollTop 有没有被用户改过」：
-  // 内容增长只改 scrollHeight，不动 scrollTop；用户滚动才会改 scrollTop。
+  // 用户仍处在底部时，任何内容高度变化（包括工具完成后归档、摘要文案变化）都要保持底部锚点。
+  // 不能拿旧 scrollTop 判断用户是否移动：浏览器的滚动锚定会在局部重排时主动修正 scrollTop，
+  // 这会被误判为用户滚动，进而留下一个突兀的跳位。用户意图由 onScroll / wheel 直接维护。
   useEffect(() => {
     const el = scroller.current
     const inner = content.current
     if (el === null || inner === null) return
-    // 工具完成、状态文案切换和过程归档也会触发 ResizeObserver，但它们不是新消息。
-    // 只在内容实际变高时跟随，避免这些局部更新把用户的视口突然拉到最底部。
     let contentHeight = inner.getBoundingClientRect().height
     let viewportHeight = el.clientHeight
+    let frame = 0
+    const pinAfterLayout = (): void => {
+      if (frame !== 0) return
+      frame = requestAnimationFrame(() => {
+        frame = 0
+        if (sticking.current) pin()
+      })
+    }
     const observer = new ResizeObserver(entries => {
-      let contentGrew = false
+      let contentChanged = false
       let viewportChanged = false
       for (const entry of entries) {
         if (entry.target === inner) {
           const next = entry.contentRect.height
-          contentGrew ||= next > contentHeight + 0.5
+          contentChanged ||= Math.abs(next - contentHeight) > 0.5
           contentHeight = next
           continue
         }
@@ -82,17 +84,15 @@ export function useStickToBottom(resetKey: unknown): StickToBottom {
           viewportHeight = next
         }
       }
-      if (!contentGrew && !viewportChanged) return
+      if (!contentChanged && !viewportChanged) return
       if (!sticking.current) return
-      const pinned = pinnedTop.current
-      if (pinned !== null && Math.abs(el.scrollTop - pinned) > 1) return
-      pin()
+      pinAfterLayout()
     })
     observer.observe(inner)
     // 窗口高度变化会改变可视区，同样需要重新贴底
     observer.observe(el)
     pin()
-    return () => observer.disconnect()
+    return () => { observer.disconnect(); if (frame !== 0) cancelAnimationFrame(frame) }
   }, [pin])
 
   // 往上滚的意图立刻生效：不等下一帧被「贴回底部」，否则鼠标慢慢拖也会被拽回去
