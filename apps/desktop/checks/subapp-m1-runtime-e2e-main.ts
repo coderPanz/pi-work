@@ -36,7 +36,16 @@ const run = async (): Promise<void> => {
   let host: BrowserWindow | undefined
   let platform: SubappPlatform | undefined
   let networkRequests = 0
-  const server = createServer((_request, response) => { networkRequests += 1; response.end("network-ok") })
+  const server = createServer((request, response) => {
+    networkRequests += 1
+    if (request.url === "/legacy.js") {
+      response.setHeader("content-type", "text/javascript")
+      response.end("window.legacyScriptLoaded = true")
+    } else if (request.url === "/legacy.css") {
+      response.setHeader("content-type", "text/css")
+      response.end(":root { --legacy-resource: loaded }")
+    } else response.end("network-ok")
+  })
   let exitCode = 0
   try {
     await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve))
@@ -88,17 +97,17 @@ const run = async (): Promise<void> => {
     const title = await views[0]!.webContents.executeJavaScript("(async () => { await new Promise(resolve => setTimeout(resolve, 50)); return document.title })()")
     assert.equal(title, "undefined|undefined|object|true|1|ok|workspace-ok|network-ok")
     const requestsBefore = networkRequests
+    // 普通本地 UI 允许浏览器资源加载；公开 RPC 的受限 Service 使用独立 Session。
     const outbound = await views[0]!.webContents.executeJavaScript(`(async () => {
-      const url = 'http://127.0.0.1:${port}/blocked';
-      const blocked = element => new Promise(resolve => { element.onload = () => resolve(false); element.onerror = () => resolve(true); document.head.appendChild(element); setTimeout(() => resolve(false), 1000) });
-      const image = new Image(); image.src = url;
-      const script = document.createElement('script'); script.src = url;
-      const style = document.createElement('link'); style.rel = 'stylesheet'; style.href = url;
-      const socket = new Promise(resolve => { const ws = new WebSocket('ws://127.0.0.1:${port}/blocked'); ws.onopen = () => { ws.close(); resolve(false) }; ws.onerror = () => resolve(true); setTimeout(() => resolve(false), 1000) });
-      return await Promise.all([fetch(url).then(() => false, () => true), blocked(image), blocked(script), blocked(style), socket]);
+      const base = 'http://127.0.0.1:${port}';
+      const load = element => new Promise((resolve, reject) => { element.onload = resolve; element.onerror = reject; document.head.appendChild(element); });
+      const script = document.createElement('script'); script.src = base + '/legacy.js';
+      const style = document.createElement('link'); style.rel = 'stylesheet'; style.href = base + '/legacy.css';
+      await Promise.all([load(script), load(style)]);
+      return [window.legacyScriptLoaded, getComputedStyle(document.documentElement).getPropertyValue('--legacy-resource').trim()];
     })()`)
-    assert.deepEqual(outbound, [true, true, true, true, true])
-    assert.equal(networkRequests, requestsBefore)
+    assert.deepEqual(outbound, [true, "loaded"])
+    assert.equal(networkRequests, requestsBefore + 2)
     await platform.openUi(installation.installationId)
     const content = host.getContentBounds()
     assert.deepEqual(views[0]!.getBounds(), { x: 272, y: 8, width: Math.max(1, content.width - 280), height: Math.max(1, content.height - 16) })
@@ -140,10 +149,7 @@ const run = async (): Promise<void> => {
     assert.equal(upgraded.state, "ready")
     const expanded = await platform.buildInstallCandidate({ manifest: { ...manifest(workspaceId), packageVersion: "1.0.4", capabilities: [...manifest(workspaceId).capabilities, { name: "system.notify", required: false, reason: "通知用户。" }] }, source, trustedSenderId: host.webContents.id })
     await assert.rejects(async () => await platform!.upgradeFromCandidate({ installationId: secondInstallation.installationId, candidateId: expanded.candidateId, trustedSenderId: host!.webContents.id }), /重新确认/)
-    await platform.revokeCapabilities(secondInstallation.installationId, ["network.fetch"])
-    assert.equal((await platform.installations.get(secondInstallation.installationId))?.state, "disabled")
-    await platform.enableInstallation(secondInstallation.installationId)
-    assert.equal((await platform.installations.get(secondInstallation.installationId))?.state, "ready")
+    await assert.rejects(() => platform!.revokeCapabilities(secondInstallation.installationId, ["network.fetch"]), /网络访问默认启用/)
     await platform.disableInstallation(secondInstallation.installationId)
     assert.equal((await platform.installations.get(secondInstallation.installationId))?.state, "disabled")
     assert.equal(registry.snapshot().tools().some(entry => entry.tool.name === "user.runtime-e2e.ping"), false)

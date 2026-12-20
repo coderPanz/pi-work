@@ -228,7 +228,7 @@ async function run(): Promise<void> {
   web.send("pi:subapps:install-candidate", "workpi-ui-missing-candidate")
   await waitFor(async () => await exists('[aria-label="关闭安装提示"]') && await exists('[role="dialog"] [role="alert"]'), "安装审核错误状态未展示")
   await checkBounds('[role="dialog"]')
-  assert.equal(await evaluate<boolean>('Array.from(document.querySelectorAll(\'[role="dialog"] button\')).find(button => button.textContent.trim() === "确认安装")?.disabled'), true, "无效安装包不得确认")
+  assert.equal(await evaluate<boolean>('Array.from(document.querySelectorAll(\'[role="dialog"] button\')).find(button => button.textContent.trim() === "安装")?.disabled'), true, "无效安装包不得确认")
   await capture("11-install-feedback")
   await click('[aria-label="关闭安装提示"]')
   await new Promise<void>(resolve => server.close(() => resolve()))
