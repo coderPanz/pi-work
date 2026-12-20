@@ -1,14 +1,31 @@
+import { randomUUID } from "node:crypto"
 import { BrowserWindow, dialog, ipcMain, type IpcMainInvokeEvent } from "electron"
 import type { SubappCapabilityName, SubappInstallConfirmation, SubappUpgradeConfirmation } from "@pi/shared-types"
 
+import { isDataOperationTarget, isEventAccess, isEventSource, readDataCall } from "./data-gateway.ts"
 import type { SubappPlatform } from "./platform.ts"
+import { isAppCall, isAppCallerIdentity, isAppInstallationId, isAppJobId, isAppMethodTarget } from "./service-schema.ts"
 
+const weeklyReportChannel = "pi:subapps:prepare-weekly-report"
+const knowledgeBaseChannel = "pi:subapps:prepare-knowledge-base"
 const reviewChannel = "pi:subapps:get-install-review"
 const channel = "pi:subapps:confirm-install"
 const upgradeChannel = "pi:subapps:confirm-upgrade"
 const canRotateChannel = "pi:subapps:can-rotate-local-signing"
 const rotateChannel = "pi:subapps:rotate-local-signing"
 const listChannel = "pi:subapps:list-installations"
+const listAppMethodsChannel = "pi:subapps:list-app-methods"
+const appMethodCallersChannel = "pi:subapps:list-app-method-callers"
+const appJobStatusChannel = "pi:subapps:app-job-status"
+const appJobCancelChannel = "pi:subapps:cancel-app-job"
+const appMethodAccessChannel = "pi:subapps:set-app-method-access"
+const listEventAccessChannel = "pi:subapps:list-event-access"
+const eventAccessChannel = "pi:subapps:set-event-access"
+const listEventSourcesChannel = "pi:subapps:list-event-sources"
+const subscribeEventChannel = "pi:subapps:subscribe-event"
+const unsubscribeEventChannel = "pi:subapps:unsubscribe-event"
+const appDataChannel = "pi:subapps:app-data"
+const callAppMethodChannel = "pi:subapps:call-app-method"
 const renameChannel = "pi:subapps:rename-installation"
 const setAiModelChannel = "pi:subapps:set-ai-model"
 const openUiChannel = "pi:subapps:open-ui"
@@ -30,8 +47,53 @@ const clearCompletedJobsChannel = "pi:subapps:clear-completed-jobs"
 export const registerSubappInstallIpc = (input: {
   platform: SubappPlatform
   isTrustedSender: (event: IpcMainInvokeEvent) => boolean
+  hostDocumentUrl?: string
 }): (() => void) => {
   let rotating = false
+  let preparingWeeklyReport = false
+  let preparingKnowledgeBase = false
+  let approvingAppMethod = false
+  let approvingEvent = false
+  const hostDocument = input.hostDocumentUrl === undefined ? undefined : new URL(input.hostDocumentUrl)
+  const isTrustedMainFrame = (event: IpcMainInvokeEvent): boolean => {
+    if (hostDocument === undefined || !input.isTrustedSender(event) || event.senderFrame === null || event.senderFrame !== event.sender.mainFrame) return false
+    const senderUrl = URL.parse(event.senderFrame.url)
+    if (senderUrl === null) return false
+    return senderUrl.protocol === hostDocument.protocol && senderUrl.host === hostDocument.host && senderUrl.pathname === hostDocument.pathname
+  }
+  let appDocument: { senderId: number; signal: AbortSignal; close: () => void } | undefined
+  const appDocumentSignal = (sender: Electron.WebContents): AbortSignal => {
+    if (appDocument?.senderId === sender.id) return appDocument.signal
+    appDocument?.close()
+    const controller = new AbortController()
+    const onNavigation = (details: { isMainFrame: boolean; isSameDocument: boolean }): void => {
+      if (details.isMainFrame && !details.isSameDocument) close()
+    }
+    const close = (): void => {
+      controller.abort()
+      sender.removeListener("did-start-navigation", onNavigation)
+      sender.removeListener("render-process-gone", close)
+      sender.removeListener("destroyed", close)
+      appDocument = undefined
+    }
+    sender.on("did-start-navigation", onNavigation)
+    sender.once("render-process-gone", close)
+    sender.once("destroyed", close)
+    appDocument = { senderId: sender.id, signal: controller.signal, close }
+    return controller.signal
+  }
+  ipcMain.handle(weeklyReportChannel, async event => {
+    if (!input.isTrustedSender(event) || preparingWeeklyReport) throw new Error("当前无法准备研发周报应用。")
+    preparingWeeklyReport = true
+    try { return await input.platform.prepareWeeklyReport(event.sender.id) }
+    finally { preparingWeeklyReport = false }
+  })
+  ipcMain.handle(knowledgeBaseChannel, async event => {
+    if (!input.isTrustedSender(event) || preparingKnowledgeBase) throw new Error("当前无法准备知识库应用。")
+    preparingKnowledgeBase = true
+    try { return await input.platform.prepareKnowledgeBase(event.sender.id) }
+    finally { preparingKnowledgeBase = false }
+  })
   ipcMain.handle(reviewChannel, (event, candidateId: unknown) => {
     if (!input.isTrustedSender(event)) throw new Error("不受信任的安装候选读取调用方。")
     if (typeof candidateId !== "string") throw new Error("安装候选 ID 无效。")
@@ -71,6 +133,115 @@ export const registerSubappInstallIpc = (input: {
   ipcMain.handle(listChannel, async event => {
     if (!input.isTrustedSender(event)) throw new Error("不受信任的 Subapp 列表调用方。")
     return await input.platform.listInstallations()
+  })
+  ipcMain.handle(listAppMethodsChannel, async (event, installationId: unknown) => {
+    if (!isTrustedMainFrame(event) || (installationId !== undefined && !isAppInstallationId(installationId))) throw new Error("无效的应用方法查询。")
+    return await input.platform.appRpc.list(installationId)
+  })
+  ipcMain.handle(appMethodCallersChannel, async (event, target: unknown) => {
+    if (!isTrustedMainFrame(event) || (!isDataOperationTarget(target) && !isAppMethodTarget(target))) throw new Error("无效的调用方查询。")
+    return await input.platform.appRpc.listCallers(target)
+  })
+  ipcMain.handle(appMethodAccessChannel, async (event, target: unknown, granted: unknown, caller: unknown) => {
+    if (!isTrustedMainFrame(event) || (!isDataOperationTarget(target) && !isAppMethodTarget(target)) || typeof granted !== "boolean" ||
+        (caller !== undefined && !isAppCallerIdentity(caller))) throw new Error("无效的应用方法授权请求。")
+    if (caller === "agent" && isDataOperationTarget(target)) throw new Error("数据操作不支持主对话 Agent 调用方。")
+    if (!granted) return await input.platform.appRpc.setAccess(target, false, caller)
+    if (approvingAppMethod) throw new Error("已有应用方法等待授权。")
+    const host = BrowserWindow.fromWebContents(event.sender)
+    if (host === null) throw new Error("无法找到应用主窗口。")
+    const signal = appDocumentSignal(event.sender)
+    approvingAppMethod = true
+    try {
+      return await input.platform.appRpc.setAccess(target, async (method, callerName) => {
+        if (signal.aborted) return false
+        const agent = caller === "agent"
+        const source = agent || caller === undefined ? callerName : `${callerName} · ${caller.installationId.slice(0, 8)}`
+        const data = "resource" in method
+        const name = data ? `${method.resource} · data.${method.operation}` : method.method
+        const scope = data && method.fields !== undefined ? `\n字段：${method.fields.join("、")}` : ""
+        const write = data ? method.operation === "write" : method.effect === "write"
+        const collection = !data && method.writeCollection !== undefined ? `\n写入集合：${method.writeCollection}` : ""
+        const response = await dialog.showMessageBox(host, {
+          type: write ? "warning" : "question",
+          title: data ? "授权应用数据" : "授权应用方法",
+          message: `允许${agent ? callerName : caller === undefined ? callerName : `「${callerName}」`}${write ? "写入" : data ? "读取" : "调用"}「${method.displayName}」的${data ? "数据资源" : write ? "写入方法" : "只读方法"}？`,
+          detail: `${source} → ${method.packageId} · ${method.installationId.slice(0, 8)}\n${name} · API v${method.apiVersion}${scope}${collection}\n${method.description}`,
+          buttons: ["取消", "允许"], defaultId: 0, cancelId: 0, noLink: true, signal,
+        })
+        return response.response === 1 && !signal.aborted
+      }, caller, signal)
+    } finally { approvingAppMethod = false }
+  })
+  ipcMain.handle(listEventAccessChannel, async (event, installationId: unknown) => {
+    if (!isTrustedMainFrame(event) || !isAppInstallationId(installationId)) throw new Error("无效的事件授权查询。")
+    return input.platform.eventBus.listAccess(installationId)
+  })
+  ipcMain.handle(eventAccessChannel, async (event, access: unknown, granted: unknown) => {
+    if (!isTrustedMainFrame(event) || !isEventAccess(access) || typeof granted !== "boolean") throw new Error("无效的事件授权请求。")
+    if (!granted) return await input.platform.eventBus.setAccess(access, false)
+    if (approvingEvent) throw new Error("已有事件授权等待确认。")
+    const host = BrowserWindow.fromWebContents(event.sender)
+    if (host === null) throw new Error("无法找到应用主窗口。")
+    const signal = appDocumentSignal(event.sender)
+    approvingEvent = true
+    try {
+      return await input.platform.eventBus.setAccess(access, async entry => {
+        if (signal.aborted) return false
+        const subscriber = entry.subscriber
+        const publishing = subscriber === undefined
+        const subscriberName = publishing ? "发布方" : subscriber === "host" ? "主窗口" :
+          (await input.platform.installations.get(subscriber.installationId))?.displayName ?? subscriber.installationId
+        const response = await dialog.showMessageBox(host, {
+          type: "question",
+          title: publishing ? "授权应用发布事件" : "授权应用订阅事件",
+          message: publishing
+            ? `允许「${entry.displayName}」发布事件「${entry.name}」？`
+            : `允许「${subscriberName}」接收「${entry.displayName}」的事件「${entry.name}」？`,
+          detail: `事件：${entry.name} · API v${entry.apiVersion}\n发布者：${entry.displayName} · ${entry.publisher.installationId.slice(0, 8)}` +
+            (publishing ? "\n授权范围：发布" : `\n订阅方：${subscriberName}${subscriber === "host" ? "" : ` · ${subscriber.installationId.slice(0, 8)}`}\n投递方式：${entry.background === true ? "在线订阅与后台投递" : "在线订阅"}`),
+          buttons: ["取消", "允许"], defaultId: 0, cancelId: 0, noLink: true, signal,
+        })
+        return response.response === 1 && !signal.aborted
+      })
+    } finally { approvingEvent = false }
+  })
+  ipcMain.handle(listEventSourcesChannel, event => {
+    if (!isTrustedMainFrame(event)) throw new Error("无效的主窗口事件来源查询。")
+    return input.platform.eventBus.listSources("host")
+  })
+  ipcMain.handle(subscribeEventChannel, (event, id: unknown, source: unknown) => {
+    if (!isTrustedMainFrame(event) || !isAppJobId(id) || !isEventSource(source)) throw new Error("无效的主窗口事件订阅请求。")
+    const owner = event.sender.id
+    const signal = appDocumentSignal(event.sender)
+    if (signal.aborted) throw new Error("主窗口页面已离开，无法订阅事件。")
+    signal.addEventListener("abort", () => input.platform.eventBus.closeDocument(owner), { once: true })
+    return input.platform.eventBus.subscribe(owner, id, source, "host", message => {
+      if (!event.sender.isDestroyed()) event.sender.send("pi:subapps:event", { id, message })
+    })
+  })
+  ipcMain.handle(unsubscribeEventChannel, (event, id: unknown) => {
+    if (!isTrustedMainFrame(event) || !isAppJobId(id)) throw new Error("无效的主窗口事件退订请求。")
+    return input.platform.eventBus.unsubscribe(event.sender.id, id)
+  })
+  ipcMain.handle(callAppMethodChannel, async (event, request: unknown) => {
+    if (!isTrustedMainFrame(event) || !isAppCall(request)) throw new Error("无效的应用调用请求。")
+    return await input.platform.appRpc.call(request, appDocumentSignal(event.sender))
+  })
+  ipcMain.handle(appDataChannel, async (event, operation: unknown, request: unknown) => {
+    if (!isTrustedMainFrame(event)) throw new Error("不受信任的数据请求。")
+    if (operation === "list" && (request === undefined || isAppInstallationId(request))) return await input.platform.appRpc.listData(request)
+    const data = readDataCall(operation, request)
+    if (data === undefined) return { requestId: randomUUID(), ok: false, code: "invalid_argument", message: "数据请求参数无效。" }
+    return await input.platform.appRpc.callData(data, appDocumentSignal(event.sender))
+  })
+  ipcMain.handle(appJobStatusChannel, async (event, jobId: unknown) => {
+    if (!isTrustedMainFrame(event) || !isAppJobId(jobId)) throw new Error("无效的应用任务查询。")
+    return await input.platform.appRpc.jobStatus(jobId)
+  })
+  ipcMain.handle(appJobCancelChannel, async (event, jobId: unknown) => {
+    if (!isTrustedMainFrame(event) || !isAppJobId(jobId)) throw new Error("无效的应用任务取消请求。")
+    return await input.platform.appRpc.cancelJob(jobId)
   })
   ipcMain.handle(renameChannel, async (event, installationId: unknown, name: unknown) => {
     if (!input.isTrustedSender(event) || typeof installationId !== "string" || typeof name !== "string") throw new Error("无效的 Subapp 重命名请求。")
@@ -141,7 +312,7 @@ export const registerSubappInstallIpc = (input: {
       type: "warning",
       title: "卸载应用",
       message: `确定卸载 ${installation.packageId} v${installation.packageVersion}？`,
-      detail: "卸载将永久删除此应用的本地数据、后台任务和登录状态，无法恢复。",
+      detail: "卸载将永久删除此应用的本地数据、后台任务、登录状态，以及能确认属于此安装的工作区源码目录。内置包没有对应的工作区源码；来源不明确时会保留源码。此操作无法恢复。",
       buttons: ["取消", "确认卸载"],
       defaultId: 0,
       cancelId: 0,
@@ -172,12 +343,27 @@ export const registerSubappInstallIpc = (input: {
     return await input.platform.clearCompletedJobs(installationId)
   })
   return () => {
+    ipcMain.removeHandler(weeklyReportChannel)
+    ipcMain.removeHandler(knowledgeBaseChannel)
     ipcMain.removeHandler(reviewChannel)
     ipcMain.removeHandler(channel)
     ipcMain.removeHandler(upgradeChannel)
     ipcMain.removeHandler(canRotateChannel)
     ipcMain.removeHandler(rotateChannel)
     ipcMain.removeHandler(listChannel)
+    ipcMain.removeHandler(listAppMethodsChannel)
+    ipcMain.removeHandler(appMethodCallersChannel)
+    ipcMain.removeHandler(appJobStatusChannel)
+    ipcMain.removeHandler(appJobCancelChannel)
+    ipcMain.removeHandler(appMethodAccessChannel)
+    ipcMain.removeHandler(listEventAccessChannel)
+    ipcMain.removeHandler(eventAccessChannel)
+    ipcMain.removeHandler(listEventSourcesChannel)
+    ipcMain.removeHandler(subscribeEventChannel)
+    ipcMain.removeHandler(unsubscribeEventChannel)
+    ipcMain.removeHandler(callAppMethodChannel)
+    ipcMain.removeHandler(appDataChannel)
+    appDocument?.close()
     ipcMain.removeHandler(renameChannel)
     ipcMain.removeHandler(setAiModelChannel)
     ipcMain.removeHandler(openUiChannel)

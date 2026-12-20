@@ -16,7 +16,7 @@ export class SubappInstaller {
     this.#installations = input.installations
   }
 
-  async confirm(input: { candidateId: string; trustedSenderId: number; grantedCapabilities?: readonly SubappCapabilityName[]; now?: number }): Promise<SubappInstallation> {
+  async confirm(input: { candidateId: string; trustedSenderId: number; grantedCapabilities?: readonly SubappCapabilityName[]; sourceDirectory?: string | null; now?: number }): Promise<SubappInstallation> {
     const now = input.now ?? Date.now()
     const candidate = this.#candidates.inspect(input.candidateId, input.trustedSenderId, now)
     const installationId = randomUUID()
@@ -26,9 +26,11 @@ export class SubappInstaller {
     return await this.#installations.create({
       installationId,
       packageId: candidate.manifest.packageId,
+      displayName: candidate.manifest.formatVersion >= 4 ? candidate.manifest.name.trim() : undefined,
       packageVersion: candidate.manifest.packageVersion,
       packageHash: candidate.packageHash,
       grant,
+      ...(input.sourceDirectory === undefined ? {} : { sourceDirectory: input.sourceDirectory }),
       now,
     })
   }

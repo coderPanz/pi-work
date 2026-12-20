@@ -12,7 +12,7 @@
  */
 import type { IpcChannel, IpcRequest, IpcResult } from "./ipc.ts"
 import type { PushChannel, PushMap } from "./push.ts"
-import type { SubappCapabilityName, SubappDiagnosticEvent, SubappDiagnosticKind, SubappInstallConfirmation, SubappInstallReview, SubappInstallation, SubappJobSummary, SubappUpgradeConfirmation } from "./subapps.ts"
+import type { SubappAppCall, SubappAppCallResult, SubappAppCaller, SubappAppCallerIdentity, SubappAppJobStatus, SubappAppMethod, SubappAppMethodTarget, SubappDataClient, SubappDataOperationTarget, SubappCapabilityName, SubappDiagnosticEvent, SubappDiagnosticKind, SubappEventAccess, SubappEventAccessEntry, SubappEventMessage, SubappEventSource, SubappInstallConfirmation, SubappInstallReview, SubappInstallation, SubappJobSummary, SubappUpgradeConfirmation } from "./subapps.ts"
 
 /**
  * 一条命令：成功带值，失败带码。
@@ -38,12 +38,27 @@ export const PUSH_CHANNELS: readonly PushChannel[] = ["view", "host.status", "ap
 
 export type SubappHostBridge = {
   /** 安装确认使用固定 IPC；不暴露通用的 Subapp IPC channel。 */
+  readonly prepareWeeklyReport: () => Promise<string>
+  readonly prepareKnowledgeBase: () => Promise<string>
   readonly getInstallReview: (candidateId: string) => Promise<SubappInstallReview>
   readonly confirmInstall: (request: SubappInstallConfirmation) => Promise<SubappInstallation>
   readonly confirmUpgrade: (request: SubappUpgradeConfirmation) => Promise<SubappInstallation>
   readonly canRotateLocalSigning: () => Promise<boolean>
   readonly rotateLocalSigning: () => Promise<boolean>
   readonly listInstallations: () => Promise<readonly SubappInstallation[]>
+  readonly listAppMethods: (installationId?: string) => Promise<readonly SubappAppMethod[]>
+  readonly listAppMethodCallers: (target: SubappAppMethodTarget | SubappDataOperationTarget) => Promise<readonly SubappAppCaller[]>
+  readonly setAppMethodAccess: (target: SubappAppMethodTarget | SubappDataOperationTarget, granted: boolean, caller?: SubappAppCallerIdentity) => Promise<boolean>
+  readonly listEventAccess: (installationId: string) => Promise<readonly SubappEventAccessEntry[]>
+  readonly setEventAccess: (access: SubappEventAccess, granted: boolean) => Promise<boolean>
+  /** 返回主窗口已获准订阅的事件来源。 */
+  readonly listEventSources: () => Promise<readonly SubappEventSource[]>
+  /** 订阅主窗口已获准的事件来源；返回值用于退订。 */
+  readonly subscribeEvent: (source: SubappEventSource, listener: (message: SubappEventMessage) => void) => () => void
+  readonly data: SubappDataClient
+  readonly callAppMethod: (request: SubappAppCall) => Promise<SubappAppCallResult>
+  readonly getAppJobStatus: (jobId: string) => Promise<SubappAppJobStatus | null>
+  readonly cancelAppJob: (jobId: string) => Promise<boolean>
   readonly renameInstallation: (installationId: string, name: string) => Promise<SubappInstallation>
   readonly setAiModel: (installationId: string, modelId: string | null) => Promise<SubappInstallation>
   readonly openUi: (installationId: string) => Promise<void>
@@ -113,8 +128,6 @@ export type BrowserHostBridge = {
 
 export type PiBridge = {
   readonly invoke: BridgeInvoke
-  /** 主窗口的知识库编辑状态，用于关闭窗口时防止丢失修改。 */
-  readonly setKnowledgeDirty: (dirty: boolean) => void
   readonly subscribe: BridgeSubscribe
   readonly subapps: SubappHostBridge
   readonly browser: BrowserHostBridge

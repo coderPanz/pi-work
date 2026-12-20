@@ -7,6 +7,7 @@ import type { SubappInstallCandidate, SubappPackageManifest, SubappPackageSignat
 
 import { assertSubappBundle, SubappPackageError, SubappPackageStore, validateSubappPackageManifest } from "./package-store.ts"
 import type { SubappPackageTrustStore } from "./package-trust.ts"
+import { resolveSharedCapabilities, sharedCapabilityPrefix } from "../../capabilities/registry.ts"
 
 const sandboxExec = "/usr/bin/sandbox-exec"
 const buildTimeoutMs = 60_000
@@ -36,6 +37,8 @@ const workerErrors = [
   "声明工具、Service 方法或后台任务的应用必须包含 service/index.ts",
   "UI 源码入口不唯一。",
   "UI 入口必须使用 script 标签加载 ./app.js。",
+  "使用共享能力的 UI 需要源码入口，并使用 type=\"module\" 的 script 标签加载 ./app.js。",
+  "UI 引入了未声明或不受支持的外部模块。",
   "UI 构建产物与已有文件冲突。",
   "UI 依赖必须位于源码快照或宿主框架目录内。",
   "UI 构建产物无效。",
@@ -132,12 +135,15 @@ export class SubappPackageBuilder {
       validateSubappPackageManifest(effectiveManifest)
       options.validateManifest?.(effectiveManifest)
       const mode = effectiveManifest.externalUi === undefined ? "local-ui" : "external-ui"
-      const service = (effectiveManifest.extension?.tools.length ?? 0) > 0 || (effectiveManifest.service.methods?.length ?? 0) > 0 || effectiveManifest.capabilities.some(capability => capability.name === "jobs.manage") ? "service-required" : "service-optional"
+      const service = (effectiveManifest.extension?.tools.length ?? 0) > 0 || (effectiveManifest.service.methods?.length ?? 0) > 0 || (effectiveManifest.interop?.resources?.length ?? 0) > 0 || (effectiveManifest.interop?.events?.subscriptions?.some(subscription => subscription.background !== undefined) ?? false) || effectiveManifest.capabilities.some(capability => capability.name === "jobs.manage") ? "service-required" : "service-optional"
       // 编译阶段不再允许读取原源码目录，确保 esbuild 只使用快照。
       stage = "build"
-      await this.#runWorker(job, job, ["build", input, output, mode, service])
+      const modules = resolveSharedCapabilities(effectiveManifest)
+      const imports = modules.map(capability => [capability.specifier, sharedCapabilityPrefix + capability.entry])
+      await this.#runWorker(job, job, ["build", input, output, mode, service, JSON.stringify(imports)])
       stage = "bundle"
       await assertSubappBundle(output)
+      await assertServiceDeclarations(effectiveManifest, output)
       stage = finishStage
       return await finish(effectiveManifest, output)
     } catch (error) {
@@ -214,6 +220,26 @@ export class SubappPackageBuilder {
     if (result.timedOut) throw new SubappPackageError("隔离构建超过时间上限。")
     if (result.code !== 0) throw new SubappPackageError(formatWorkerFailure(result.stderr))
   }
+}
+
+/**
+ * 新构建的 v5 本地应用必须真的实现 manifest 声明的名称。只做保守的字符串确认，
+ * 避免把声明与实现不一致的包发布出去；已安装的旧包不经过这条检查。
+ */
+const assertServiceDeclarations = async (manifest: SubappPackageManifest, output: string): Promise<void> => {
+  if (manifest.formatVersion < 5 || manifest.externalUi !== undefined) return
+  const names = new Set<string>()
+  for (const method of manifest.service.methods ?? []) names.add(method.name)
+  for (const resource of manifest.interop?.resources ?? []) for (const operation of resource.operations) names.add(operation.handler)
+  for (const subscription of manifest.interop?.events?.subscriptions ?? []) if (subscription.background !== undefined) names.add(subscription.background.handler)
+  for (const tool of manifest.extension?.tools ?? []) names.add(tool.name)
+  const jobs = manifest.capabilities.some(capability => capability.name === "jobs.manage")
+  if (names.size === 0 && !jobs) return
+  const bundle = await readFile(path.join(output, "service", "index.js"), "utf8").catch(() => undefined)
+  if (bundle === undefined) throw new SubappPackageError("声明了 Service 方法、互联操作或工具的应用缺少 service 构建产物。")
+  const missing = [...names].filter(name => !new RegExp(`(?<![A-Za-z0-9_$])${name}(?![A-Za-z0-9_$])`).test(bundle))
+  if (missing.length > 0) throw new SubappPackageError(`Service 构建产物缺少声明的名称：${missing.join("、")}。`)
+  if (jobs && !/jobs\s*\??\.\s*handle/.test(bundle)) throw new SubappPackageError("声明 jobs.manage 的应用必须在 Service 中注册 jobs.handle。")
 }
 
 /** stderr 可能包含绝对路径、源码和编译器回显的敏感值，不能原样返回 Agent。 */

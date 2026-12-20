@@ -1,13 +1,18 @@
 import { createHash, createHmac, randomBytes } from "node:crypto"
+import { lstat, readFile, readdir, realpath } from "node:fs/promises"
 import path from "node:path"
 
-import { dialog, session, type BrowserWindow } from "electron"
+import { dialog, session, shell, type BrowserWindow } from "electron"
 import type { ModelRef, Registry, ToolRegistration } from "@earendil-works/pi-durable"
 import type { Models } from "@earendil-works/pi-ai"
 import { createPiRegistry } from "@pi/core"
-import type { SubappCapabilityName, SubappDiagnosticEvent, SubappDiagnosticKind, SubappInstallCandidate, SubappInstallReview, SubappInstallation, SubappJobSummary, SubappPackageManifest, SubappPackageSignature, SubappUpgradeConfirmation } from "@pi/shared-types"
+import type { SubappCapabilityName, SubappDiagnosticEvent, SubappDiagnosticKind, SubappInstallCandidate, SubappInstallReview, SubappInstallation, SubappJobSummary, SubappPackageManifest, SubappPackageSignature, SubappUpgradeConfirmation, SubappWeeklyDraft } from "@pi/shared-types"
 
-import { configureSubappSharedChat, createElectronSubappJobExecutor, createElectronSubappToolRpc, ElectronSubappRuntimeFactory, installSubappProtocol, runSubappRuntimeDiagnostic, type SubappRuntimeDiagnosticAiFixture, type SubappRuntimeDiagnosticCase, type SubappRuntimeDiagnosticNetworkFixture, type SubappRuntimeDiagnosticResult, type SubappRuntimeDiagnosticUiStep } from "./electron-runtime-adapter.ts"
+import { SubappAppRpc } from "./app-rpc.ts"
+import type { SubappAgentWriteRequest } from "./agent-tools.ts"
+import { SubappEventBus } from "./event-bus.ts"
+import { findSharedCapabilities } from "../../capabilities/registry.ts"
+import { configureSubappSharedCapabilities, configureSubappSharedChat, createElectronSubappJobExecutor, createElectronSubappToolRpc, ElectronSubappRuntimeFactory, installSubappProtocol, runSubappRuntimeDiagnostic, type SubappRuntimeDiagnosticAiFixture, type SubappRuntimeDiagnosticCase, type SubappRuntimeDiagnosticNetworkFixture, type SubappRuntimeDiagnosticResult, type SubappRuntimeDiagnosticUiStep } from "./electron-runtime-adapter.ts"
 import { SubappInstallationStore } from "./installation-store.ts"
 import type { StoredInstallation } from "./installation-store.ts"
 import { createReviewedGrant, inheritedCapabilities, SubappInstaller } from "./installer.ts"
@@ -30,6 +35,7 @@ import { SubappStorageUpgrade } from "./storage-upgrade.ts"
 import { migrationCapabilities, migrationSteps } from "./migration-plan.ts"
 import { assertSubappUpgradeCompatibility } from "./upgrade-compatibility.ts"
 import { SubappPackageTrustStore } from "./package-trust.ts"
+import type { SubappKnowledgeGateway } from "./knowledge-gateway.ts"
 
 /** 子应用只占据右侧 Agent 工作区；尺寸与 renderer 侧栏状态保持一致。 */
 const compactSidebarWidth = 64
@@ -51,6 +57,8 @@ const subappWorkspaceBounds = (window: BrowserWindow, sidebarCollapsed: boolean,
 export class SubappPlatform {
   readonly installations: SubappInstallationStore
   readonly runtimes: SubappRuntimeManager
+  readonly eventBus: SubappEventBus
+  readonly appRpc: SubappAppRpc
   readonly #builder: SubappPackageBuilder
   readonly #buildWorker: string
   readonly #aiRunnerConfigured: () => boolean
@@ -69,6 +77,8 @@ export class SubappPlatform {
   readonly #preload: string
   readonly #hostVersion: string
   readonly #dataRoot: string
+  readonly #workspaceRoot: string
+  readonly #candidateSourceDirectories = new Map<string, string | null>()
   readonly jobs: SubappJobScheduler
   readonly jobResources: SubappJobResourceGovernor
   readonly diagnostics: SubappDiagnostics
@@ -87,14 +97,16 @@ export class SubappPlatform {
   #closing = false
   #restoring = false
 
-  private constructor(input: { host: BrowserWindow; closeSubappBrowser?: (installationId: string) => void; preload: string; hostVersion: string; dataRoot: string; buildWorker: string; aiRunnerConfigured: () => boolean; aiModels: SubappAiModels; prepareLocalBuild?: () => Promise<{ sign: (hash: string) => SubappPackageSignature; trust: SubappPackageTrustStore }>; rotateLocalSigning?: () => Promise<void>; loadPackageTrust: () => Promise<SubappPackageTrustStore>; installations: SubappInstallationStore; runtimes: SubappRuntimeManager; builder: SubappPackageBuilder; candidates: SubappInstallCandidateStore; installer: SubappInstaller; sdk: SubappSdkBrokerDispatcher; aiSessions: SubappAiSessionManager; extensions: SubappExtensionRegistry; jobs: SubappJobScheduler; jobResources: SubappJobResourceGovernor; diagnostics: SubappDiagnostics; migrations: SubappStorageMigrations }) {
+  private constructor(input: { host: BrowserWindow; closeSubappBrowser?: (installationId: string) => void; preload: string; hostVersion: string; dataRoot: string; workspaceRoot: string; buildWorker: string; aiRunnerConfigured: () => boolean; aiModels: SubappAiModels; prepareLocalBuild?: () => Promise<{ sign: (hash: string) => SubappPackageSignature; trust: SubappPackageTrustStore }>; rotateLocalSigning?: () => Promise<void>; loadPackageTrust: () => Promise<SubappPackageTrustStore>; installations: SubappInstallationStore; runtimes: SubappRuntimeManager; eventBus: SubappEventBus; builder: SubappPackageBuilder; candidates: SubappInstallCandidateStore; installer: SubappInstaller; sdk: SubappSdkBrokerDispatcher; aiSessions: SubappAiSessionManager; extensions: SubappExtensionRegistry; jobs: SubappJobScheduler; jobResources: SubappJobResourceGovernor; diagnostics: SubappDiagnostics; migrations: SubappStorageMigrations }) {
     this.#host = input.host
     this.#closeSubappBrowser = input.closeSubappBrowser
     this.#preload = input.preload
     this.#hostVersion = input.hostVersion
     this.#dataRoot = input.dataRoot
+    this.#workspaceRoot = input.workspaceRoot
     this.installations = input.installations
     this.runtimes = input.runtimes
+    this.eventBus = input.eventBus
     this.#builder = input.builder
     this.#buildWorker = input.buildWorker
     this.#aiRunnerConfigured = input.aiRunnerConfigured
@@ -110,6 +122,12 @@ export class SubappPlatform {
     this.jobs = input.jobs
     this.jobResources = input.jobResources
     this.diagnostics = input.diagnostics
+    this.appRpc = new SubappAppRpc({
+      installations: input.installations, runtimes: input.runtimes, jobs: input.jobs, diagnostics: input.diagnostics,
+      available: id => !this.#closing && !this.#restoring && !this.#crashedInstallations.has(id),
+      serialize: (id, operation) => this.#withInstallationOperation(id, operation),
+      onAccessChanged: async () => { await this.#extensions.refreshAgentTools() },
+    })
     this.migrations = input.migrations
     this.#storageUpgrade = new SubappStorageUpgrade(input.dataRoot, input.migrations)
     this.#resizeListener = () => {
@@ -121,8 +139,9 @@ export class SubappPlatform {
     this.#host.on("resize", this.#resizeListener)
   }
 
-  static async open(input: { dataRoot: string; host: BrowserWindow; closeSubappBrowser?: (installationId: string) => void; preload: string; buildWorker: string; workspaceRoot: string; model?: ModelRef; defaultModel?: () => ModelRef | undefined; models?: Models | (() => Models); registry?: Registry<ToolRegistration>; hostVersion?: string; packageTrust?: SubappPackageTrustStore; loadPackageTrust?: () => Promise<SubappPackageTrustStore>; prepareLocalBuild?: () => Promise<{ sign: (hash: string) => SubappPackageSignature; trust: SubappPackageTrustStore }>; rotateLocalSigning?: () => Promise<void> }): Promise<SubappPlatform> {
+  static async open(input: { dataRoot: string; host: BrowserWindow; closeSubappBrowser?: (installationId: string) => void; preload: string; buildWorker: string; workspaceRoot: string; model?: ModelRef; defaultModel?: () => ModelRef | undefined; models?: Models | (() => Models); registry?: Registry<ToolRegistration>; hostVersion?: string; packageTrust?: SubappPackageTrustStore; loadPackageTrust?: () => Promise<SubappPackageTrustStore>; prepareLocalBuild?: () => Promise<{ sign: (hash: string) => SubappPackageSignature; trust: SubappPackageTrustStore }>; rotateLocalSigning?: () => Promise<void>; saveWeeklyDraft?: (draft: SubappWeeklyDraft, signal?: AbortSignal) => Promise<void>; knowledge?: SubappKnowledgeGateway }): Promise<SubappPlatform> {
     configureSubappSharedChat(path.join(path.dirname(input.buildWorker), "shared-chat"))
+    configureSubappSharedCapabilities(path.join(path.dirname(input.buildWorker), "capabilities"))
     installSubappProtocol()
     const installations = new SubappInstallationStore(input.dataRoot)
     const workspaceRoot = path.resolve(input.workspaceRoot)
@@ -136,19 +155,30 @@ export class SubappPlatform {
     const migrations = new SubappStorageMigrations(input.dataRoot)
     const loadPackageTrust = input.loadPackageTrust ?? (async () => input.packageTrust ?? new SubappPackageTrustStore())
     const extensions = new SubappExtensionRegistry(input.registry ?? createPiRegistry(), createElectronSubappToolRpc())
+    const electronJobs = createElectronSubappJobExecutor()
+    const eventBusRef: { current?: SubappEventBus } = {}
+    const platformRef: { current?: SubappPlatform } = {}
     const jobs: SubappJobScheduler = new SubappJobScheduler({
       dataRoot: input.dataRoot,
-      executor: createElectronSubappJobExecutor(),
-      canExecute: async (installationId, job): Promise<boolean> => {
-        const installation = await installations.get(installationId)
-        return !self.#restoring && runtimes.status(installationId)?.service === "ready" && installation?.state === "ready" && installation.upgrade === undefined && installation.recovery === undefined && (job.origin !== "subapp" || installation.grant.capabilities.includes("jobs.manage")) && (job.idempotencyNamespace !== "outbox" || (installation.grant.capabilities.includes("storage.records") && sdk.canRunTransactionalEvent(installationId, job)))
+      executor: {
+        ...electronJobs,
+        execute: (job, signal, reportProgress) => job.eventDelivery !== undefined
+          ? eventBusRef.current!.runJob(job, signal)
+          : job.rpc === undefined
+            ? electronJobs.execute(job, signal, reportProgress)
+            : platformRef.current!.appRpc.runJob({ ...job, rpc: job.rpc }, signal),
       },
-      canDelete: async job => await sdk.canDeleteJob(job),
+      canExecute: async (installationId, job): Promise<boolean> => {
+        if (job.eventDelivery !== undefined) return !platformRef.current!.#restoring && eventBusRef.current!.canExecute(job)
+        const installation = await installations.get(installationId)
+        return !platformRef.current!.#restoring && runtimes.status(installationId)?.service === "ready" && installation?.state === "ready" && installation.upgrade === undefined && installation.recovery === undefined && (job.origin !== "subapp" || installation.grant.capabilities.includes("jobs.manage")) && (job.idempotencyNamespace !== "outbox" || (installation.grant.capabilities.includes("storage.records") && sdk.canRunTransactionalEvent(installationId, job)))
+      },
+      canDelete: async job => job.eventDelivery !== undefined ? await eventBusRef.current!.canDelete(job) : await sdk.canDeleteJob(job),
       onEvent: event => { if (["succeeded", "failed", "cancelled"].includes(event.state)) jobResources.releaseJob(event.jobId, event.occurrenceId) },
       onOccurrenceFinished: event => { jobResources.releaseJob(event.jobId, event.occurrenceId) },
     })
     const workspaceWriter = new SubappAiWorkspaceWriter({ workspaceRoot, workspaceId, dataRoot: input.dataRoot, buildWorker: input.buildWorker, confirm: async request => {
-      const stillValid = (): boolean => !request.signal.aborted && !input.host.isDestroyed() && !self.#closing && !self.#installationOperations.has(request.installation.installationId)
+      const stillValid = (): boolean => !request.signal.aborted && !input.host.isDestroyed() && !platformRef.current!.#closing && !platformRef.current!.#installationOperations.has(request.installation.installationId)
       const authorized = async (): Promise<boolean> => {
         if (!stillValid()) return false
         const current = await installations.get(request.installation.installationId)
@@ -169,7 +199,7 @@ export class SubappPlatform {
       return result.response === 1 && await authorized() ? { revalidate: authorized, stillValid } : undefined
     } })
     const commandRunner = new SubappAiCommandRunner({ workspaceRoot, workspaceId, dataRoot: input.dataRoot, confirm: async request => {
-      const stillValid = (): boolean => !request.signal.aborted && !input.host.isDestroyed() && !self.#closing && !self.#installationOperations.has(request.installation.installationId)
+      const stillValid = (): boolean => !request.signal.aborted && !input.host.isDestroyed() && !platformRef.current!.#closing && !platformRef.current!.#installationOperations.has(request.installation.installationId)
       const authorized = async (): Promise<boolean> => {
         if (!stillValid()) return false
         const current = await installations.get(request.installation.installationId)
@@ -212,12 +242,20 @@ export class SubappPlatform {
       },
       canDeliver: async (installationId): Promise<boolean> => {
         const installation = await installations.get(installationId)
-        return !self.#restoring && installation?.state === "ready" && installation.upgrade === undefined && installation.recovery === undefined && runtimes.status(installationId)?.service === "ready" && installation.grant.capabilities.includes("jobs.manage") && installation.grant.capabilities.includes("storage.records")
+        return !platformRef.current!.#restoring && installation?.state === "ready" && installation.upgrade === undefined && installation.recovery === undefined && runtimes.status(installationId)?.service === "ready" && installation.grant.capabilities.includes("jobs.manage") && installation.grant.capabilities.includes("storage.records")
       },
     }, (jobId, occurrenceId) => jobResources.beginJobRequest(jobId, occurrenceId), async installation => await aiModels.list(installation.installationId), (installation, url) => {
-      if (!self.isUiVisible(installation.installationId)) throw new SubappPackageError("只有当前可见的子应用可以打开浏览器。")
-      self.#host.webContents.send("pi:subapps:browser-open", { installationId: installation.installationId, url })
-    })
+      if (!platformRef.current!.isUiVisible(installation.installationId)) throw new SubappPackageError("只有当前可见的子应用可以打开浏览器。")
+      platformRef.current!.#host.webContents.send("pi:subapps:browser-open", { installationId: installation.installationId, url })
+    }, input.saveWeeklyDraft === undefined ? undefined : async (installation, draft, signal) => {
+      const id = installation.installationId
+      const current = await installations.get(id).catch(() => undefined)
+      if (!platformRef.current!.isUiVisible(id) || current?.state !== "ready" || current.upgrade !== undefined ||
+          current.packageHash !== installation.packageHash || !current.grant.capabilities.includes("yach.weeklyDraft.save"))
+        throw new SubappPackageError("请在当前可见且已授权的子应用中保存草稿。")
+      signal?.throwIfAborted()
+      await input.saveWeeklyDraft!(draft, signal)
+    }, input.knowledge)
     const onUiClose = { current: undefined as ((installationId: string) => void) | undefined }
     const runtimes: SubappRuntimeManager = new SubappRuntimeManager({
       installations,
@@ -227,24 +265,41 @@ export class SubappPlatform {
         preload: input.preload,
         resolvePackage: async installation => await resolvePackage(input.dataRoot, installation, await loadPackageTrust()),
         dispatcher: sdk,
+        appRpc: () => platformRef.current!.appRpc,
+        eventBus: () => eventBusRef.current!,
         // 只为获授权的子页面放宽嵌入限制，其余 CSP 仍由 Chromium 执行。
         onServiceCrash: (installationId, message, runtime) => {
-          if (!runtimes.isCurrent(installationId, runtime) || self.#closing) return
-          self.#crashedInstallations.add(installationId)
+          if (!runtimes.isCurrent(installationId, runtime) || platformRef.current!.#closing) return
+          platformRef.current!.#crashedInstallations.add(installationId)
           jobs.pauseInstallation(installationId)
-          const wasVisible = self.#visibleInstallationId === installationId
+          const wasVisible = platformRef.current!.#visibleInstallationId === installationId
           try {
-            self.closeUi(installationId)
-            if (wasVisible && !self.#host.isDestroyed()) self.#host.webContents.send("pi:subapps:ui-closed", installationId)
+            platformRef.current!.closeUi(installationId)
+            if (wasVisible && !platformRef.current!.#host.isDestroyed()) platformRef.current!.#host.webContents.send("pi:subapps:ui-closed", installationId)
           } catch (error) {
             console.error("[subapp] Service 崩溃后关闭界面失败", error)
           }
-          void self.#withInstallationOperation(installationId, async () => await runtimes.fail(installationId, message, runtime))
+          void platformRef.current!.#withInstallationOperation(installationId, async () => {
+            if (!runtimes.isCurrent(installationId, runtime)) return
+            await platformRef.current!.eventBus.suspend(installationId)
+            await platformRef.current!.appRpc.suspend(installationId)
+            await runtimes.fail(installationId, message, runtime)
+          })
             .catch(error => console.error("[subapp] Service 崩溃处理失败", error))
         },
         onUiClose: installationId => onUiClose.current?.(installationId),
       }),
     })
+    const eventBus = new SubappEventBus({
+      installations,
+      runtimes,
+      jobs,
+      storage: id => sdk.storageFor(id),
+      available: id => !platformRef.current!.#closing && !platformRef.current!.#restoring && !platformRef.current!.#crashedInstallations.has(id),
+      serialize: (id, operation) => platformRef.current!.#withInstallationOperation(id, operation),
+    })
+    eventBusRef.current = eventBus
+    sdk.bindEvents(eventBus)
     const candidates = new SubappInstallCandidateStore()
     const self = new SubappPlatform({
       host: input.host,
@@ -252,6 +307,7 @@ export class SubappPlatform {
       preload: input.preload,
       hostVersion: input.hostVersion ?? "0.0.0",
       dataRoot: input.dataRoot,
+      workspaceRoot,
       buildWorker: input.buildWorker,
       aiRunnerConfigured: () => ai !== undefined && defaultModel() !== undefined,
       aiModels,
@@ -260,6 +316,7 @@ export class SubappPlatform {
       loadPackageTrust,
       installations,
       runtimes: runtimes,
+      eventBus,
       candidates,
       builder: new SubappPackageBuilder({ dataRoot: input.dataRoot, worker: input.buildWorker, trust: input.packageTrust }),
       installer: new SubappInstaller({ candidates, installations }),
@@ -271,7 +328,31 @@ export class SubappPlatform {
       diagnostics,
       migrations,
     })
+    platformRef.current = self
     const platform = self
+    // 主对话工具只通过 App RPC 读取授权并发起调用；写方法每次执行都由用户确认。
+    extensions.bindAgentTools({
+      rpc: {
+        listMethods: async installationId => await self.appRpc.listAgentMethods(installationId),
+        call: async (request, signal) => await self.appRpc.call(request, signal, "agent"),
+        jobStatus: async jobId => await self.appRpc.jobStatus(jobId, "agent"),
+        cancelJob: async jobId => await self.appRpc.cancelJob(jobId, "agent"),
+      },
+      confirm: async (request: SubappAgentWriteRequest): Promise<boolean> => {
+        if (self.#closing || input.host.isDestroyed()) return false
+        const { method } = request
+        const preview = JSON.stringify(request.input, null, 2) ?? "null"
+        const result = await dialog.showMessageBox(input.host, {
+          type: "warning",
+          title: "确认 Agent 写入应用数据",
+          message: `允许主对话 Agent 写入「${method.displayName}」的记录集合 ${method.writeCollection ?? "（未声明）"}？`,
+          detail: `${method.packageId} · ${method.installationId}\n${method.method} · API v${method.apiVersion}\n${method.description}\n\n本次输入（JSON）：\n${preview.length > 1200 ? `${preview.slice(0, 1200)}…` : preview}`,
+          buttons: ["取消", "允许本次写入"], defaultId: 0, cancelId: 0, noLink: true,
+          ...(request.signal === undefined ? {} : { signal: request.signal }),
+        })
+        return result.response === 1 && request.signal?.aborted !== true
+      },
+    })
     onUiClose.current = installationId => {
       if (platform.#visibleInstallationId !== installationId) return
       platform.closeUi(installationId)
@@ -293,6 +374,7 @@ export class SubappPlatform {
     const current = await this.installations.get(input.installationId)
     if (current === undefined) throw new SubappPackageError("installation 不存在。")
     const candidate = this.#candidates.inspect(input.candidateId, input.trustedSenderId)
+    const sourceDirectory = this.#candidateSourceDirectories.get(input.candidateId)
     if (candidate.manifest.packageId !== current.packageId) throw new SubappPackageError("升级 candidate packageId 不匹配。")
     if ((current.state !== "ready" && current.state !== "disabled") || current.upgrade !== undefined || current.recovery !== undefined) throw new SubappPackageError("当前安装状态不允许升级。")
     if ((input.reviewToken === undefined) !== (input.grantedCapabilities === undefined)) throw new SubappPackageError("升级审核参数不完整。")
@@ -343,12 +425,15 @@ export class SubappPlatform {
     }
     // 候选只能被一个安装操作使用；完成全部校验后，在停止 Runtime 前同步消费。
     this.#candidates.consume(input.candidateId, input.trustedSenderId)
+    this.#candidateSourceDirectories.delete(input.candidateId)
     await this.#storageUpgrade.complete(current.installationId, currentSchema)
     await this.installations.prepareUpgrade(current.installationId, currentSchema, schema, Date.now(), nextSchema > currentSchema ? nextSchema : undefined)
     try {
       const wasVisible = this.#visibleInstallationId === current.installationId
       this.closeUi(current.installationId)
       if (wasVisible && !this.#host.isDestroyed()) this.#host.webContents.send("pi:subapps:ui-closed", current.installationId)
+      await this.eventBus.suspend(current.installationId)
+      await this.appRpc.suspend(current.installationId)
       await this.jobs.suspendInstallation(current.installationId)
       await this.runtimes.disable(current.installationId)
       await this.installations.beginUpgrade(current.installationId, { packageVersion: candidate.manifest.packageVersion, packageHash: candidate.packageHash, grant })
@@ -360,9 +445,10 @@ export class SubappPlatform {
       await this.installations.startUpgrade(current.installationId)
       await this.#startInstallation(current.installationId, { deferJobs: true })
       const completed = await this.installations.finishUpgrade(current.installationId)
+      if (sourceDirectory !== undefined) await this.installations.setSourceDirectory(current.installationId, sourceDirectory)
       await this.#storageUpgrade.complete(current.installationId, nextSchema).catch(error => console.error("[subapp] 清理已完成迁移快照失败", error))
-      this.#resumeJobs(current.installationId)
-      return completed
+      await this.#resumeJobs(current.installationId)
+      return (await this.installations.get(current.installationId)) ?? completed
     } catch (error) {
       await this.#settleUpgradeFailure(current.installationId)
       throw error
@@ -377,6 +463,21 @@ export class SubappPlatform {
     })
   }
 
+  async prepareWeeklyReport(trustedSenderId: number): Promise<string> {
+    const source = path.join(path.dirname(this.#buildWorker), "templates/weekly-report").replace(/\.asar\//, ".asar.unpacked/")
+    const candidate = await this.buildInstallCandidate({ source, trustedSenderId })
+    this.closeActiveUi()
+    return candidate.candidateId
+  }
+
+  async prepareKnowledgeBase(trustedSenderId: number): Promise<string> {
+    if (this.#closing) throw new SubappPackageError("Host 正在关闭，无法准备知识库应用。")
+    const source = path.join(path.dirname(this.#buildWorker), "templates/knowledge-base").replace(/\.asar\//, ".asar.unpacked/")
+    const candidate = await this.buildInstallCandidate({ source, trustedSenderId })
+    this.closeActiveUi()
+    return candidate.candidateId
+  }
+
   async buildInstallCandidate(input: { manifest?: SubappPackageManifest; source: string; sourceBoundary?: string; trustedSenderId: number; ttlMs?: number }): Promise<SubappInstallCandidate> {
     const local = await this.#prepareLocalBuild?.()
     const builder = local === undefined ? this.#builder : new SubappPackageBuilder({ dataRoot: this.#dataRoot, worker: this.#buildWorker, sign: local.sign, trust: local.trust })
@@ -386,7 +487,9 @@ export class SubappPlatform {
         if (manifest.minimumHostVersion !== undefined && compareSemver(this.#hostVersion, manifest.minimumHostVersion) < 0) throw new SubappPackageError(`当前 Host ${this.#hostVersion} 低于 Subapp 最低版本 ${manifest.minimumHostVersion}。`)
       },
     })
-    return this.#candidates.create({ packageHash: published.packageHash, trust: published.trust, manifest: published.manifest, trustedSenderId: input.trustedSenderId, ttlMs: input.ttlMs ?? 5 * 60_000 })
+    const candidate = this.#candidates.create({ packageHash: published.packageHash, trust: published.trust, manifest: published.manifest, trustedSenderId: input.trustedSenderId, ttlMs: input.ttlMs ?? 5 * 60_000 })
+    this.#candidateSourceDirectories.set(candidate.candidateId, await sourceDirectoryInWorkspace(this.#workspaceRoot, input.source) ?? null)
+    return candidate
   }
 
   get aiRunnerConfigured(): boolean { return this.#aiRunnerConfigured() }
@@ -458,6 +561,7 @@ export class SubappPlatform {
 
   async confirmInstall(input: { candidateId: string; trustedSenderId: number; grantedCapabilities?: readonly SubappCapabilityName[] }): Promise<SubappInstallation> {
     const candidate = this.#candidates.inspect(input.candidateId, input.trustedSenderId)
+    const sourceDirectory = this.#candidateSourceDirectories.get(input.candidateId)
     await this.#resolvePackage({ packageId: candidate.manifest.packageId, packageVersion: candidate.manifest.packageVersion, packageHash: candidate.packageHash })
     const review = await this.getInstallReview(input)
     const target = review.upgradeTargets.find(item => item.installation.installationId === review.preferredUpgradeTargetId)
@@ -470,13 +574,28 @@ export class SubappPlatform {
         grantedCapabilities: inheritedCapabilities(candidate.manifest),
       })
     }
-    const installation = await this.#installer.confirm({ candidateId: input.candidateId, trustedSenderId: input.trustedSenderId })
+    const installation = await this.#installer.confirm({ candidateId: input.candidateId, trustedSenderId: input.trustedSenderId, sourceDirectory })
+    this.#candidateSourceDirectories.delete(input.candidateId)
     await this.#startInstallation(installation.installationId)
     return (await this.installations.get(installation.installationId)) ?? installation
   }
 
+  async findSharedCapabilities(query: string, environment?: string) {
+    const root = path.join(path.dirname(this.#buildWorker), "capabilities")
+    return await Promise.all(findSharedCapabilities(query, environment).map(async capability => {
+      try {
+        const types = await readFile(path.join(root, capability.types), "utf8")
+        return {
+          ...capability, types,
+          manifest: { formatVersion: 4, sharedModules: [{ id: capability.id, minimumVersion: capability.version }] },
+        }
+      } catch { throw new SubappPackageError("共享能力类型产物缺失，请重新构建 WorkPi。") }
+    }))
+  }
+
   /** 只由 Host 计算并控制 Subapp UI 的位置；可信主窗口不能指定原始 bounds。 */
   async listInstallations(): Promise<readonly SubappInstallation[]> { return await this.installations.list() }
+
   async renameInstallation(installationId: string, name: string): Promise<SubappInstallation> {
     return await this.#withInstallationOperation(installationId, async () => await this.installations.rename(installationId, name))
   }
@@ -546,12 +665,14 @@ export class SubappPlatform {
     await this.#withInstallationOperation(installationId, async () => {
       if (await this.installations.get(installationId) === undefined) throw new SubappPackageError("installation 不存在。")
       this.closeUi(installationId)
+      await this.eventBus.suspend(installationId)
+      await this.appRpc.suspend(installationId)
       await this.jobs.suspendInstallation(installationId)
       await this.runtimes.disable(installationId)
     })
   }
 
-  /** 停止实例并删除其数据、任务和独立登录态；不可变安装包可能被其他实例引用。 */
+  /** 停止实例并删除其数据、任务和独立登录态；唯一对应的工作区源码移入系统废纸篓。 */
   async uninstallInstallation(installationId: string): Promise<void> {
     await this.#withInstallationOperation(installationId, async () => await this.#uninstallInstallation(installationId))
   }
@@ -564,6 +685,8 @@ export class SubappPlatform {
       if (installation === undefined) throw new SubappPackageError("installation 不存在。")
       if (!["ready", "disabled", "failed", "installed", "removing"].includes(installation.state)) throw new SubappPackageError("应用正在启动或升级，请稍后再卸载。")
       this.closeUi(installationId)
+      await this.eventBus.suspend(installationId)
+      await this.appRpc.suspend(installationId)
       await this.jobs.suspendInstallation(installationId)
       if (installation.state !== "removing") {
         await this.runtimes.disable(installationId)
@@ -582,11 +705,36 @@ export class SubappPlatform {
       const serviceSession = session.fromPartition(`subapp-rpc-${installationId}`)
       await serviceSession.clearStorageData()
       await serviceSession.clearCache()
+      const publicServiceSession = session.fromPartition(`subapp-host-rpc-${installationId}`)
+      await publicServiceSession.clearStorageData()
+      await publicServiceSession.clearCache()
+      const sourceDirectory = await this.#sourceDirectoryForUninstall(installation)
+      if (sourceDirectory !== undefined) await shell.trashItem(sourceDirectory)
       await this.installations.removeMetadata(installationId)
       this.#crashedInstallations.delete(installationId)
     } finally {
       this.#uninstalling.delete(installationId)
     }
+  }
+
+  async #sourceDirectoryForUninstall(installation: StoredInstallation): Promise<string | undefined> {
+    const remaining = (await this.installations.list()).filter(item => item.installationId !== installation.installationId)
+    if (installation.sourceDirectory === null) return undefined
+    let relative = installation.sourceDirectory
+    let source = relative === undefined ? undefined : await resolveWorkspaceSubappSource(this.#workspaceRoot, relative, installation.packageId)
+    if (relative === undefined) {
+      // Missing provenance is resolved only when one source matches and no same-package install has unknown provenance.
+      if (remaining.some(item => item.packageId === installation.packageId && (item.sourceDirectory === undefined || item.sourceDirectory === null))) return undefined
+      const matches = await findWorkspaceSubappSources(this.#workspaceRoot, installation.packageId)
+      if (matches.length !== 1) return undefined
+      const [match] = matches
+      if (match === undefined) return undefined
+      relative = match
+      source = await resolveWorkspaceSubappSource(this.#workspaceRoot, relative, installation.packageId)
+    }
+    if (source === undefined) return undefined
+    if (remaining.some(item => item.sourceDirectory === relative || (item.packageId === installation.packageId && (item.sourceDirectory === undefined || item.sourceDirectory === null)))) return undefined
+    return source
   }
 
   /** Job 运营面板只返回 metadata；不返回 input / progress message / 业务输出。 */
@@ -613,24 +761,29 @@ export class SubappPlatform {
   /** 工坊可清理旧应用无法自行删除的历史，每次最多处理 500 项。 */
   async clearCompletedJobs(installationId: string): Promise<number> {
     if (await this.installations.get(installationId) === undefined) throw new SubappPackageError("installation 不存在。")
-    const jobs = await this.jobs.list({ installationId, origin: "subapp", limit: 500 })
+    const jobs = await this.jobs.list({ installationId, clearableOnly: true, limit: 500 })
     let deleted = 0
     for (const job of jobs) {
-      if (job.state !== "succeeded" && job.state !== "failed" && job.state !== "cancelled") continue
-      try { await this.jobs.deleteCompleted({ jobId: job.jobId, installationId }); deleted += 1 }
+      try { await this.jobs.deleteCompleted({ jobId: job.jobId, installationId, allowHost: true }); deleted += 1 }
       catch (error) { if (await this.jobs.get(job.jobId) !== undefined) throw error }
     }
     return deleted
   }
 
   async listDiagnostics(input: { kind: SubappDiagnosticKind; installationId?: string; limit?: number }): Promise<readonly SubappDiagnosticEvent[]> {
-    const events = (await this.diagnostics.list(input)).map(event => ({
+    const events = (await this.diagnostics.list(input)).map((event): SubappDiagnosticEvent => ({
       at: event.at,
       installationId: event.installationId,
       ...(typeof event.state === "string" ? { state: event.state } : {}),
       ...(typeof event.operation === "string" ? { operation: event.operation } : {}),
       ...(typeof event.outcome === "string" ? { outcome: event.outcome } : {}),
       ...(typeof event.code === "string" ? { code: event.code } : {}),
+      ...(isDiagnosticSource(event.source) ? { source: event.source } : {}),
+      ...(event.operation === "app.rpc.call" || (typeof event.operation === "string" && event.operation.startsWith("data.")) ? {
+        ...(typeof event.method === "string" ? { method: event.method } : {}),
+        ...(typeof event.requestId === "string" ? { requestId: event.requestId } : {}),
+        ...(typeof event.durationMs === "number" ? { durationMs: event.durationMs } : {}),
+      } : {}),
     }))
     if (input.kind !== "sdk") return events
     const installations = await this.installations.list()
@@ -661,7 +814,7 @@ export class SubappPlatform {
           await this.#startInstallation(installationId, { deferJobs: true })
           await this.installations.finishUpgrade(installationId)
           await this.#storageUpgrade.complete(installationId, targetSchema).catch(error => console.error("[subapp] 清理已完成迁移快照失败", error))
-          this.#resumeJobs(installationId)
+          await this.#resumeJobs(installationId)
         } catch (error) {
           await this.#settleUpgradeFailure(installationId)
           throw error
@@ -688,6 +841,8 @@ export class SubappPlatform {
       scopedCapabilities: installation.grant.scopedCapabilities.filter(capability => !revoked.has(capability.name)),
     }
     this.closeUi(installationId)
+    await this.eventBus.suspend(installationId)
+    await this.appRpc.suspend(installationId)
     await this.jobs.suspendInstallation(installationId)
     await this.runtimes.disable(installationId)
     await this.installations.updateGrant(installationId, grant)
@@ -737,13 +892,21 @@ export class SubappPlatform {
     }
     catch (error) { console.error("[subapp] Job 恢复失败", error); return }
     this.#restoring = false
-    for (const installation of installations) this.#sdk.kickOutbox(installation.installationId)
+    const current = await this.installations.list()
+    for (const installation of current) {
+      if (installation.state !== "ready") continue
+      this.#sdk.kickOutbox(installation.installationId)
+      this.eventBus.resume(installation)
+    }
+    this.eventBus.kick()
+    await this.#extensions.refreshAgentTools()
     void this.jobs.drain().catch(error => console.error("[subapp] Job 调度失败", error))
   }
 
   async close(): Promise<void> {
     this.#closing = true
     this.jobs.beginShutdown()
+    await this.eventBus.close()
     if (this.#resizeListener !== undefined) this.#host.removeListener("resize", this.#resizeListener)
     this.#resizeListener = undefined
     this.closeActiveUi()
@@ -771,8 +934,14 @@ export class SubappPlatform {
       this.#extensions.install({ packageId: installation.packageId, installationId, extension: manifest.extension, grant: installation.grant })
       if (this.#crashedInstallations.has(installationId)) throw new SubappPackageError("Subapp Service 在启动期间崩溃。")
       if (options.deferJobs !== true) {
+        this.appRpc.resume(installationId)
+        await this.#extensions.refreshAgentTools()
         this.jobs.resumeInstallation(installationId)
         this.#sdk.kickOutbox(installationId)
+        if (!this.#restoring) {
+          const latest = await this.installations.get(installationId)
+          if (latest !== undefined) this.eventBus.resume(latest)
+        }
         if (options.resumeJobs !== false) void this.jobs.drain().catch(error => console.error("[subapp] Job 调度失败", error))
       }
     } catch (error) {
@@ -789,9 +958,13 @@ export class SubappPlatform {
       throw new SubappPackageError("应用授权与当前 package 声明不一致，拒绝启动。")
   }
 
-  #resumeJobs(installationId: string): void {
+  async #resumeJobs(installationId: string): Promise<void> {
+    this.appRpc.resume(installationId)
+    await this.#extensions.refreshAgentTools()
     this.jobs.resumeInstallation(installationId)
     this.#sdk.kickOutbox(installationId)
+    const installation = await this.installations.get(installationId)
+    if (installation !== undefined && !this.#restoring) this.eventBus.resume(installation)
     void this.jobs.drain().catch(error => console.error("[subapp] Job 调度失败", error))
   }
 
@@ -802,6 +975,7 @@ export class SubappPlatform {
     if (previous === undefined || (upgrade.phase === "prepared" && installation.rollback?.grant === undefined)) throw new SubappPackageError("升级缺少旧版本授权，无法安全回退。")
     const reference = { packageId: installation.packageId, packageVersion: previous.packageVersion, packageHash: previous.packageHash }
     const manifest = (await this.#resolvePackage(reference)).manifest
+    await this.eventBus.suspend(installation.installationId)
     await this.runtimes.disable(installation.installationId)
     await this.#sdk.closeInstallation(installation.installationId)
     if (upgrade.targetSchemaVersion !== undefined) await this.#storageUpgrade.rollback(installation.installationId, { from: upgrade.schemaVersion, to: upgrade.targetSchemaVersion, markerVersion: upgrade.storageMarkerVersion })
@@ -815,6 +989,7 @@ export class SubappPlatform {
 
   async #requireUpgradeRecovery(installationId: string, retryAllowed: boolean): Promise<void> {
     this.jobs.pauseInstallation(installationId)
+    await this.eventBus.suspend(installationId)
     await this.runtimes.fail(installationId, "升级中断，需要恢复。")
     await this.installations.requireUpgradeRecovery(installationId, retryAllowed)
   }
@@ -849,6 +1024,10 @@ export class SubappPlatform {
   }
 }
 
+/** 审计记录保留写入时的真实来源，主窗口不能把它们统一改写为 host。 */
+const isDiagnosticSource = (value: unknown): value is NonNullable<SubappDiagnosticEvent["source"]> =>
+  value === "host" || value === "subapp" || value === "agent" || value === "ui" || value === "service"
+
 const compareSemver = (left: string, right: string): number => {
   const parse = (value: string): readonly number[] => value.split("-")[0]!.split(".").map(Number)
   const [a, b] = [parse(left), parse(right)]
@@ -860,4 +1039,69 @@ const resolvePackage = async (dataRoot: string, reference: { packageId: string; 
   const directory = path.join(path.resolve(dataRoot), "subapps", "packages", reference.packageId, "versions", reference.packageVersion)
   const { manifest } = await verifySubappPackage(directory, reference, trust)
   return { directory, manifest }
+}
+
+const sourceDirectoryInWorkspace = async (workspaceRoot: string, sourceDirectory: string): Promise<string | undefined> => {
+  try {
+    const workspace = await realpath(workspaceRoot)
+    const sourceRoot = path.join(workspace, "subapps")
+    const rootInfo = await lstat(sourceRoot)
+    if (!rootInfo.isDirectory() || rootInfo.isSymbolicLink() || await realpath(sourceRoot) !== sourceRoot) return undefined
+    const source = await realpath(sourceDirectory)
+    const sourceInfo = await lstat(source)
+    if (!sourceInfo.isDirectory()) return undefined
+    const relative = path.relative(sourceRoot, source)
+    if (relative === "" || relative === ".." || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) return undefined
+    return path.join("subapps", relative).split(path.sep).join("/")
+  } catch {
+    return undefined
+  }
+}
+
+const resolveWorkspaceSubappSource = async (workspaceRoot: string, sourceDirectory: string, packageId: string): Promise<string | undefined> => {
+  const parts = sourceDirectory.split("/")
+  if (!sourceDirectory.startsWith("subapps/") || sourceDirectory.includes("\\") || parts.length < 2 || parts.some(part => part === "" || part === "." || part === "..")) return undefined
+  try {
+    const workspace = await realpath(workspaceRoot)
+    const sourceRoot = path.join(workspace, "subapps")
+    const rootInfo = await lstat(sourceRoot)
+    if (!rootInfo.isDirectory() || rootInfo.isSymbolicLink() || await realpath(sourceRoot) !== sourceRoot) return undefined
+    const source = path.resolve(workspace, ...parts)
+    const relative = path.relative(sourceRoot, source)
+    if (relative === "" || relative === ".." || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) return undefined
+    const sourceInfo = await lstat(source)
+    if (!sourceInfo.isDirectory() || sourceInfo.isSymbolicLink() || await realpath(source) !== source) return undefined
+    const manifest = await readFile(path.join(source, "manifest.json"), "utf8").then(value => JSON.parse(value) as { packageId?: unknown }).catch(() => undefined)
+    return manifest?.packageId === packageId ? source : undefined
+  } catch {
+    return undefined
+  }
+}
+
+const findWorkspaceSubappSources = async (workspaceRoot: string, packageId: string): Promise<string[]> => {
+  const workspace = await realpath(workspaceRoot).catch(() => undefined)
+  if (workspace === undefined) return []
+  const root = path.join(workspace, "subapps")
+  const rootInfo = await lstat(root).catch(() => undefined)
+  if (rootInfo === undefined || !rootInfo.isDirectory() || rootInfo.isSymbolicLink() || await realpath(root).catch(() => undefined) !== root) return []
+
+  const matches: string[] = []
+  const visit = async (directory: string, relativeParts: readonly string[], depth: number): Promise<void> => {
+    if (matches.length > 1 || depth > 16) return
+    const entries = await readdir(directory, { withFileTypes: true }).catch(() => undefined)
+    if (entries === undefined) return
+    const manifestEntry = entries.find(entry => entry.name === "manifest.json" && entry.isFile())
+    if (manifestEntry !== undefined) {
+      const manifest = await readFile(path.join(directory, manifestEntry.name), "utf8").then(value => JSON.parse(value) as { packageId?: unknown }).catch(() => undefined)
+      if (manifest?.packageId === packageId) matches.push(path.posix.join("subapps", ...relativeParts))
+      return
+    }
+    for (const entry of entries) {
+      if (!entry.isDirectory() || [".git", "node_modules", "dist", "build"].includes(entry.name)) continue
+      await visit(path.join(directory, entry.name), [...relativeParts, entry.name], depth + 1)
+      if (matches.length > 1) return
+    }
+  }
+  await visit(root, [], 0)
+  return matches
 }

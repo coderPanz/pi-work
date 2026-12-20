@@ -1,8 +1,10 @@
 import { contextBridge, ipcRenderer } from "electron"
 
-import type { SubappConditionalBatchResult, SubappJobStatus, SubappRecordCondition, SubappRecordEventTransactionResult, SubappRecordMutation, SubappRecordPage, SubappRecordQuery, SubappRecordTransactionAction, SubappRecordTransactionResult, SubappSdkOperation, SubappStorageEventTransactionResult, SubappStorageTransactionAction, SubappStorageTransactionCondition, SubappStorageTransactionResult, SubappTransactionalEvent, ViewSnapshot } from "@pi/shared-types"
+import type { SubappAppCall, SubappAppCallResult, SubappAppJobStatus, SubappAppMethod, SubappEventMessage, SubappEventSource, SubappEventTopic, SubappEventTransactionResult } from "@pi/shared-types"
+import type { SubappConditionalBatchResult, SubappDataCall, SubappDataClient, SubappDataOperationName, SubappDataResult, SubappJobStatus, SubappKnowledgeClient, SubappRecordCondition, SubappRecordEventTransactionResult, SubappRecordMutation, SubappRecordPage, SubappRecordQuery, SubappRecordTransactionAction, SubappRecordTransactionResult, SubappSdkOperation, SubappWeeklyDraft, SubappWeeklyDraftResult, SubappStorageEventTransactionResult, SubappStorageTransactionAction, SubappStorageTransactionCondition, SubappStorageTransactionResult, SubappTransactionalEvent, ViewSnapshot } from "@pi/shared-types"
 
 import { runCallbackTransaction, runCallbackTransactionAndEmit } from "./callback-transaction.ts"
+import { createPreloadUuid } from "../preload/uuid.ts"
 
 /** 仅此处可见 ipcRenderer；Subapp bundle 只能调用固定、版本化 SDK。 */
 const invoke = async <T>(operation: SubappSdkOperation, payload: Record<string, unknown>): Promise<T> =>
@@ -97,12 +99,108 @@ ipcRenderer.on("pi-subapp:theme", (_event, value: unknown) => {
   if (value !== "light" && value !== "dark") return
   for (const listener of themeListeners) listener(value)
 })
+const eventSubscriptions = new Map<string, (message: SubappEventMessage) => void>()
+ipcRenderer.on("pi-subapp:event", (_event, value: unknown) => {
+  if (typeof value !== "object" || value === null || typeof (value as { id?: unknown }).id !== "string") return
+  const { id, message } = value as { id: string; message?: SubappEventMessage }
+  if (message === undefined) {
+    eventSubscriptions.delete(id)
+    return
+  }
+  const listener = eventSubscriptions.get(id)
+  if (listener === undefined) return
+  try { listener(message) } catch { /* 应用回调不能中断 IPC。 */ }
+})
 
-const features = new Set(["storage.kv", "storage.kv.delete", "storage.transaction", "storage.transactionAndEmit", "storage.transaction.callback", "storage.transaction.callback.query", "storage.transaction.callback.emit", "storage.records", "storage.records.get", "storage.records.query", "storage.records.query.numeric-range", "storage.records.batch", "storage.records.conditionalBatch", "storage.records.transaction", "storage.records.transactionAndEmit", "storage.records.models", "storage.records.models.indexes", "storage.blobs", "workspace", "network.fetch", "browser.open", "system.lifecycle", "system.theme", "tools", "jobs", "jobs.manage", "jobs.schedule", "jobs.scheduleRecurring", "jobs.emitEvent", "jobs.idempotency", "jobs.list", "jobs.delete", "ai.run", "ai.run.outputSchema", "ai.models", "ai.run.modelId", "service.call", "service.call.aiProgress", "service.call.aiLong"])
+const features = new Set(["storage.kv", "storage.kv.delete", "storage.transaction", "storage.transactionAndEmit", "storage.transaction.callback", "storage.transaction.callback.query", "storage.transaction.callback.emit", "storage.records", "storage.records.get", "storage.records.query", "storage.records.query.numeric-range", "storage.records.batch", "storage.records.conditionalBatch", "storage.records.transaction", "storage.records.transactionAndEmit", "storage.records.models", "storage.records.models.indexes", "storage.blobs", "workspace", "network.fetch", "browser.open", "knowledge.query", "knowledge.write", "knowledge.organize", "yach.weeklyDraft.save", "system.lifecycle", "system.theme", "tools", "jobs", "jobs.manage", "jobs.schedule", "jobs.scheduleRecurring", "jobs.emitEvent", "jobs.idempotency", "jobs.list", "jobs.delete", "ai.run", "ai.run.outputSchema", "ai.models", "ai.run.modelId", "service.call", "service.call.aiProgress", "service.call.aiLong", "events", "events.publish", "events.transactionRecords", "events.list", "events.subscribe"])
 let nextServiceCall = 0
+let nextAppCall = 0
+features.add("app.rpc")
+features.add("app.data")
+const invokeAppRpc = async <T>(command: Record<string, unknown>): Promise<T> =>
+  await ipcRenderer.invoke("pi-subapp:app-rpc", command) as T
+const invokeData = async <Value>(operation: SubappDataOperationName, request: SubappDataCall): Promise<SubappDataResult<Value>> =>
+  await invokeAppRpc({ action: "data.call", callId: String(++nextAppCall), operation, request })
+
+const data: SubappDataClient = {
+  list: async installationId => await invokeAppRpc({ action: "data.list", installationId }),
+  query: async request => await invokeData("query", request),
+  get: async request => await invokeData("get", request),
+  write: async request => await invokeData("write", request),
+}
+
+const knowledge: SubappKnowledgeClient = {
+  list: async offset => await invoke<Awaited<ReturnType<SubappKnowledgeClient["list"]>>>("knowledge.list", offset === undefined ? {} : { offset }),
+  cards: async offset => await invoke<Awaited<ReturnType<SubappKnowledgeClient["cards"]>>>("knowledge.cards", offset === undefined ? {} : { offset }),
+  search: async query => await invoke<Awaited<ReturnType<SubappKnowledgeClient["search"]>>>("knowledge.search", { query }),
+  read: async request => await invoke<Awaited<ReturnType<SubappKnowledgeClient["read"]>>>("knowledge.read", { ...request }),
+  saveDocument: async input => await invoke<Awaited<ReturnType<SubappKnowledgeClient["saveDocument"]>>>("knowledge.saveDocument", { ...input }),
+  deleteDocument: async (id, revision) => await invoke<Awaited<ReturnType<SubappKnowledgeClient["deleteDocument"]>>>("knowledge.deleteDocument", { id, revision }),
+  folders: async () => await invoke<Awaited<ReturnType<SubappKnowledgeClient["folders"]>>>("knowledge.folders", {}),
+  createFolder: async name => await invoke<Awaited<ReturnType<SubappKnowledgeClient["createFolder"]>>>("knowledge.createFolder", { name }),
+  saveImage: async image => await invoke<Awaited<ReturnType<SubappKnowledgeClient["saveImage"]>>>("knowledge.saveImage", { image }),
+  readImage: async imagePath => await invoke<Awaited<ReturnType<SubappKnowledgeClient["readImage"]>>>("knowledge.readImage", { path: imagePath }),
+  organizer: {
+    list: async () => await invoke<Awaited<ReturnType<SubappKnowledgeClient["organizer"]["list"]>>>("knowledge.organizer.list", {}),
+    enable: async enabled => await invoke<Awaited<ReturnType<SubappKnowledgeClient["organizer"]["enable"]>>>("knowledge.organizer.enable", { enabled }),
+    onDemand: async enabled => await invoke<Awaited<ReturnType<SubappKnowledgeClient["organizer"]["onDemand"]>>>("knowledge.organizer.onDemand", { enabled }),
+    configure: async (modelId, dailyTokenLimit) => await invoke<Awaited<ReturnType<SubappKnowledgeClient["organizer"]["configure"]>>>("knowledge.organizer.configure", { ...(modelId === undefined ? {} : { modelId }), dailyTokenLimit }),
+    enqueue: async id => await invoke<Awaited<ReturnType<SubappKnowledgeClient["organizer"]["enqueue"]>>>("knowledge.organizer.enqueue", { id }),
+    apply: async id => await invoke<Awaited<ReturnType<SubappKnowledgeClient["organizer"]["apply"]>>>("knowledge.organizer.apply", { id }),
+    dismiss: async id => await invoke<Awaited<ReturnType<SubappKnowledgeClient["organizer"]["dismiss"]>>>("knowledge.organizer.dismiss", { id }),
+  },
+}
+Object.freeze(knowledge.organizer)
+Object.freeze(knowledge)
+
+const events = Object.freeze({
+  publish: async (name: string, payload: unknown, options?: { apiVersion?: number }): Promise<{ eventId?: string }> =>
+    await invoke("events.publish", { topic: { name, apiVersion: options?.apiVersion ?? 1 }, payload }),
+  transactionRecords: async (actions: readonly SubappRecordTransactionAction[], topic: string | SubappEventTopic, payload: unknown, conditions: readonly SubappRecordCondition[] = [], options?: { whenAuthorized?: boolean }): Promise<SubappEventTransactionResult> =>
+    await invoke("events.transactionRecords", {
+      topic: typeof topic === "string" ? { name: topic, apiVersion: 1 } : topic,
+      payload,
+      conditions,
+      actions,
+      ...(options?.whenAuthorized === undefined ? {} : { whenAuthorized: options.whenAuthorized }),
+    }),
+  list: async (): Promise<readonly SubappEventSource[]> => await invoke("events.list", {}),
+  subscribe: (filter: SubappEventSource, handler: (message: SubappEventMessage) => void): (() => void) => {
+    const id = createPreloadUuid()
+    eventSubscriptions.set(id, handler)
+    const pending = invoke("events.subscribe", { id, filter }).catch(error => {
+      eventSubscriptions.delete(id)
+      console.error("[subapp] 在线事件订阅失败", error)
+      throw error
+    })
+    let cancelled = false
+    return () => {
+      if (cancelled) return
+      cancelled = true
+      eventSubscriptions.delete(id)
+      void pending.then(() => invoke("events.unsubscribe", { id }), () => {}).catch(() => {})
+    }
+  },
+})
+
 const api = Object.freeze({
   apiVersion: 1,
   supports: (feature: string): boolean => features.has(feature),
+  knowledge,
+  data: Object.freeze(data),
+  events,
+  rpc: Object.freeze({
+    list: async (): Promise<readonly SubappAppMethod[]> => await invokeAppRpc({ action: "list" }),
+    getJob: async (jobId: string): Promise<SubappAppJobStatus | null> => await invokeAppRpc({ action: "job", jobId }),
+    cancelJob: async (jobId: string): Promise<boolean> => await invokeAppRpc({ action: "cancelJob", jobId }),
+    start: (request: SubappAppCall) => {
+      const callId = String(++nextAppCall)
+      return {
+        result: invokeAppRpc<SubappAppCallResult>({ action: "call", callId, request }),
+        cancel: (): void => { void invokeAppRpc({ action: "cancel", callId }).catch(() => {}) },
+      }
+    },
+  }),
   storage: Object.freeze({
     get: async (key: string): Promise<unknown> => await invoke("storage.kv.get", { key }),
     set: async (key: string, value: unknown): Promise<void> => await invoke("storage.kv.set", { key, value }),
@@ -138,6 +236,12 @@ const api = Object.freeze({
   }),
   network: Object.freeze({ fetch: async (url: string, method = "GET"): Promise<unknown> => await invoke("network.fetch", { url, method }) }),
   browser: Object.freeze({ open: async (url: string): Promise<void> => await invoke("browser.open", { url }) }),
+  yach: Object.freeze({
+    saveWeeklyDraft: async (draft: SubappWeeklyDraft): Promise<SubappWeeklyDraftResult> => {
+      if (!navigator.userActivation.isActive) return { ok: false, message: "请使用周报页面的保存草稿按钮。" }
+      return await invoke("yach.weeklyDraft.save", { draft })
+    },
+  }),
   ai: Object.freeze({
     models: async (): Promise<{ models: readonly { id: string; name: string }[]; modelId?: string }> => await invoke("ai.models", {}),
     run: async (sessionName: string, profile: string, prompt: string, options?: { outputSchema?: Record<string, unknown>; modelId?: string }): Promise<{ output: string }> => await invoke("ai.run", { sessionName, profile, prompt, ...(options?.outputSchema === undefined ? {} : { outputSchema: options.outputSchema }), ...(options?.modelId === undefined ? {} : { modelId: options.modelId }) }),
@@ -199,5 +303,17 @@ contextBridge.executeInMainWorld({ func: () => {
       finally { signal?.removeEventListener("abort", pending.cancel) }
     },
   })
-  Object.defineProperty(globalThis, "piSubapp", { value: Object.freeze({ ...bridge, service }), writable: false, configurable: false })
+  const rpc = Object.freeze({
+    list: bridge.rpc.list, getJob: bridge.rpc.getJob, cancelJob: bridge.rpc.cancelJob,
+    call: async (request: SubappAppCall, options: { signal?: AbortSignal } = {}): Promise<SubappAppCallResult> => {
+      const { signal } = options
+      signal?.throwIfAborted()
+      const pending = bridge.rpc.start(request)
+      signal?.addEventListener("abort", pending.cancel, { once: true })
+      if (signal?.aborted) pending.cancel()
+      try { return await pending.result }
+      finally { signal?.removeEventListener("abort", pending.cancel) }
+    },
+  })
+  Object.defineProperty(globalThis, "piSubapp", { value: Object.freeze({ ...bridge, service, rpc }), writable: false, configurable: false })
 } })

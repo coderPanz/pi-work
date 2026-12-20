@@ -2,15 +2,48 @@ import { randomUUID } from "node:crypto"
 import { mkdir, readFile, readdir, rename, rm, writeFile } from "node:fs/promises"
 import path from "node:path"
 
-import type { SubappGrant, SubappInstallation, SubappInstallationState } from "@pi/shared-types"
+import type { SubappAppCallerIdentity, SubappAppCallerTarget, SubappGrant, SubappInstallation, SubappInstallationState } from "@pi/shared-types"
 
-import { SubappPackageError } from "./package-store.ts"
+import { isSubappDisplayName, SubappPackageError } from "./package-store.ts"
 
 const installationIdPattern = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/
 
 export interface StoredInstallation extends SubappInstallation {
+  /** Workspace-relative editable source path; null means no exact path was captured; absent means a legacy record. */
+  sourceDirectory?: string | null
+  hostAppAccess?: { packageHash: string; methods: readonly string[] }
+  packageActivation?: string
+  eventEpoch?: string
+  appMethodGrants?: readonly { method: string; caller?: SubappAppCallerTarget; grantId: string }[]
+  /** 主对话 Agent 的授权与 SubApp 调用方分开保存；升级或回滚时同样清空。 */
+  agentAppGrants?: readonly { packageHash: string; method: string; grantId: string }[]
   rollback?: { packageVersion: string; packageHash: string; grant?: SubappGrant }
   upgrade?: { phase: "stopping" | "prepared" | "starting" | "recovery"; wasReady: boolean; schemaVersion: number; storageMarkerVersion: number; targetSchemaVersion?: number }
+}
+
+export const appCallerTarget = (installation: StoredInstallation): SubappAppCallerTarget => ({
+  installationId: installation.installationId,
+  packageHash: installation.packageHash,
+  packageActivation: installation.packageActivation ?? installation.packageHash,
+})
+
+/** Agent 身份只与 Agent 身份相等；undefined 表示主窗口。 */
+export const sameAppCaller = (left?: SubappAppCallerIdentity, right?: SubappAppCallerIdentity): boolean => {
+  if (left === "agent" || right === "agent") return left === "agent" && right === "agent"
+  return left?.installationId === right?.installationId && left?.packageHash === right?.packageHash && left?.packageActivation === right?.packageActivation
+}
+
+/** 调用方所属的安装实例；主窗口与 Agent 都不属于任何安装实例。 */
+export const appCallerInstallationId = (caller?: SubappAppCallerIdentity): string | undefined =>
+  caller === undefined || caller === "agent" ? undefined : caller.installationId
+
+export const appMethodGrant = (installation: StoredInstallation, method: string, caller?: SubappAppCallerIdentity): string | undefined => {
+  if (caller === "agent")
+    return installation.agentAppGrants?.find(grant => grant.packageHash === installation.packageHash && grant.method === method)?.grantId
+  return installation.appMethodGrants?.find(grant => grant.method === method && sameAppCaller(grant.caller, caller))?.grantId ??
+    (caller === undefined && installation.hostAppAccess?.packageHash === installation.packageHash && installation.hostAppAccess.methods.includes(method)
+      ? `${installation.packageHash}:${method}`
+      : undefined)
 }
 
 const transitions: Readonly<Record<SubappInstallationState, readonly SubappInstallationState[]>> = {
@@ -39,9 +72,11 @@ export class SubappInstallationStore {
   async create(input: {
     installationId?: string
     packageId: string
+    displayName?: string
     packageVersion: string
     packageHash: string
     grant: SubappGrant
+    sourceDirectory?: string | null
     now?: number
   }): Promise<StoredInstallation> {
     const installationId = input.installationId ?? randomUUID()
@@ -51,12 +86,14 @@ export class SubappInstallationStore {
     const installation: StoredInstallation = {
       installationId,
       packageId: input.packageId,
+      ...(input.displayName === undefined ? {} : { displayName: input.displayName }),
       packageVersion: input.packageVersion,
       packageHash: input.packageHash,
       state: "installed",
       createdAt: now,
       updatedAt: now,
       grant: input.grant,
+      ...(input.sourceDirectory === undefined ? {} : { sourceDirectory: input.sourceDirectory }),
     }
     const target = this.#metadataFile(installationId)
     await mkdir(path.dirname(target), { recursive: true })
@@ -91,7 +128,7 @@ export class SubappInstallationStore {
   /** 显示名称属于安装实例元数据，不修改已签名的应用包。 */
   async rename(installationId: string, name: string, now: number = Date.now()): Promise<StoredInstallation> {
     const displayName = name.trim()
-    if (displayName.length === 0 || displayName.length > 80 || Array.from(displayName).some(character => character.charCodeAt(0) < 32 || character.charCodeAt(0) === 127)) throw new SubappPackageError("应用名称须为 1 到 80 个字符，且不能包含控制字符。")
+    if (!isSubappDisplayName(displayName)) throw new SubappPackageError("应用名称须为 1 到 80 个字符，且不能包含控制字符。")
     const current = await this.#required(installationId)
     const next = { ...current, displayName, updatedAt: now }
     await writeAtomic(this.#metadataFile(installationId), next)
@@ -113,6 +150,29 @@ export class SubappInstallationStore {
     const next = { ...current, grant, updatedAt: now }
     await writeAtomic(this.#metadataFile(installationId), next)
     return next
+  }
+
+  async setAppMethodAccess(installationId: string, packageHash: string, method: string, granted: boolean, caller?: SubappAppCallerIdentity): Promise<void> {
+    const current = await this.#required(installationId)
+    if (current.packageHash !== packageHash || current.upgrade !== undefined || current.state !== "ready")
+      throw new SubappPackageError("应用已变更，请刷新公开方法后重试。")
+    if ((appMethodGrant(current, method, caller) !== undefined) === granted) return
+    if (caller === "agent") {
+      const agentAppGrants = (current.agentAppGrants ?? []).filter(grant => grant.method !== method)
+      if (granted) agentAppGrants.push({ packageHash, method, grantId: randomUUID() })
+      await writeAtomic(this.#metadataFile(installationId), { ...current, agentAppGrants })
+      return
+    }
+    const appMethodGrants = (current.appMethodGrants ?? []).filter(grant => grant.method !== method || grant.caller?.installationId !== caller?.installationId)
+    if (granted) appMethodGrants.push({ method, caller, grantId: randomUUID() })
+    const hostAppAccess = caller !== undefined || current.hostAppAccess === undefined ? current.hostAppAccess :
+      { ...current.hostAppAccess, methods: current.hostAppAccess.methods.filter(name => name !== method) }
+    await writeAtomic(this.#metadataFile(installationId), { ...current, appMethodGrants, hostAppAccess })
+  }
+
+  async rotateEventEpoch(installationId: string): Promise<void> {
+    const current = await this.#required(installationId)
+    await writeAtomic(this.#metadataFile(installationId), { ...current, eventEpoch: randomUUID() })
   }
 
   /** 在停止旧 Runtime 之前记录意图，重启后可以恢复原来的运行状态。 */
@@ -137,6 +197,10 @@ export class SubappInstallationStore {
       ...current,
       packageVersion: next.packageVersion,
       packageHash: next.packageHash,
+      hostAppAccess: undefined,
+      appMethodGrants: undefined,
+      agentAppGrants: undefined,
+      packageActivation: randomUUID(),
       rollback: { packageVersion: current.packageVersion, packageHash: current.packageHash, grant: current.grant },
       grant,
       ...(current.upgrade === undefined ? {} : { upgrade: { ...current.upgrade, phase: "prepared" } }),
@@ -155,6 +219,10 @@ export class SubappInstallationStore {
       ...current,
       packageVersion: current.rollback.packageVersion,
       packageHash: current.rollback.packageHash,
+      hostAppAccess: undefined,
+      appMethodGrants: undefined,
+      agentAppGrants: undefined,
+      packageActivation: randomUUID(),
       rollback: undefined,
       upgrade: undefined,
       recovery: undefined,
@@ -222,6 +290,13 @@ export class SubappInstallationStore {
   async removeMetadata(installationId: string): Promise<void> {
     assertInstallationId(installationId)
     await rm(path.dirname(this.#metadataFile(installationId)), { recursive: true, force: true })
+  }
+
+  async setSourceDirectory(installationId: string, sourceDirectory: string | null): Promise<StoredInstallation> {
+    const current = await this.#required(installationId)
+    const updated = { ...current, sourceDirectory, updatedAt: Date.now() }
+    await writeAtomic(this.#metadataFile(installationId), updated)
+    return updated
   }
 
   async #required(installationId: string): Promise<StoredInstallation> {

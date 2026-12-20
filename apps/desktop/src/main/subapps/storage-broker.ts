@@ -5,7 +5,7 @@ import { DatabaseSync } from "node:sqlite"
 import { isDeepStrictEqual } from "node:util"
 
 import type { JsonValue } from "@earendil-works/chord"
-import type { SubappConditionalBatchResult, SubappRecordCondition, SubappRecordEventTransactionResult, SubappRecordFilter, SubappRecordModel, SubappRecordMutation, SubappRecordPage, SubappRecordQuery, SubappRecordTransactionResult, SubappStorageEventTransactionResult, SubappStorageTransactionAction, SubappStorageTransactionCondition, SubappStorageTransactionResult, SubappTransactionalEvent } from "@pi/shared-types"
+import type { SubappConditionalBatchResult, SubappEventDelivery, SubappRecordCondition, SubappRecordEventTransactionResult, SubappRecordFilter, SubappRecordModel, SubappRecordMutation, SubappRecordPage, SubappRecordQuery, SubappRecordTransactionResult, SubappStorageEventTransactionResult, SubappStorageTransactionAction, SubappStorageTransactionCondition, SubappStorageTransactionResult, SubappTransactionalEvent } from "@pi/shared-types"
 
 import { isServiceJson, matchesServiceSchema } from "./service-schema.ts"
 import { validateRecordModels } from "./record-models.ts"
@@ -17,6 +17,8 @@ export interface StorageContext {
   workspaceId?: string
   conversationId?: string
 }
+
+export type PendingAppEvent = { jobId: string; delivery: SubappEventDelivery }
 
 export interface StorageBrokerQuotas {
   maxKvBytesPerScope: number
@@ -116,6 +118,11 @@ export class StorageBroker {
         created_at INTEGER NOT NULL,
         delivered_at INTEGER,
         PRIMARY KEY (name, event_id)
+      ) STRICT;
+      CREATE TABLE IF NOT EXISTS app_event_outbox (
+        job_id TEXT PRIMARY KEY NOT NULL,
+        created_at INTEGER NOT NULL,
+        delivery TEXT NOT NULL
       ) STRICT;
       CREATE TABLE IF NOT EXISTS storage_revision (
         id INTEGER PRIMARY KEY CHECK (id = 1),
@@ -286,6 +293,33 @@ export class StorageBroker {
     return this.#transactionRecords(context, "installation", conditionsInput, actionsInput, false, event) as SubappRecordEventTransactionResult
   }
 
+  transactionAndPublish(context: StorageContext, conditions: unknown, actions: unknown, deliveries: readonly PendingAppEvent[]): SubappRecordTransactionResult {
+    const register = (): void => {
+      if (deliveries.length === 0) return
+      const rows = deliveries.map(({ jobId, delivery }) => ({ jobId, json: JSON.stringify(delivery) }))
+      const usage = this.#database.prepare("SELECT COUNT(*) AS count, COALESCE(SUM(length(CAST(delivery AS BLOB))), 0) AS bytes FROM app_event_outbox").get() as { count: number; bytes: number }
+      if (usage.count + rows.length > 128 || usage.bytes + rows.reduce((total, row) => total + Buffer.byteLength(row.json), 0) > 4 * 1024 * 1024)
+        throw new StorageQuotaError("互联事件队列已达到上限。")
+      const insert = this.#database.prepare("INSERT INTO app_event_outbox (job_id, created_at, delivery) VALUES (?, ?, ?)")
+      const now = Date.now()
+      for (const { jobId, json } of rows) insert.run(jobId, now, json)
+    }
+    return this.#transactionRecords(context, "installation", conditions, actions, false, undefined, undefined, false, register) as SubappRecordTransactionResult
+  }
+
+  pendingAppEvents(): readonly PendingAppEvent[] {
+    const rows = this.#database.prepare("SELECT job_id, delivery FROM app_event_outbox ORDER BY created_at, job_id").all() as unknown as { job_id: string; delivery: string }[]
+    return rows.map(row => ({ jobId: row.job_id, delivery: JSON.parse(row.delivery) as SubappEventDelivery }))
+  }
+
+  acknowledgeAppEvent(jobId: string): void {
+    this.#database.prepare("DELETE FROM app_event_outbox WHERE job_id = ?").run(jobId)
+  }
+
+  hasPendingAppEvent(jobId: string): boolean {
+    return this.#database.prepare("SELECT 1 FROM app_event_outbox WHERE job_id = ?").get(jobId) !== undefined
+  }
+
   transactionStorage(context: StorageContext, conditionsInput: unknown, actionsInput: unknown): SubappStorageTransactionResult {
     return this.#transactionRecords(context, "installation", conditionsInput, actionsInput, true)
   }
@@ -326,12 +360,12 @@ export class StorageBroker {
     return row.revision
   }
 
-  #transactionRecords(context: StorageContext, scope: StorageScope, conditionsInput: unknown, actionsInput: unknown, allowKv: boolean, event?: SubappTransactionalEvent, expectedRevision?: number, preview = false): SubappStorageTransactionResult | SubappStorageEventTransactionResult {
+  #transactionRecords(context: StorageContext, scope: StorageScope, conditionsInput: unknown, actionsInput: unknown, allowKv: boolean, event?: SubappTransactionalEvent, expectedRevision?: number, preview = false, register?: () => void): SubappStorageTransactionResult | SubappStorageEventTransactionResult {
     if (preview && (scope !== "installation" || event !== undefined || expectedRevision === undefined)) throw new StorageDeniedError("存储事务预览参数无效。")
     const namespace = this.#namespace(context, scope)
     if (!isServiceJson({ conditions: conditionsInput, actions: actionsInput, ...(event === undefined ? {} : { event }) })) throw new StorageDeniedError("Records 事务请求必须为不超过 64 KiB 的 JSON。")
     const conditions = parseTransactionConditions(conditionsInput, allowKv)
-    const actions = parseTransactionActions(actionsInput, allowKv, expectedRevision !== undefined)
+    const actions = parseTransactionActions(actionsInput, allowKv, expectedRevision !== undefined || register !== undefined)
     if (conditions.length + actions.length > 100) throw new StorageDeniedError("Records 事务条件和操作合计不能超过 100 项。")
     const requestHash = event === undefined ? undefined : createHash("sha256").update(JSON.stringify({ conditions: conditionsInput, actions: actionsInput, event })).digest("hex")
     return this.#withRecordTransaction(scope, namespace, () => {
@@ -367,6 +401,7 @@ export class StorageBroker {
         if (bytes > 1024 * 1024) throw new StorageDeniedError("Records 事务读取结果超过 1 MiB。")
         results.push(result)
       }
+      register?.()
       if (event === undefined) return { ok: true, results }
       const now = Date.now()
       this.#database.prepare("DELETE FROM event_outbox WHERE delivered_at IS NOT NULL AND delivered_at < ?").run(now - 7 * 24 * 60 * 60 * 1_000)

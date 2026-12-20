@@ -1,6 +1,7 @@
-import type { SubappInstallation, SubappRuntimeStatus } from "@pi/shared-types"
+import type { SubappAppCall, SubappAppCallSource, SubappDataOperationTarget, SubappPackageManifest, SubappInstallation, SubappRuntimeStatus, SubappServiceMethod, SubappServiceResult } from "@pi/shared-types"
 
 import type { SubappInstallationStore } from "./installation-store.ts"
+import type { SubappAppCallerTarget, SubappEventMessage } from "@pi/shared-types"
 import { SubappPackageError } from "./package-store.ts"
 
 export interface SubappRuntimeHandle {
@@ -9,6 +10,12 @@ export interface SubappRuntimeHandle {
   /** UI Runtime 可显示任意 Web UI；Host 只控制可见性与边界，不读取 DOM 或页面状态。 */
   setUiVisible?(visible: boolean, bounds?: { x: number; y: number; width: number; height: number }): void | Promise<void>
   reloadUi?(): Promise<void>
+  readonly uiStartsOnDemand?: boolean
+  publicMethods?(): readonly SubappServiceMethod[]
+  interop?(): SubappPackageManifest["interop"]
+  callDataOperation?(target: SubappDataOperationTarget, input: unknown, timeoutMs: number | undefined, requestId: string, signal: AbortSignal, source: SubappAppCallSource): Promise<SubappServiceResult>
+  callPublicMethod?(request: SubappAppCall, requestId: string, signal: AbortSignal, source: SubappAppCallSource, queued: boolean): Promise<SubappServiceResult>
+  callEvent?(target: SubappAppCallerTarget, message: SubappEventMessage, requestId: string, signal: AbortSignal): Promise<SubappServiceResult>
 }
 
 /** M1 Runtime Adapter 的正式边界；后续实现只能创建 sandboxed UI / Service WebContents。 */
@@ -41,6 +48,29 @@ export class SubappRuntimeManager {
     return this.#active.get(installationId) === runtime
   }
 
+  publicMethods(installationId: string): readonly SubappServiceMethod[] {
+    return this.#active.get(installationId)?.publicMethods?.() ?? []
+  }
+
+  interop(installationId: string): SubappPackageManifest["interop"] {
+    return this.#active.get(installationId)?.interop?.()
+  }
+
+  async callDataOperation(target: SubappDataOperationTarget, input: unknown, timeoutMs: number | undefined, requestId: string, signal: AbortSignal, source: SubappAppCallSource): Promise<SubappServiceResult> {
+    return await this.#active.get(target.installationId)?.callDataOperation?.(target, input, timeoutMs, requestId, signal, source)
+      ?? { ok: false, code: "runtime_unavailable", message: "应用 Service 未运行。" }
+  }
+
+  async callEvent(target: SubappAppCallerTarget, message: SubappEventMessage, requestId: string, signal: AbortSignal): Promise<SubappServiceResult> {
+    return await this.#active.get(target.installationId)?.callEvent?.(target, message, requestId, signal)
+      ?? { ok: false, code: "runtime_unavailable", message: "应用 Service 未运行。" }
+  }
+
+  async callPublicMethod(request: SubappAppCall, requestId: string, signal: AbortSignal, source: SubappAppCallSource, queued: boolean): Promise<SubappServiceResult> {
+    return await this.#active.get(request.installationId)?.callPublicMethod?.(request, requestId, signal, source, queued)
+      ?? { ok: false, code: "runtime_unavailable", message: "应用 Service 未运行。" }
+  }
+
   async start(installationId: string): Promise<SubappRuntimeStatus> {
     const installation = await this.#installations.get(installationId)
     if (installation === undefined) throw new SubappPackageError("installation 不存在。")
@@ -56,7 +86,7 @@ export class SubappRuntimeManager {
       await runtime.start()
       this.#active.set(installationId, runtime)
       await this.#installations.transition(installationId, "ready")
-      const ready: SubappRuntimeStatus = { installationId, ui: "ready", service: "ready", updatedAt: Date.now() }
+      const ready: SubappRuntimeStatus = { installationId, ui: runtime.uiStartsOnDemand === true ? "stopped" : "ready", service: "ready", updatedAt: Date.now() }
       this.#status.set(installationId, ready)
       return ready
     } catch (error) {
@@ -96,6 +126,7 @@ export class SubappRuntimeManager {
     if (runtime.setUiVisible === undefined) throw new SubappPackageError("当前 Runtime 不支持 UI View。")
     try {
       await runtime.setUiVisible(true, bounds)
+      this.#markUiReady(installationId, runtime)
     } catch (error) {
       // WebContentsView 可能已被 Chromium 销毁；仅在旧 Runtime 仍有效且 Service 未崩溃时重建。
       if (this.#active.get(installationId) !== runtime || canRestart?.() === false) throw error
@@ -122,7 +153,14 @@ export class SubappRuntimeManager {
       const restarted = this.#active.get(installationId)
       if (restarted?.setUiVisible === undefined) throw new SubappPackageError("重建后 Runtime 不支持 UI View。")
       await restarted.setUiVisible(true, bounds)
+      this.#markUiReady(installationId, restarted)
     }
+  }
+
+  #markUiReady(installationId: string, runtime: SubappRuntimeHandle): void {
+    const status = this.#status.get(installationId)
+    if (this.isCurrent(installationId, runtime) && status !== undefined && status.ui !== "ready")
+      this.#status.set(installationId, { ...status, ui: "ready", updatedAt: Date.now() })
   }
 
   async resizeUi(installationId: string, bounds: { x: number; y: number; width: number; height: number }): Promise<void> {

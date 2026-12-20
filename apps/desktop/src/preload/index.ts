@@ -10,7 +10,9 @@ import { contextBridge, ipcRenderer, type IpcRendererEvent } from "electron"
 
 // IPC_INVOKE_CHANNEL：“pi:invoke”
 import { IPC_INVOKE_CHANNEL, PUSH_CHANNELS } from "@pi/shared-types"
-import type { BridgeInvoke, BridgeSubscribe, BrowserHostBridge, BrowserState, HostOverlayHostBridge, PiBridge, SubappHostBridge } from "@pi/shared-types"
+import type { BridgeInvoke, BridgeSubscribe, BrowserHostBridge, BrowserState, HostOverlayHostBridge, PiBridge, SubappEventMessage, SubappHostBridge } from "@pi/shared-types"
+
+import { createPreloadUuid } from "./uuid.ts"
 
 // 渲染进程发起调用、等待主进程返回结果，返回 Promise
 const invoke: BridgeInvoke = async (channel, request) => await ipcRenderer.invoke(IPC_INVOKE_CHANNEL, channel, request)
@@ -34,13 +36,61 @@ const subscribe: BridgeSubscribe = (channel, listener) => {
   
 }
 
+const subappData: SubappHostBridge["data"] = {
+  list: async installationId => await ipcRenderer.invoke("pi:subapps:app-data", "list", installationId),
+  query: async request => await ipcRenderer.invoke("pi:subapps:app-data", "query", request),
+  get: async request => await ipcRenderer.invoke("pi:subapps:app-data", "get", request),
+  write: async request => await ipcRenderer.invoke("pi:subapps:app-data", "write", request),
+}
+
+const subappEventSubscriptions = new Map<string, (message: SubappEventMessage) => void>()
+ipcRenderer.on("pi:subapps:event", (_event: IpcRendererEvent, value: unknown) => {
+  if (typeof value !== "object" || value === null || typeof (value as { id?: unknown }).id !== "string") return
+  const { id, message } = value as { id: string; message?: SubappEventMessage }
+  if (message === undefined) {
+    subappEventSubscriptions.delete(id)
+    return
+  }
+  const listener = subappEventSubscriptions.get(id)
+  if (listener === undefined) return
+  try { listener(message) } catch { /* 主窗口回调不能中断 IPC。 */ }
+})
+
 const subapps: SubappHostBridge = Object.freeze({
+  prepareWeeklyReport: async () => await ipcRenderer.invoke("pi:subapps:prepare-weekly-report"),
+  prepareKnowledgeBase: async () => await ipcRenderer.invoke("pi:subapps:prepare-knowledge-base"),
   getInstallReview: async candidateId => await ipcRenderer.invoke("pi:subapps:get-install-review", candidateId),
   confirmInstall: async request => await ipcRenderer.invoke("pi:subapps:confirm-install", request),
   confirmUpgrade: async request => await ipcRenderer.invoke("pi:subapps:confirm-upgrade", request),
   canRotateLocalSigning: async () => await ipcRenderer.invoke("pi:subapps:can-rotate-local-signing"),
   rotateLocalSigning: async () => await ipcRenderer.invoke("pi:subapps:rotate-local-signing"),
   listInstallations: async () => await ipcRenderer.invoke("pi:subapps:list-installations"),
+  listAppMethods: async installationId => await ipcRenderer.invoke("pi:subapps:list-app-methods", installationId),
+  listAppMethodCallers: async target => await ipcRenderer.invoke("pi:subapps:list-app-method-callers", target),
+  setAppMethodAccess: async (target, granted, caller) => await ipcRenderer.invoke("pi:subapps:set-app-method-access", target, granted, caller),
+  listEventAccess: async installationId => await ipcRenderer.invoke("pi:subapps:list-event-access", installationId),
+  setEventAccess: async (access, granted) => await ipcRenderer.invoke("pi:subapps:set-event-access", access, granted),
+  listEventSources: async () => await ipcRenderer.invoke("pi:subapps:list-event-sources"),
+  subscribeEvent: (source, listener) => {
+    const id = createPreloadUuid()
+    subappEventSubscriptions.set(id, listener)
+    const pending = ipcRenderer.invoke("pi:subapps:subscribe-event", id, source).catch(error => {
+      subappEventSubscriptions.delete(id)
+      console.error("[subapps] 主窗口事件订阅失败", error)
+      throw error
+    })
+    let cancelled = false
+    return () => {
+      if (cancelled) return
+      cancelled = true
+      subappEventSubscriptions.delete(id)
+      void pending.then(() => ipcRenderer.invoke("pi:subapps:unsubscribe-event", id), () => {}).catch(() => {})
+    }
+  },
+  data: Object.freeze(subappData),
+  callAppMethod: async request => await ipcRenderer.invoke("pi:subapps:call-app-method", request),
+  getAppJobStatus: async jobId => await ipcRenderer.invoke("pi:subapps:app-job-status", jobId),
+  cancelAppJob: async jobId => await ipcRenderer.invoke("pi:subapps:cancel-app-job", jobId),
   renameInstallation: async (installationId, name) => await ipcRenderer.invoke("pi:subapps:rename-installation", installationId, name),
   setAiModel: async (installationId, modelId) => await ipcRenderer.invoke("pi:subapps:set-ai-model", installationId, modelId),
   openUi: async installationId => await ipcRenderer.invoke("pi:subapps:open-ui", installationId),
@@ -107,7 +157,6 @@ const browser: BrowserHostBridge = Object.freeze({
 
 const api: PiBridge & { debug: { ping(): string } } = {
   invoke,
-  setKnowledgeDirty: dirty => ipcRenderer.send("pi:knowledge:dirty", dirty),
   subscribe,
   subapps,
   browser,

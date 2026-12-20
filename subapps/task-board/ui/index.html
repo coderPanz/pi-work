@@ -8,6 +8,7 @@
     body { font: 16px system-ui, sans-serif; max-width: 640px; margin: 48px auto; padding: 0 20px; color: #252b35; }
     form { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0; } input { flex: 1; min-width: 140px; padding: 10px; } button { padding: 10px 16px; }
     li { padding: 8px 0; } #message { color: #a32d2d; min-height: 1.5em; }
+    #weekly-events-status { color: #4b5563; min-height: 1.5em; }
   </style>
 </head>
 <body>
@@ -35,6 +36,9 @@
   <button id="cancel-job" type="button" disabled>取消统计</button>
   <p id="summary" role="status"></p>
   <ul id="background-jobs" aria-label="后台统计任务"></ul>
+  <h2>周报事件</h2>
+  <p id="weekly-events-status" role="status"></p>
+  <ul id="weekly-events" aria-label="最近收到的周报事件"></ul>
   <script>
     const form = document.getElementById("task-form")
     const title = document.getElementById("title")
@@ -55,6 +59,8 @@
     const cancelJob = document.getElementById("cancel-job")
     const summary = document.getElementById("summary")
     const backgroundJobs = document.getElementById("background-jobs")
+    const weeklyEventsStatus = document.getElementById("weekly-events-status")
+    const weeklyEvents = document.getElementById("weekly-events")
     const canBatch = window.piSubapp.supports("storage.records.batch")
     const canQuery = window.piSubapp.supports("storage.records.query")
     const canEdit = canBatch && canQuery && window.piSubapp.supports("storage.records.get") && window.piSubapp.supports("storage.records.conditionalBatch")
@@ -62,6 +68,7 @@
     const canListJobs = window.piSubapp.supports("jobs.list")
     const canRepeat = window.piSubapp.supports("jobs.scheduleRecurring") && canListJobs
     const canDeleteJob = window.piSubapp.supports("jobs.delete")
+    const canSubscribeEvents = window.piSubapp.supports("events") && window.piSubapp.supports("events.list") && window.piSubapp.supports("events.subscribe")
     cancelJob.hidden = canListJobs
     refreshJobsButton.hidden = !canListJobs
     scheduleDelay.disabled = !canSchedule
@@ -101,7 +108,18 @@
       tasks.replaceChildren(...result.items.map(item => {
         const row = document.createElement("li")
         const text = document.createElement("span")
-        text.textContent = item.title + (item.labels?.length ? `（${item.labels.join("、")}）` : "")
+        const completed = item.status === "completed"
+        text.textContent = item.title + (item.labels?.length ? `（${item.labels.join("、")}）` : "") + (completed ? " · 已完成" : "")
+        const toggle = document.createElement("button")
+        toggle.type = "button"
+        toggle.textContent = completed ? "重新打开" : "完成"
+        toggle.setAttribute("aria-label", `${completed ? "重新打开" : "完成"} ${item.title}`)
+        toggle.disabled = !canEdit
+        toggle.addEventListener("click", () => { void run(async () => {
+          const result = await window.piSubapp.service.call("set_task_completed", { expected: item, completed: !completed })
+          await refresh(currentLabel, cursors)
+          if (!result.ok) message.textContent = "任务已被修改或删除，请检查最新内容。"
+        }) })
         const edit = document.createElement("button")
         edit.type = "button"
         edit.textContent = "编辑"
@@ -124,7 +142,7 @@
           await refresh(currentLabel, [undefined])
           if (!result.ok) message.textContent = "任务已被修改或删除，请检查最新内容。"
         }) })
-        row.append(text, edit, remove)
+        row.append(text, toggle, edit, remove)
         return row
       }))
       page.textContent = canQuery ? `第 ${cursors.length} 页` : ""
@@ -303,6 +321,59 @@
       try { await window.piSubapp.jobs.cancel(currentJob) }
       catch (error) { summary.textContent = error.message }
     })
+    const recentWeeklyEvents = []
+    let unsubscribeWeeklyEvents
+    let weeklyEventsVisible = true
+    let weeklyEventsGeneration = 0
+    const renderWeeklyEvents = () => {
+      weeklyEvents.replaceChildren(...recentWeeklyEvents.map(event => {
+        const row = document.createElement("li")
+        row.textContent = `事件 ${event.eventId} · 草稿 ${event.draftId} · 周起始 ${event.weekStart}`
+        return row
+      }))
+    }
+    const stopWeeklyEvents = () => {
+      unsubscribeWeeklyEvents?.()
+      unsubscribeWeeklyEvents = undefined
+    }
+    const startWeeklyEvents = async () => {
+      if (!canSubscribeEvents) { weeklyEventsStatus.textContent = "当前宿主不支持互联事件。"; return }
+      if (!weeklyEventsVisible) return
+      const generation = ++weeklyEventsGeneration
+      stopWeeklyEvents()
+      try {
+        const sources = await window.piSubapp.events.list()
+        if (generation !== weeklyEventsGeneration || !weeklyEventsVisible) return
+        const source = sources.find(item => item.publisher.packageId === "weekly-report" && item.name === "managed_draft_saved" && item.apiVersion === 1)
+        if (!source) { weeklyEventsStatus.textContent = "当前没有已授权的周报事件。"; return }
+        const unsubscribe = window.piSubapp.events.subscribe(source, message => {
+          const payload = message?.payload
+          if (typeof message?.eventId !== "string" || typeof payload?.draftId !== "string" || typeof payload?.weekStart !== "string") return
+          recentWeeklyEvents.unshift({ eventId: message.eventId, draftId: payload.draftId, weekStart: payload.weekStart })
+          recentWeeklyEvents.splice(20)
+          renderWeeklyEvents()
+        })
+        if (generation !== weeklyEventsGeneration || !weeklyEventsVisible) { unsubscribe(); return }
+        unsubscribeWeeklyEvents = unsubscribe
+        weeklyEventsStatus.textContent = "正在监听周报事件。"
+      } catch (error) {
+        if (generation === weeklyEventsGeneration) weeklyEventsStatus.textContent = error.message
+      }
+    }
+    window.piSubapp.system.onLifecycle(event => {
+      weeklyEventsVisible = event.type === "shown"
+      if (weeklyEventsVisible) void startWeeklyEvents()
+      else {
+        ++weeklyEventsGeneration
+        stopWeeklyEvents()
+        weeklyEventsStatus.textContent = "页面隐藏时已暂停周报事件。"
+      }
+    })
+    window.addEventListener("pagehide", () => {
+      ++weeklyEventsGeneration
+      stopWeeklyEvents()
+    })
+    void startWeeklyEvents()
     void run(async () => await refresh("", [undefined]))
   </script>
 </body>

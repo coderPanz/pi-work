@@ -6,9 +6,12 @@ import type { SubappInstallCandidate, SubappPackageManifest, SubappPackageSignat
 
 import { validateSubappExtensionManifest } from "./extension-manifest.ts"
 import { SubappPackageTrustStore } from "./package-trust.ts"
+import { validateInterop } from "./data-gateway.ts"
 import { validateJsonSchema, validateServiceMethods } from "./service-schema.ts"
 import { validateRecordModels } from "./record-models.ts"
 import { migrationCapabilities, validateMigrationPlan } from "./migration-plan.ts"
+
+import { resolveSharedCapabilities } from "../../capabilities/registry.ts"
 
 const idPattern = /^[a-z][a-z0-9-]{0,63}$/
 const versionPattern = /^[0-9]+\.[0-9]+\.[0-9]+(?:-[a-z0-9.-]+)?$/
@@ -22,6 +25,10 @@ export class SubappPackageError extends Error {
     super(message)
     this.name = "SubappPackageError"
   }
+}
+
+export function isSubappDisplayName(name: string): boolean {
+  return name.length > 0 && name.length <= 80 && [...name].every(character => character.charCodeAt(0) >= 32 && character.charCodeAt(0) !== 127)
 }
 
 /**
@@ -154,16 +161,16 @@ export class SubappInstallCandidateStore {
 }
 
 const validateManifest = (manifest: SubappPackageManifest): void => {
-  if ((manifest.formatVersion !== 1 && manifest.formatVersion !== 2 && manifest.formatVersion !== 3) || manifest.apiVersion !== 1) throw new SubappPackageError("不支持的 Subapp package / API 版本。")
+  if (![1, 2, 3, 4, 5].includes(manifest.formatVersion) || manifest.apiVersion !== 1) throw new SubappPackageError("不支持的 Subapp package / API 版本。")
   if (manifest.minimumHostVersion !== undefined && !versionPattern.test(manifest.minimumHostVersion)) throw new SubappPackageError("minimumHostVersion 必须是 semver。")
   if (manifest.storageSchemaVersion !== undefined && (!Number.isSafeInteger(manifest.storageSchemaVersion) || manifest.storageSchemaVersion < 1)) throw new SubappPackageError("storageSchemaVersion 必须为正整数。")
   if (manifest.recordModels !== undefined) {
-    if (manifest.formatVersion !== 3 || manifest.storageSchemaVersion === undefined || !manifest.capabilities.some(capability => capability.name === "storage.records")) throw new SubappPackageError("记录模型需要 v3、storageSchemaVersion 和 storage.records。")
+    if (manifest.formatVersion < 3 || manifest.storageSchemaVersion === undefined || !manifest.capabilities.some(capability => capability.name === "storage.records")) throw new SubappPackageError("记录模型需要 v3、storageSchemaVersion 和 storage.records。")
     try { validateRecordModels(manifest.recordModels) }
     catch (error) { throw new SubappPackageError(error instanceof Error ? error.message : "记录模型无效。") }
   }
   if (manifest.storageMigrations !== undefined) {
-    if (manifest.formatVersion !== 3 || manifest.storageSchemaVersion === undefined || !manifest.capabilities.some(capability => capability.name === "storage.records" || capability.name === "storage.kv")) throw new SubappPackageError("数据迁移需要 v3、storageSchemaVersion 和存储能力。")
+    if (manifest.formatVersion < 3 || manifest.storageSchemaVersion === undefined || !manifest.capabilities.some(capability => capability.name === "storage.records" || capability.name === "storage.kv")) throw new SubappPackageError("数据迁移需要 v3、storageSchemaVersion 和存储能力。")
     try { validateMigrationPlan(manifest.storageMigrations, manifest.storageSchemaVersion) }
     catch (error) { throw new SubappPackageError(error instanceof Error ? error.message : "数据迁移声明无效。") }
     for (const required of migrationCapabilities(manifest.storageMigrations)) {
@@ -171,7 +178,7 @@ const validateManifest = (manifest: SubappPackageManifest): void => {
     }
   }
   if (manifest.jobEvents !== undefined) {
-    if (manifest.formatVersion !== 3 || !manifest.capabilities.some(capability => capability.name === "jobs.manage") || !Array.isArray(manifest.jobEvents) || manifest.jobEvents.length === 0 || manifest.jobEvents.length > 32) throw new SubappPackageError("任务事件需要 v3、jobs.manage 和 1 至 32 个声明。")
+    if (manifest.formatVersion < 3 || !manifest.capabilities.some(capability => capability.name === "jobs.manage") || !Array.isArray(manifest.jobEvents) || manifest.jobEvents.length === 0 || manifest.jobEvents.length > 32) throw new SubappPackageError("任务事件需要 v3、jobs.manage 和 1 至 32 个声明。")
     const events = new Set<string>()
     for (const event of manifest.jobEvents) {
       if (typeof event !== "object" || event === null || Array.isArray(event) || Object.keys(event).some(key => !["name", "inputSchema"].includes(key)) || typeof event.name !== "string" || !/^[a-z][a-z0-9_]{0,63}$/.test(event.name) || events.has(event.name)) throw new SubappPackageError("任务事件名称无效或重复。")
@@ -183,12 +190,16 @@ const validateManifest = (manifest: SubappPackageManifest): void => {
   if (!idPattern.test(manifest.packageId) || !versionPattern.test(manifest.packageVersion))
     throw new SubappPackageError("packageId 或 packageVersion 格式无效。")
   if (manifest.name.trim() === "" || manifest.description.trim() === "") throw new SubappPackageError("package 必须包含名称和描述。")
+  if (manifest.formatVersion >= 4 && !isSubappDisplayName(manifest.name.trim()))
+    throw new SubappPackageError("应用名称须为 1 到 80 个字符，且不能包含控制字符。")
   if (manifest.ui.entry !== "ui/index.html" || manifest.service.entry !== "service/index.js")
     throw new SubappPackageError("当前 package format 只允许固定的 UI / Service 入口。")
   if (manifest.service.methods !== undefined) {
-    try { validateServiceMethods(manifest.service.methods, manifest.capabilities.map(capability => capability.name)) }
+    try { validateServiceMethods(manifest.service.methods, manifest.capabilities.map(capability => capability.name), manifest.formatVersion >= 5 && manifest.externalUi === undefined, (manifest.recordModels ?? []).map(model => model.collection)) }
     catch (error) { throw new SubappPackageError(error instanceof Error ? error.message : "Service 方法声明无效。") }
   }
+  try { validateInterop(manifest) }
+  catch (error) { throw new SubappPackageError(error instanceof Error ? error.message : "互联声明无效。") }
   if (manifest.extension !== undefined) {
     validateSubappExtensionManifest(manifest.extension)
     const requested = new Set(manifest.capabilities.map(capability => capability.name))
@@ -201,6 +212,11 @@ const validateManifest = (manifest: SubappPackageManifest): void => {
     if (capability.reason.trim() === "" || names.has(capability.name)) throw new SubappPackageError("capability 声明重复或缺少用途说明。")
     names.add(capability.name)
   }
+  try { resolveSharedCapabilities(manifest) }
+  catch (error) { throw new SubappPackageError(error instanceof Error ? error.message : "共享能力声明无效。") }
+  const yachDraft = manifest.capabilities.find(capability => capability.name === "yach.weeklyDraft.save")
+  if (yachDraft !== undefined && (manifest.formatVersion < 4 || manifest.externalUi !== undefined || (yachDraft.scopes?.length ?? 0) !== 0))
+    throw new SubappPackageError("yach.weeklyDraft.save 仅适用于 v4 起的本地 Subapp UI，不能声明 scope。")
   const embedOrigins = manifest.embedOrigins ?? []
   const redirectOrigins = manifest.embedRedirectOrigins ?? []
   const externalUi = manifest.externalUi

@@ -5,24 +5,33 @@ import { isDeepStrictEqual } from "node:util"
 
 import { ipcMain, nativeTheme, protocol, session, WebContentsView } from "electron"
 import type { BrowserWindow, WebContents } from "electron"
-import type { SubappCapabilityName, SubappInstallation, SubappPackageManifest, SubappSdkRequest, SubappServiceMethod, ViewSnapshot } from "@pi/shared-types"
+import type { SubappAppCall, SubappAppCallerTarget, SubappAppCallSource, SubappDataOperationManifest, SubappDataOperationTarget, SubappCapabilityName, SubappInstallation, SubappPackageManifest, SubappSdkRequest, SubappServiceMethod, SubappServiceResult, ViewSnapshot } from "@pi/shared-types"
 import { SubappJobScheduler, type SubappJobExecutor } from "./job-scheduler.ts"
 import type { SubappToolRpc, SubappToolRpcResponse } from "./extension-proxy.ts"
 
+import type { SubappAppRpc } from "./app-rpc.ts"
+import type { SubappEventBus } from "./event-bus.ts"
+import type { SubappEventMessage, SubappEventSubscription } from "@pi/shared-types"
+import { dataServiceInput, isDataRecordWrite, readDataCall } from "./data-gateway.ts"
+import { appCallerTarget, sameAppCaller } from "./installation-store.ts"
 import type { SubappRuntimeFactory, SubappRuntimeHandle } from "./runtime-manager.ts"
 import { SubappPackageError } from "./package-store.ts"
-import { isServiceJson, matchesServiceSchema } from "./service-schema.ts"
+import { isAppCall, isAppInstallationId, isAppJobId, isServiceJson, matchesServiceSchema } from "./service-schema.ts"
 import { SubappSdkBrokerDispatcher, subappBrowserUrl } from "./sdk-dispatcher.ts"
 import { StorageDeniedError, StorageQuotaError } from "./storage-broker.ts"
 import { SubappResourceQuotaError } from "./job-resource-governor.ts"
 import { diagnosticMismatch } from "./diagnostic-assertions.ts"
+import { resolveSharedCapabilities, sharedCapabilityPrefix } from "../../capabilities/registry.ts"
 
 const scheme = "pi-subapp"
-const packageRoots = new Map<string, { directory: string; policy: string }>()
+const packageRoots = new Map<string, { directory: string; policy: string; sharedAssets: ReadonlySet<string> }>()
 let sharedChatDirectory: string | undefined
 export const configureSubappSharedChat = (directory: string): void => { sharedChatDirectory = path.resolve(directory) }
+let sharedCapabilitiesDirectory: string | undefined
+export const configureSubappSharedCapabilities = (directory: string): void => { sharedCapabilitiesDirectory = path.resolve(directory) }
 let protocolInstalled = false
 let schemeRegistered = false
+const uiAppRpc = new Map<number, { url: string; dispatch: (command: Record<string, unknown>) => Promise<unknown> }>()
 const sdkSenders = new Map<number, (request: SubappSdkRequest) => Promise<unknown>>()
 const isClipboardPermission = (permission: string): boolean => ["clipboard-read", "clipboard-sanitized-write", "deprecated-sync-clipboard-read"].includes(permission)
 const serviceSenders = new Map<string, WebContents>()
@@ -105,8 +114,8 @@ const diagnosticInput = (item: SubappRuntimeDiagnosticCase, saved: ReadonlyMap<s
   return value
 }
 
-/** 诊断 Session 不允许请求任何外部地址，也不能读取其他应用的 package。 */
-const restrictDiagnosticSession = (target: Electron.Session, installationId: string): void => {
+/** 本地执行 Session 只加载当前安装的包及内存资源。 */
+const restrictLocalSession = (target: Electron.Session, installationId: string): void => {
   target.setPermissionRequestHandler((_contents, _permission, callback) => callback(false))
   target.setPermissionCheckHandler(() => false)
   target.webRequest.onBeforeRequest((details, callback) => {
@@ -264,7 +273,7 @@ export const runSubappRuntimeDiagnostic = async (input: { host: BrowserWindow; p
         deniedRequests += 1
         throw new SubappPackageError("运行诊断不授予该平台能力。")
       } },
-      methods: input.manifest.service.methods ?? [], uiStorageWritesAllowed: false, allowedOrigins: new Set(), diagnostic: true, diagnosticUiCalls: (input.uiSteps?.length ?? 0) > 0,
+      manifest: input.manifest, allowedOrigins: new Set(), diagnostic: true, diagnosticUiCalls: (input.uiSteps?.length ?? 0) > 0,
     })
     const start = runtime.start()
     const timeout = new Promise<never>((_resolve, reject) => { timer = setTimeout(() => reject(new SubappPackageError("Subapp 运行诊断启动超时。")), 8_000) })
@@ -272,6 +281,7 @@ export const runSubappRuntimeDiagnostic = async (input: { host: BrowserWindow; p
     if (timer !== undefined) clearTimeout(timer)
     diagnosticReady = true
     runtime.releaseDiagnosticUiCalls()
+    if ((input.uiSteps?.length ?? 0) > 0 && (input.manifest.sharedModules?.length ?? 0) > 0) await runtime.setUiVisible(true)
     const settleJobs = async (): Promise<boolean> => {
       if (scheduler === undefined) return true
       const deadline = Date.now() + 3_000
@@ -554,7 +564,7 @@ export const installSubappProtocol = (): void => {
     if (typeof input !== "object" || input === null || typeof (input as { requestId?: unknown }).requestId !== "string" || typeof (input as { ok?: unknown }).ok !== "boolean") throw new SubappPackageError("无效的 Subapp Service 响应。")
     const result = input as { requestId: string; ok: boolean; value?: unknown }
     const pending = pendingServiceCalls.get(result.requestId)
-    if (pending === undefined || pending.senderId !== event.sender.id) throw new SubappPackageError("不受信任的 Subapp Service 响应。")
+    if (pending === undefined || pending.senderId !== event.sender.id || event.senderFrame !== event.sender.mainFrame) throw new SubappPackageError("不受信任的 Subapp Service 响应。")
     pendingServiceCalls.delete(result.requestId)
     pending.resolve({ ok: result.ok, value: result.value })
   })
@@ -564,24 +574,54 @@ export const installSubappProtocol = (): void => {
     if (cancel === undefined) throw new SubappPackageError("不受信任的 Subapp Service 取消请求。")
     cancel((input as { callId: string }).callId)
   })
+  ipcMain.handle("pi-subapp:app-rpc", async (event, input: unknown) => {
+    const caller = uiAppRpc.get(event.sender.id)
+    const frame = event.senderFrame
+    if (caller === undefined || frame === null || frame !== event.sender.mainFrame ||
+        frame.url.split(/[?#]/, 1)[0] !== caller.url || input === null || typeof input !== "object" || Array.isArray(input))
+      throw new SubappPackageError("仅声明互联请求的本地 SubApp 主页面可以调用 App RPC。")
+    return await caller.dispatch(input as Record<string, unknown>)
+  })
   ipcMain.handle("pi-subapp:sdk", async (event, request: unknown) => {
     const dispatch = sdkSenders.get(event.sender.id)
     if (dispatch === undefined || !isSdkRequest(request)) throw new SubappPackageError("不受信任或无效的 Subapp SDK 请求。")
+    if (request.operation === "yach.weeklyDraft.save" && event.senderFrame !== event.sender.mainFrame)
+      throw new SubappPackageError("仅本地 Subapp 主页面可以保存周报草稿。")
+    if (request.operation.startsWith("events.") &&
+        (event.senderFrame === null || event.senderFrame !== event.sender.mainFrame ||
+          !/^pi-subapp:\/\/[a-zA-Z0-9_-]+\/(ui|service)\/index\.html$/.test(event.senderFrame.url.split(/[?#]/, 1)[0] ?? "")))
+      throw new SubappPackageError("互联事件仅适用于本地 SubApp 主文档。")
     return await dispatch(request)
   })
   installPackageProtocol(protocol)
 }
 
-const installPackageProtocol = (targetProtocol: Pick<typeof protocol, "handle">): void => {
+const installPackageProtocol = (targetProtocol: Pick<typeof protocol, "handle">, access?: { uiInstallationId?: string; readOnlyInstallationId?: string }): void => {
   if (installedProtocolSessions.has(targetProtocol)) return
   installedProtocolSessions.add(targetProtocol)
   targetProtocol.handle(scheme, async request => {
     const url = new URL(request.url)
+    if (access?.readOnlyInstallationId !== undefined && (url.hostname !== access.readOnlyInstallationId || request.method !== "GET"))
+      return new Response("forbidden", { status: 403 })
     const packageInfo = packageRoots.get(url.hostname)
     if (packageInfo === undefined) return new Response("not found", { status: 404 })
-    const relative = decodeURIComponent(url.pathname).replace(/^\/+/, "")
+    let relative: string
+    try { relative = decodeURIComponent(url.pathname).replace(/^\/+/, "") }
+    catch { return new Response("not found", { status: 404 }) }
     // 保留路径由宿主提供，应用包不能覆盖；只暴露固定的 UI 资源，不授予额外权限。
     if (relative.startsWith("__pi_host/")) {
+      if (relative.startsWith(sharedCapabilityPrefix.slice(1))) {
+        const asset = relative.slice(sharedCapabilityPrefix.length - 1)
+        if (access?.uiInstallationId !== url.hostname || sharedCapabilitiesDirectory === undefined ||
+            request.method !== "GET" || !packageInfo.sharedAssets.has(asset)) return new Response("not found", { status: 404 })
+        try {
+          const bytes = await readFile(path.join(sharedCapabilitiesDirectory, asset))
+          return new Response(bytes, { headers: {
+            "content-type": asset.endsWith(".js") ? "text/javascript; charset=utf-8" : "text/css; charset=utf-8",
+            "cache-control": "no-store", "cross-origin-resource-policy": "same-origin", "x-content-type-options": "nosniff",
+          } })
+        } catch { return new Response("not found", { status: 404 }) }
+      }
       const file = relative === "__pi_host/chat/v1/chat.js" ? "chat.js" : relative === "__pi_host/chat/v1/chat.css" ? "chat.css" : undefined
       if (file === undefined || sharedChatDirectory === undefined) return new Response("not found", { status: 404 })
       try {
@@ -590,8 +630,11 @@ const installPackageProtocol = (targetProtocol: Pick<typeof protocol, "handle">)
       } catch { return new Response("not found", { status: 404 }) }
     }
     if (relative === "service/index.html") {
-      return new Response("<!doctype html><meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'self'; script-src 'self'; connect-src 'self' http: https: ws: wss:; object-src 'none'\"><script src=\"./index.js\"></script>", {
-        headers: { "content-type": "text/html; charset=utf-8" },
+      const policy = access?.readOnlyInstallationId === undefined
+        ? "default-src 'self'; script-src 'self'; connect-src 'self' http: https: ws: wss:; object-src 'none'"
+        : "default-src 'self'; script-src 'self'; connect-src 'none'; frame-src 'none'; form-action 'none'; base-uri 'none'; object-src 'none'"
+      return new Response('<!doctype html><script src="./index.js"></script>', {
+        headers: { "content-type": "text/html; charset=utf-8", "content-security-policy": policy },
       })
     }
     const target = path.resolve(packageInfo.directory, relative)
@@ -613,16 +656,20 @@ const installPackageProtocol = (targetProtocol: Pick<typeof protocol, "handle">)
 export class ElectronSubappRuntimeFactory implements SubappRuntimeFactory {
   readonly #host: BrowserWindow
   readonly #preload: string
+  readonly #appRpc?: () => SubappAppRpc
+  readonly #eventBus?: () => SubappEventBus
   readonly #resolvePackage: (installation: SubappInstallation) => Promise<{ directory: string; manifest: SubappPackageManifest }>
   readonly #dispatcher: SubappSdkDispatcher
   readonly #onServiceCrash?: (installationId: string, message: string, runtime: SubappRuntimeHandle) => void
   readonly #onUiClose?: (installationId: string) => void
 
-  constructor(input: { host: BrowserWindow; preload: string; resolvePackage: (installation: SubappInstallation) => Promise<{ directory: string; manifest: SubappPackageManifest }>; dispatcher: SubappSdkDispatcher; onServiceCrash?: (installationId: string, message: string, runtime: SubappRuntimeHandle) => void; onUiClose?: (installationId: string) => void }) {
+  constructor(input: { host: BrowserWindow; preload: string; resolvePackage: (installation: SubappInstallation) => Promise<{ directory: string; manifest: SubappPackageManifest }>; dispatcher: SubappSdkDispatcher; appRpc?: () => SubappAppRpc; eventBus?: () => SubappEventBus; onServiceCrash?: (installationId: string, message: string, runtime: SubappRuntimeHandle) => void; onUiClose?: (installationId: string) => void }) {
     this.#host = input.host
     this.#preload = input.preload
     this.#resolvePackage = input.resolvePackage
     this.#dispatcher = input.dispatcher
+    this.#appRpc = input.appRpc
+    this.#eventBus = input.eventBus
     this.#onServiceCrash = input.onServiceCrash
     this.#onUiClose = input.onUiClose
   }
@@ -632,7 +679,7 @@ export class ElectronSubappRuntimeFactory implements SubappRuntimeFactory {
     const externalUi = manifest.externalUi?.url
     if (externalUi !== undefined && !allowedEmbedOrigins(installation).has(normalizedOrigin(externalUi) ?? ""))
       throw new SubappPackageError("外部页面的 origin 未获 external.embed 授权。")
-    return new ElectronSubappRuntime({ host: this.#host, preload: this.#preload, installation, packageRoot, dispatcher: this.#dispatcher, methods: manifest.service.methods ?? [], uiStorageWritesAllowed: manifest.formatVersion === 1, externalUi, allowedOrigins: externalUi === undefined ? new Set() : externalUiAllowedOrigins(externalUi, allowedEmbedRedirectOrigins(installation)), onServiceCrash: this.#onServiceCrash, onUiClose: this.#onUiClose })
+    return new ElectronSubappRuntime({ host: this.#host, preload: this.#preload, installation, packageRoot, dispatcher: this.#dispatcher, appRpc: this.#appRpc?.(), eventBus: this.#eventBus?.(), manifest, externalUi, allowedOrigins: externalUi === undefined ? new Set() : externalUiAllowedOrigins(externalUi, allowedEmbedRedirectOrigins(installation)), onServiceCrash: this.#onServiceCrash, onUiClose: this.#onUiClose })
   }
 }
 
@@ -652,18 +699,25 @@ const isSdkRequest = (value: unknown): value is SubappSdkRequest =>
   && typeof (value as { payload?: unknown }).payload === "object"
   && (value as { payload?: unknown }).payload !== null
 
-type ServiceCallResult = { ok: true; value: unknown } | { ok: false; code: string; message: string }
 type ServiceCallCancellation = "cancelled" | "timeout" | "runtime_unavailable"
-type ActiveServiceCall = { callId: string; senderId: number; cancel: (reason: ServiceCallCancellation) => void; done: Promise<void> }
+type ActiveServiceCall = { callId: string; senderId?: number; cancel: (reason: ServiceCallCancellation) => void; done: Promise<void> }
 
-const serviceError = (code: string, message: string): ServiceCallResult => ({ ok: false, code, message })
+const serviceError = (code: string, message: string): SubappServiceResult => ({ ok: false, code, message })
+const readOnlyServiceOperations = new Set<SubappSdkRequest["operation"]>([
+  "storage.kv.get", "storage.records.get", "storage.records.list", "storage.records.query", "storage.blobs.get",
+])
 
 class ElectronSubappRuntime implements SubappRuntimeHandle {
+  readonly uiStartsOnDemand: boolean
   readonly #host: BrowserWindow
   readonly #preload: string
   readonly #installation: SubappInstallation
   readonly #packageRoot: string
+  readonly #sharedAssets: ReadonlySet<string>
   readonly #dispatcher: SubappSdkDispatcher
+  readonly #appRpc?: SubappAppRpc
+  readonly #eventBus?: SubappEventBus
+  readonly #interop: SubappPackageManifest["interop"]
   readonly #methods: ReadonlyMap<string, SubappServiceMethod>
   readonly #uiStorageWritesAllowed: boolean
   readonly #onServiceCrash?: (installationId: string, message: string, runtime: SubappRuntimeHandle) => void
@@ -692,21 +746,27 @@ class ElectronSubappRuntime implements SubappRuntimeHandle {
   readonly #inflightServiceSdk = new Set<Promise<unknown>>()
   #stopThemeListener: (() => void) | undefined
   #stopFrameHeaders: (() => void) | undefined
+  #stopDownloadListener: (() => void) | undefined
 
-  constructor(input: { host: BrowserWindow; preload: string; installation: SubappInstallation; packageRoot: string; dispatcher: SubappSdkDispatcher; methods: readonly SubappServiceMethod[]; uiStorageWritesAllowed: boolean; externalUi?: string; allowedOrigins: ReadonlySet<string>; onServiceCrash?: (installationId: string, message: string, runtime: SubappRuntimeHandle) => void; onUiClose?: (installationId: string) => void; diagnostic?: boolean; diagnosticUiCalls?: boolean }) {
+  constructor(input: { host: BrowserWindow; preload: string; installation: SubappInstallation; packageRoot: string; dispatcher: SubappSdkDispatcher; manifest: SubappPackageManifest; appRpc?: SubappAppRpc; eventBus?: SubappEventBus; externalUi?: string; allowedOrigins: ReadonlySet<string>; onServiceCrash?: (installationId: string, message: string, runtime: SubappRuntimeHandle) => void; onUiClose?: (installationId: string) => void; diagnostic?: boolean; diagnosticUiCalls?: boolean }) {
     this.#host = input.host
     this.#preload = input.preload
     this.#installation = input.installation
     this.#packageRoot = input.packageRoot
     this.#dispatcher = input.dispatcher
-    this.#methods = new Map(input.methods.map(method => [method.name, method]))
-    this.#uiStorageWritesAllowed = input.uiStorageWritesAllowed
+    this.#appRpc = input.appRpc
+    this.#eventBus = input.eventBus
+    this.#interop = input.manifest.interop
+    this.#methods = new Map((input.manifest.service.methods ?? []).map(method => [method.name, method]))
+    this.#uiStorageWritesAllowed = input.manifest.formatVersion === 1 && input.diagnostic !== true
+    this.#sharedAssets = new Set(resolveSharedCapabilities(input.manifest).flatMap(capability => [capability.entry, capability.stylesheet]))
     this.#onServiceCrash = input.onServiceCrash
     this.#onUiClose = input.onUiClose
     this.#externalUi = input.externalUi
     this.#allowedOrigins = input.allowedOrigins
     this.#diagnostic = input.diagnostic === true
     this.#diagnosticUiCalls = this.#diagnostic && input.diagnosticUiCalls === true
+    this.uiStartsOnDemand = !this.#diagnostic && input.manifest.formatVersion >= 5 && this.#externalUi === undefined
   }
 
   get diagnosticConsoleErrors(): number { return this.#diagnosticConsoleErrors }
@@ -799,7 +859,11 @@ class ElectronSubappRuntime implements SubappRuntimeHandle {
     const method = this.#methods.get(item.method)
     const missing = method?.requiredCapabilities.filter(capability => capability !== "network.fetch" && capability !== "network.directFetch" && !this.#installation.grant.capabilities.includes(capability)) ?? []
     if (missing.length > 0) return { method: item.method, status: "skipped", code: "capability_required", missingCapabilities: missing, hint: "检查 manifest 和 requiredCapabilities；临时诊断只提供所选存储、模拟网络及任务能力。" }
-    const result = await this.#callService(this.#ui, { callId: String(index + 1), method: item.method, input: item.input, timeoutMs: 3_000 })
+    const payload = { callId: String(index + 1), method: item.method, input: item.input, timeoutMs: 3_000 }
+    const result = await this.#callService(payload, method?.exposure === undefined ? { ui: this.#ui } : {
+      requestId: randomUUID(), signal: this.#lifetime.signal, queued: false,
+      source: method.allowedCallers.includes("host") ? "host" : method.allowedCallers.includes("subapp") ? "subapp" : "agent",
+    })
     if (!result.ok) {
       if (item.expectedError === result.code) return { method: item.method, status: "passed", code: result.code }
       if (item.expectedError !== undefined) return { method: item.method, status: "failed", code: result.code, hint: `预期错误码 ${item.expectedError}，实际错误码 ${result.code}。` }
@@ -829,46 +893,61 @@ class ElectronSubappRuntime implements SubappRuntimeHandle {
 
   async start(): Promise<void> {
     if (this.#host.isDestroyed()) throw new SubappPackageError("宿主窗口已关闭，拒绝启动 Subapp Runtime。")
-    packageRoots.set(this.#installation.installationId, { directory: this.#packageRoot, policy: localContentPolicy(this.#installation) })
+    packageRoots.set(this.#installation.installationId, { directory: this.#packageRoot, policy: localContentPolicy(this.#installation), sharedAssets: this.#sharedAssets })
+    const ui = this.uiStartsOnDemand ? undefined : this.#createUi()
+    const servicePartition = this.#diagnostic ? this.#diagnosticServicePartition() : undefined
+    const service = new WebContentsView({ webPreferences: { ...this.#webPreferences(), ...(servicePartition === undefined ? {} : { partition: servicePartition }) } })
+    this.#service = service
+    this.#host.contentView.addChildView(service)
+    service.setBounds({ x: 0, y: 0, width: 1, height: 1 })
+    this.#configureView("service", service)
+    const serviceUrl = `${scheme}://${this.#installation.installationId}/service/index.html`
+    if (ui !== undefined && this.#externalUi !== undefined) {
+      await Promise.all([this.#loadUi(ui), service.webContents.loadURL(serviceUrl)])
+    } else {
+      if (ui !== undefined) await this.#loadUi(ui)
+      await service.webContents.loadURL(serviceUrl)
+    }
+    if (this.#stopping || service.webContents.isDestroyed() || service.webContents.isCrashed()) throw new SubappPackageError("Subapp Service Runtime 启动失败。")
+    serviceSenders.set(this.#installation.installationId, service.webContents)
+  }
+
+  #webPreferences(): Electron.WebPreferences {
+    return { preload: this.#preload, sandbox: true, contextIsolation: true, nodeIntegration: false, webSecurity: true, backgroundThrottling: false, ...(this.#diagnostic ? { disableDialogs: true, disableWakeLocks: true, devTools: false } : {}) }
+  }
+
+  #createUi(): WebContentsView {
+    if (this.#stopping || this.#host.isDestroyed()) throw new SubappPackageError("Subapp UI Runtime 已停止。")
     const embedOrigins = allowedEmbedOrigins(this.#installation)
     const redirectOrigins = allowedEmbedRedirectOrigins(this.#installation)
     const partition = `${this.#diagnostic ? "" : "persist:"}subapp-${this.#installation.installationId}`
     const isolatedSession = session.fromPartition(partition)
-    installPackageProtocol(isolatedSession.protocol)
-    if (this.#diagnostic) restrictDiagnosticSession(isolatedSession, this.#installation.installationId)
+    installPackageProtocol(isolatedSession.protocol, { uiInstallationId: this.#installation.installationId })
+    if (this.#diagnostic) restrictLocalSession(isolatedSession, this.#installation.installationId)
     isolatedSession.setPermissionRequestHandler((_contents, permission, callback) => callback(!this.#diagnostic && isClipboardPermission(permission)))
     isolatedSession.setPermissionCheckHandler((_contents, permission) => !this.#diagnostic && isClipboardPermission(permission))
     // 第三方嵌入不接管系统下载；避免意外写入用户目录或触发未知文件类型。
-    isolatedSession.on("will-download", event => event.preventDefault())
-    const options = { preload: this.#preload, sandbox: true, contextIsolation: true, nodeIntegration: false, webSecurity: true, backgroundThrottling: false, ...(this.#diagnostic ? { disableDialogs: true, disableWakeLocks: true, devTools: false } : {}) }
+    const preventDownload = (event: { preventDefault(): void }): void => event.preventDefault()
+    isolatedSession.on("will-download", preventDownload)
+    this.#stopDownloadListener = () => isolatedSession.removeListener("will-download", preventDownload)
     // 单独持久 partition 保存第三方登录态；不混入 Host 主窗口 cookie。
-    this.#ui = new WebContentsView({ webPreferences: { ...options, ...(this.#externalUi === undefined ? {} : { preload: undefined }), partition } })
-    this.#service = new WebContentsView({ webPreferences: { ...options, ...(this.#diagnostic ? { partition } : {}) } })
-    this.#host.contentView.addChildView(this.#ui)
-    this.#host.contentView.addChildView(this.#service)
-    this.#ui.setBorderRadius(12)
-    this.#ui.setBounds({ x: 0, y: 0, width: 1, height: 1 })
-    this.#service.setBounds({ x: 0, y: 0, width: 1, height: 1 })
-    this.#configureView("ui", this.#ui)
-    this.#configureView("service", this.#service)
-    const publishTheme = (): void => this.#ui?.webContents.send("pi-subapp:theme", nativeTheme.shouldUseDarkColors ? "dark" : "light")
+    const ui = new WebContentsView({ webPreferences: { ...this.#webPreferences(), ...(this.#externalUi === undefined ? {} : { preload: undefined }), partition } })
+    this.#ui = ui
+    this.#host.contentView.addChildView(ui)
+    ui.setBorderRadius(12)
+    ui.setBounds({ x: 0, y: 0, width: 1, height: 1 })
+    this.#configureView("ui", ui)
+    const publishTheme = (): void => {
+      if (!ui.webContents.isDestroyed()) ui.webContents.send("pi-subapp:theme", nativeTheme.shouldUseDarkColors ? "dark" : "light")
+    }
+    ui.webContents.on("did-finish-load", () => {
+      if (this.#stopping || !this.#uiVisible || this.#uiRecovery !== undefined) return
+      // Reload keeps the native view open but replaces the page's lifecycle listeners.
+      ui.webContents.send("pi-subapp:lifecycle", { type: "shown" })
+      publishTheme()
+    })
     nativeTheme.on("updated", publishTheme)
     this.#stopThemeListener = () => nativeTheme.removeListener("updated", publishTheme)
-    if (this.#externalUi === undefined) {
-      await this.#ui.webContents.loadURL(`${scheme}://${this.#installation.installationId}/ui/index.html`)
-      await this.#service.webContents.loadURL(`${scheme}://${this.#installation.installationId}/service/index.html`)
-    } else {
-      // 外部页面可能在登录前主动 abort 一次导航；UI View 已创建，Runtime 不应因此整体失败。
-      await Promise.all([
-        this.#ui.webContents.loadURL(this.#externalUi).catch(error => {
-          // 站点登录页主动 abort 第一次跳转是正常流程，后续页面仍会继续导航。
-          if (error instanceof Error && !/ERR_ABORTED/.test(error.message)) throw error
-        }),
-        this.#service.webContents.loadURL(`${scheme}://${this.#installation.installationId}/service/index.html`),
-      ])
-    }
-    if (this.#service === undefined || this.#service.webContents.isDestroyed() || this.#service.webContents.isCrashed()) throw new SubappPackageError("Subapp Service Runtime 启动失败。")
-    if (!this.#stopping) serviceSenders.set(this.#installation.installationId, this.#service.webContents)
     const embedResponseOrigins = new Set([...embedOrigins, ...redirectOrigins])
     if (embedResponseOrigins.size > 0) {
       isolatedSession.webRequest.onHeadersReceived({ urls: [...embedResponseOrigins].map(origin => `${origin}/*`) }, (details, callback) => {
@@ -887,7 +966,17 @@ class ElectronSubappRuntime implements SubappRuntimeHandle {
       })
       this.#stopFrameHeaders = () => { isolatedSession.webRequest.onHeadersReceived(null) }
     }
-    publishTheme()
+    return ui
+  }
+
+  async #loadUi(ui: WebContentsView): Promise<void> {
+    const url = this.#externalUi ?? `${scheme}://${this.#installation.installationId}/ui/index.html`
+    try { await ui.webContents.loadURL(url) }
+    catch (error) {
+      // 外部站点登录页可能主动终止首次导航，后续跳转仍可继续。
+      if (this.#externalUi === undefined || !(error instanceof Error) || !/ERR_ABORTED/.test(error.message)) throw error
+    }
+    if (!ui.webContents.isDestroyed()) ui.webContents.send("pi-subapp:theme", nativeTheme.shouldUseDarkColors ? "dark" : "light")
   }
 
   #configureView(source: "ui" | "service", view: WebContentsView): void {
@@ -897,8 +986,23 @@ class ElectronSubappRuntime implements SubappRuntimeHandle {
     }
     const embedOrigins = allowedEmbedOrigins(this.#installation)
     const redirectOrigins = allowedEmbedRedirectOrigins(this.#installation)
+    let eventDocument = new AbortController()
     sdkSenders.set(view.webContents.id, async request => {
       if (this.#stopping) throw new SubappPackageError("Subapp Runtime 正在停止。")
+      if (request.operation.startsWith("events.")) {
+        const bus = this.#eventBus
+        if (bus === undefined || this.#externalUi !== undefined) throw new SubappPackageError("当前 Runtime 未启用互联事件。")
+        if (["events.list", "events.subscribe", "events.unsubscribe"].includes(request.operation)) {
+          if (source !== "ui") throw new SubappPackageError("在线事件订阅仅适用于本地 UI。")
+          const owner = view.webContents.id
+          const { id, filter } = request.payload
+          if (request.operation === "events.unsubscribe") return bus.unsubscribe(owner, id)
+          const caller = appCallerTarget(this.#installation)
+          if (request.operation === "events.list") return bus.listSources(caller)
+          if (!this.#uiVisible) throw new SubappPackageError("仅可见页面可以订阅事件。")
+          return bus.subscribe(owner, id, filter, caller, message => view.webContents.send("pi-subapp:event", { id, message }))
+        }
+      }
       if (request.operation === "service.call") {
         if (this.#diagnostic && !this.#diagnosticUiCalls) return serviceError("denied", "诊断期间 UI 不自动调用 Service。")
         if (source !== "ui" || this.#externalUi !== undefined) return serviceError("denied", "仅本地 UI 可以调用 Service。")
@@ -909,12 +1013,14 @@ class ElectronSubappRuntime implements SubappRuntimeHandle {
         if (this.#stopping) return serviceError("runtime_unavailable", "Subapp Runtime 正在停止。")
         const requestedTimeout = request.payload["timeoutMs"]
         const timeoutMs = requestedTimeout === undefined ? 3_000 : typeof requestedTimeout === "number" && Number.isInteger(requestedTimeout) && requestedTimeout >= 1 && requestedTimeout <= 300_000 ? Math.min(requestedTimeout, 3_000) : requestedTimeout
-        const result = await this.#callService(view, this.#diagnostic ? { ...request.payload, timeoutMs } : request.payload)
+        const result = await this.#callService(this.#diagnostic ? { ...request.payload, timeoutMs } : request.payload, { ui: view })
         if (this.#diagnostic && !result.ok) this.#recordDiagnosticUiServiceFailure(request.payload, result.code)
         return result
       }
       const job = source === "service" ? activeJobByInstallation.get(this.#installation.installationId) : undefined
-      const signal = job?.signal === undefined ? this.#lifetime.signal : AbortSignal.any([this.#lifetime.signal, job.signal])
+      const lifetime = source === "ui" && request.operation === "events.publish"
+        ? AbortSignal.any([this.#lifetime.signal, eventDocument.signal]) : this.#lifetime.signal
+      const signal = job?.signal === undefined ? lifetime : AbortSignal.any([lifetime, job.signal])
       const pending = this.#dispatcher.dispatch({ installation: this.#installation, source, request, uiStorageWritesAllowed: this.#uiStorageWritesAllowed, jobId: job?.jobId, occurrenceId: job?.occurrenceId, signal })
       this.#inflightSdk.add(pending)
       if (source === "service") this.#inflightServiceSdk.add(pending)
@@ -924,7 +1030,12 @@ class ElectronSubappRuntime implements SubappRuntimeHandle {
       serviceRestarters.set(view.webContents.id, async () => await this.#restartService(view))
     } else {
       const senderId = view.webContents.id
+      const cancelRpcCalls = this.#registerAppRpc(view)
       const cancelUiCall = (): void => {
+        eventDocument.abort()
+        eventDocument = new AbortController()
+        this.#eventBus?.closeDocument(senderId)
+        cancelRpcCalls?.()
         if (this.#activeServiceCall?.senderId === senderId) this.#activeServiceCall.cancel("runtime_unavailable")
       }
       uiServiceCancellers.set(senderId, callId => {
@@ -939,6 +1050,7 @@ class ElectronSubappRuntime implements SubappRuntimeHandle {
       view.webContents.once("destroyed", () => {
         sdkSenders.delete(senderId)
         uiServiceCancellers.delete(senderId)
+        uiAppRpc.delete(senderId)
         cancelUiCall()
       })
     }
@@ -969,13 +1081,97 @@ class ElectronSubappRuntime implements SubappRuntimeHandle {
     })
   }
 
-  async #callService(ui: WebContentsView, payload: Record<string, unknown>): Promise<ServiceCallResult> {
-    const { callId, method, input, timeoutMs, aiProgress } = payload
-    if (typeof callId !== "string" || !/^[0-9]{1,20}$/.test(callId) || typeof method !== "string") return serviceError("invalid_argument", "Service 调用参数无效。")
-    const declaration = this.#methods.get(method)
-    if (declaration === undefined || !declaration.allowedCallers.includes("ui")) return serviceError("undeclared", "Service 方法未声明或不允许 UI 调用。")
-    if (aiProgress !== undefined && (aiProgress !== true || !declaration.requiredCapabilities.includes("ai.run"))) return serviceError("invalid_argument", "AI 进度仅可用于声明 ai.run 的 Service 方法。")
-    const maxTimeout = declaration.requiredCapabilities.includes("ai.run") ? 300_000 : 30_000
+  #registerAppRpc(view: WebContentsView): (() => void) | undefined {
+    const router = this.#appRpc
+    if (router === undefined || (this.#interop?.requests?.length ?? 0) === 0 || this.#externalUi !== undefined || this.#diagnostic) return undefined
+    const caller = appCallerTarget(this.#installation)
+    const pending = new Map<string, AbortController>()
+    uiAppRpc.set(view.webContents.id, {
+      url: `${scheme}://${caller.installationId}/ui/index.html`,
+      dispatch: async command => {
+        if (this.#stopping) throw new SubappPackageError("Subapp Runtime 正在停止。")
+        const { action, callId, jobId, request } = command
+        if (action === "list") return await router.list(undefined, caller)
+        if (action === "data.list" && (command["installationId"] === undefined || isAppInstallationId(command["installationId"])))
+          return await router.listData(command["installationId"], caller)
+        if (action === "job" && isAppJobId(jobId)) return await router.jobStatus(jobId, caller)
+        if (action === "cancelJob" && isAppJobId(jobId)) return await router.cancelJob(jobId, caller)
+        if (typeof callId !== "string" || !/^[0-9]{1,20}$/.test(callId)) throw new SubappPackageError("应用调用标识无效。")
+        if (action === "cancel") { pending.get(callId)?.abort(); return }
+        const rpc = action === "call" && isAppCall(request) ? request : undefined
+        const data = action === "data.call" ? readDataCall(command["operation"], request) : undefined
+        if (rpc === undefined && data === undefined) return { requestId: randomUUID(), ...serviceError("invalid_argument", "应用调用参数无效。") }
+        if (pending.size >= 16 || pending.has(callId)) return { requestId: randomUUID(), ...serviceError("busy", "此应用的并发调用已达上限。") }
+        const controller = new AbortController()
+        pending.set(callId, controller)
+        const signal = AbortSignal.any([controller.signal, this.#lifetime.signal])
+        try { return data === undefined ? await router.call(rpc!, signal, caller) : await router.callData(data, signal, caller) }
+        finally { if (pending.get(callId) === controller) pending.delete(callId) }
+      },
+    })
+    return () => {
+      for (const controller of pending.values()) controller.abort()
+      pending.clear()
+    }
+  }
+
+  interop(): SubappPackageManifest["interop"] { return this.#interop }
+
+  publicMethods(): readonly SubappServiceMethod[] {
+    return [...this.#methods.values()].filter(method => method.exposure !== undefined)
+  }
+
+  async callPublicMethod(request: SubappAppCall, requestId: string, signal: AbortSignal, source: SubappAppCallSource, queued: boolean): Promise<SubappServiceResult> {
+    if (request.packageHash !== this.#installation.packageHash || this.#methods.get(request.method)?.exposure?.apiVersion !== request.apiVersion)
+      return serviceError("undeclared", "应用版本或公开方法已变更。")
+    if (queued) await this.#waitForService(signal)
+    return await this.#callService({ method: request.method, input: request.input, timeoutMs: request.timeoutMs }, { requestId, signal, source, queued })
+  }
+
+  async callDataOperation(target: SubappDataOperationTarget, input: unknown, timeoutMs: number | undefined, requestId: string, signal: AbortSignal, source: SubappAppCallSource): Promise<SubappServiceResult> {
+    const operation = this.#interop?.resources?.find(resource => resource.name === target.resource && resource.apiVersion === target.apiVersion)
+      ?.operations.find(operation => operation.operation === target.operation)
+    if (target.packageHash !== this.#installation.packageHash || operation === undefined)
+      return serviceError("undeclared", "应用版本或数据操作已变更。")
+    return await this.#callService({ method: operation.handler, input, timeoutMs }, { requestId, signal, source, queued: false, data: operation })
+  }
+
+  async callEvent(target: SubappAppCallerTarget, message: SubappEventMessage, requestId: string, signal: AbortSignal): Promise<SubappServiceResult> {
+    const background = this.#interop?.events?.subscriptions?.find(subscription => subscription.packageId === message.publisherPackageId &&
+      subscription.name === message.name && subscription.apiVersion === message.apiVersion)?.background
+    if (!sameAppCaller(target, appCallerTarget(this.#installation)) || background === undefined)
+      return serviceError("undeclared", "应用版本或后台事件声明已变更。")
+    await this.#waitForService(signal)
+    return await this.#callService({ method: background.handler, input: message, timeoutMs: 30_000 },
+      { requestId, signal, source: "subapp", queued: true, background })
+  }
+
+  async #waitForService(signal: AbortSignal): Promise<void> {
+    let abort!: () => void
+    const interrupted = new Promise<void>(resolve => { abort = resolve })
+    signal.addEventListener("abort", abort, { once: true })
+    try {
+      while (this.#activeServiceCall !== undefined && !signal.aborted && !this.#stopping)
+        await Promise.race([this.#activeServiceCall.done, interrupted])
+    } finally { signal.removeEventListener("abort", abort) }
+  }
+
+  async #callService(payload: Record<string, unknown>, caller: { ui: WebContentsView } | { requestId: string; signal: AbortSignal; source: SubappAppCallSource; queued: boolean; data?: SubappDataOperationManifest; background?: SubappEventSubscription["background"] }): Promise<SubappServiceResult> {
+    const { method, input, timeoutMs, aiProgress } = payload
+    const ui = "ui" in caller ? caller.ui : undefined
+    const hostCall = "requestId" in caller ? caller : undefined
+    const callId = hostCall?.requestId ?? payload["callId"]
+    if (typeof callId !== "string" || (ui !== undefined && !/^[0-9]{1,20}$/.test(callId)) || typeof method !== "string") return serviceError("invalid_argument", "Service 调用参数无效。")
+    if (this.#stopping || this.#host.isDestroyed()) return serviceError("runtime_unavailable", "Service Runtime 已停止。")
+    if (hostCall?.signal.aborted) return serviceError("cancelled", "Service 调用已取消。")
+    const data = hostCall?.data
+    const background = hostCall?.background
+    const declaration: Omit<SubappServiceMethod, "name"> | undefined = background !== undefined ? {
+      allowedCallers: ["subapp"], requiredCapabilities: ["storage.records"], inputSchema: { type: "object" }, outputSchema: { type: "null" },
+    } : data === undefined ? this.#methods.get(method) : { ...data, inputSchema: dataServiceInput(data) }
+    if (declaration === undefined || !declaration.allowedCallers.includes(hostCall?.source ?? "ui")) return serviceError("undeclared", "Service 方法未声明或未向调用方公开。")
+    if (aiProgress !== undefined && (ui === undefined || aiProgress !== true || !declaration.requiredCapabilities.includes("ai.run"))) return serviceError("invalid_argument", "AI 进度仅可用于声明 ai.run 的 Service 方法。")
+    const maxTimeout = hostCall?.queued === true || declaration.requiredCapabilities.includes("ai.run") ? 300_000 : 30_000
     if (timeoutMs !== undefined && (!Number.isInteger(timeoutMs) || typeof timeoutMs !== "number" || timeoutMs < 1 || timeoutMs > maxTimeout)) return serviceError("invalid_argument", `Service 调用超时必须为 1 至 ${maxTimeout} 毫秒。`)
     if (!isServiceJson(input) || !matchesServiceSchema(input, declaration.inputSchema)) return serviceError("invalid_argument", "Service 方法输入不符合声明。")
     if (declaration.requiredCapabilities.some(capability => capability !== "network.fetch" && capability !== "network.directFetch" && !this.#installation.grant.capabilities.includes(capability))) return serviceError("denied", "Service 方法所需能力未获授权。")
@@ -992,7 +1188,7 @@ class ElectronSubappRuntime implements SubappRuntimeHandle {
     const pendingSdk = new Set<Promise<unknown>>()
     const controller = new AbortController()
     const record: ActiveServiceCall = {
-      callId, senderId: ui.webContents.id, done,
+      callId, ...(ui === undefined ? {} : { senderId: ui.webContents.id }), done,
       cancel: reason => {
         if (cancellation !== undefined) return
         cancellation = reason
@@ -1007,16 +1203,20 @@ class ElectronSubappRuntime implements SubappRuntimeHandle {
       },
     }
     this.#activeServiceCall = record
-    const timer = setTimeout(() => record.cancel("timeout"), typeof timeoutMs === "number" ? timeoutMs : 30_000)
+    const abort = (): void => record.cancel("cancelled")
+    hostCall?.signal.addEventListener("abort", abort, { once: true })
+    const timer = setTimeout(() => record.cancel("timeout"), typeof timeoutMs === "number" ? timeoutMs : hostCall?.queued === true ? maxTimeout : 30_000)
     try {
       // 与常驻 Service 使用不同的内存 Session；销毁本次调用不应影响 Job 或 Tool。
-      const partition = `subapp-rpc-${this.#installation.installationId}`
+      const partition = `subapp-${hostCall === undefined ? "rpc" : "host-rpc"}-${this.#installation.installationId}`
       const rpcSession = session.fromPartition(partition)
-      installPackageProtocol(rpcSession.protocol)
-      if (this.#diagnostic) restrictDiagnosticSession(rpcSession, this.#installation.installationId)
-      rpcSession.setPermissionRequestHandler((_contents, permission, callback) => callback(!this.#diagnostic && isClipboardPermission(permission)))
-      rpcSession.setPermissionCheckHandler((_contents, permission) => !this.#diagnostic && isClipboardPermission(permission))
-      view = new WebContentsView({ webPreferences: { preload: this.#preload, partition, sandbox: true, contextIsolation: true, nodeIntegration: false, webSecurity: true, backgroundThrottling: false, ...(this.#diagnostic ? { disableDialogs: true, disableWakeLocks: true, devTools: false } : {}) } })
+      installPackageProtocol(rpcSession.protocol, hostCall === undefined ? undefined : { readOnlyInstallationId: this.#installation.installationId })
+      if (this.#diagnostic || hostCall !== undefined) restrictLocalSession(rpcSession, this.#installation.installationId)
+      else {
+        rpcSession.setPermissionRequestHandler((_contents, permission, callback) => callback(isClipboardPermission(permission)))
+        rpcSession.setPermissionCheckHandler((_contents, permission) => isClipboardPermission(permission))
+      }
+      view = new WebContentsView({ webPreferences: { ...this.#webPreferences(), partition, ...(hostCall === undefined ? {} : { disableDialogs: true, disableWakeLocks: true, devTools: false }) } })
       if (this.#diagnostic) {
         view.webContents.setAudioMuted(true)
         view.webContents.on("console-message", details => { if (details.level === "error") this.#recordDiagnosticConsole(details.sourceId, details.lineNumber) })
@@ -1027,9 +1227,17 @@ class ElectronSubappRuntime implements SubappRuntimeHandle {
       const allowed = new Set(declaration.requiredCapabilities)
       const grant = { ...this.#installation.grant, capabilities: this.#installation.grant.capabilities.filter(capability => allowed.has(capability)), scopedCapabilities: this.#installation.grant.scopedCapabilities.filter(capability => allowed.has(capability.name)) }
       const installation = { ...this.#installation, grant }
+      // 公开写方法与数据写操作共用同一条记录写入边界。
+      const writeCollection = data?.writeCollection ?? declaration.exposure?.writeCollection
       sdkSenders.set(contents.id, async request => {
         if (cancellation !== undefined || this.#stopping || request.operation === "service.call") throw new SubappPackageError("Service 调用已结束。")
-        const onAiProgress = request.operation !== "ai.run" || aiProgress !== true ? undefined : (snapshot: ViewSnapshot): void => {
+        if (background !== undefined && !(
+          (request.operation === "storage.records.get" && request.payload["collection"] === background.collection) ||
+          (request.operation === "storage.records.conditionalBatch" && isDataRecordWrite(request, background.collection))
+        )) throw new SubappPackageError("后台事件只能读取和条件写入已声明的记录集合。")
+        if (hostCall !== undefined && background === undefined && !readOnlyServiceOperations.has(request.operation) && !isDataRecordWrite(request, writeCollection))
+          throw new SubappPackageError("此公开操作未获准执行该存储操作。")
+        const onAiProgress = ui === undefined || request.operation !== "ai.run" || aiProgress !== true ? undefined : (snapshot: ViewSnapshot): void => {
           if (cancellation !== undefined || this.#activeServiceCall !== record || ui.webContents.isDestroyed() || !isServiceJson(snapshot)) return
           try { ui.webContents.send("pi-subapp:ai-progress", { callId, snapshot }) } catch { /* UI 已关闭。 */ }
         }
@@ -1047,7 +1255,7 @@ class ElectronSubappRuntime implements SubappRuntimeHandle {
       const loaded = contents.loadURL(`${scheme}://${this.#installation.installationId}/service/index.html`).then(() => "loaded" as const)
       if (await Promise.race([loaded, interrupted]) !== "loaded") return serviceError(cancellation ?? "runtime_unavailable", "Service 调用未完成。")
       if (cancellation !== undefined) return serviceError(cancellation, "Service 调用未完成。")
-      requestId = randomUUID()
+      requestId = hostCall?.requestId ?? randomUUID()
       reply = new Promise(resolve => { pendingServiceCalls.set(requestId!, { senderId: contents.id, resolve }) })
       contents.send("pi-subapp:service-request", { requestId, method, input })
       const outcome = await Promise.race([reply, interrupted])
@@ -1066,6 +1274,7 @@ class ElectronSubappRuntime implements SubappRuntimeHandle {
       return serviceError(cancellation ?? "runtime_unavailable", "Service Runtime 不可用。")
     } finally {
       clearTimeout(timer)
+      hostCall?.signal.removeEventListener("abort", abort)
       if (requestId !== undefined) pendingServiceCalls.delete(requestId)
       if (view !== undefined) {
         sdkSenders.delete(view.webContents.id)
@@ -1085,12 +1294,7 @@ class ElectronSubappRuntime implements SubappRuntimeHandle {
     // 已经进入 Broker 的操作必须先收敛，终态不能承诺撤回其外部副作用。
     await Promise.allSettled([...this.#inflightServiceSdk])
     if (this.#stopping || this.#host.isDestroyed()) return
-    const partition = `subapp-${this.#installation.installationId}`
-    if (this.#diagnostic) {
-      const isolatedSession = session.fromPartition(partition)
-      installPackageProtocol(isolatedSession.protocol)
-      restrictDiagnosticSession(isolatedSession, this.#installation.installationId)
-    }
+    const partition = this.#diagnostic ? this.#diagnosticServicePartition() : undefined
     const view = new WebContentsView({ webPreferences: { preload: this.#preload, sandbox: true, contextIsolation: true, nodeIntegration: false, webSecurity: true, backgroundThrottling: false, ...(this.#diagnostic ? { partition, disableDialogs: true, disableWakeLocks: true, devTools: false } : {}) } })
     this.#service = view
     this.#host.contentView.addChildView(view)
@@ -1104,6 +1308,14 @@ class ElectronSubappRuntime implements SubappRuntimeHandle {
       if (!this.#stopping) this.#onServiceCrash?.(this.#installation.installationId, "取消后重建 Service Runtime 失败。", this)
       throw error
     }
+  }
+
+  #diagnosticServicePartition(): string {
+    const partition = `subapp-diagnostic-service-${this.#installation.installationId}`
+    const isolatedSession = session.fromPartition(partition)
+    installPackageProtocol(isolatedSession.protocol)
+    restrictLocalSession(isolatedSession, this.#installation.installationId)
+    return partition
   }
 
   #detachService(view: WebContentsView): void {
@@ -1120,9 +1332,14 @@ class ElectronSubappRuntime implements SubappRuntimeHandle {
   }
 
   setUiVisible(visible: boolean, bounds?: { x: number; y: number; width: number; height: number }): void | Promise<void> {
+    if (this.#ui === undefined && this.uiStartsOnDemand) {
+      if (!visible) return
+      return this.#loadUi(this.#createUi()).then(async () => await this.setUiVisible(true, bounds))
+    }
     try {
       if (this.#ui === undefined || this.#ui.webContents.isDestroyed()) throw new SubappPackageError("Subapp UI Runtime 未运行。")
       this.#uiVisible = visible
+      if (!visible) this.#eventBus?.closeDocument(this.#ui.webContents.id)
       if (visible && bounds !== undefined) this.#uiBounds = bounds
       if (this.#uiRecovery !== undefined) {
         if (visible) return this.#uiRecovery
@@ -1181,10 +1398,13 @@ class ElectronSubappRuntime implements SubappRuntimeHandle {
     this.#stopThemeListener = undefined
     this.#stopFrameHeaders?.()
     this.#stopFrameHeaders = undefined
+    this.#stopDownloadListener?.()
+    this.#stopDownloadListener = undefined
     for (const view of [this.#ui, this.#service]) {
       if (view !== undefined && !view.webContents.isDestroyed()) {
         sdkSenders.delete(view.webContents.id)
         uiServiceCancellers.delete(view.webContents.id)
+        uiAppRpc.delete(view.webContents.id)
       }
       if (view !== undefined && view === this.#service) {
         this.#detachService(view)

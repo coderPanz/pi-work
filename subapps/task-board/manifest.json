@@ -1,8 +1,8 @@
 {
-  "formatVersion": 3,
+  "formatVersion": 5,
   "apiVersion": 1,
   "packageId": "task-board",
-  "packageVersion": "1.10.0",
+  "packageVersion": "1.15.0",
   "name": "任务清单",
   "description": "使用 Service 和托管数据管理任务、标签及后台统计。",
   "ui": {
@@ -99,8 +99,16 @@
       {
         "name": "query_tasks",
         "allowedCallers": [
-          "ui"
+          "ui",
+          "host",
+          "subapp",
+          "agent"
         ],
+        "exposure": {
+          "apiVersion": 1,
+          "description": "按标签和游标分页读取此安装实例的任务标题和标签。",
+          "effect": "read"
+        },
         "requiredCapabilities": [
           "storage.records"
         ],
@@ -140,11 +148,103 @@
                       "maxLength": 40
                     },
                     "maxItems": 5
+                  },
+                  "status": {
+                    "type": "string",
+                    "enum": [
+                      "open",
+                      "completed"
+                    ]
+                  },
+                  "completedAt": {
+                    "type": "integer"
                   }
                 },
                 "required": [
                   "id",
-                  "title"
+                  "title",
+                  "status"
+                ],
+                "additionalProperties": false
+              },
+              "maxItems": 10
+            },
+            "nextCursor": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            }
+          },
+          "required": [
+            "items"
+          ],
+          "additionalProperties": false
+        }
+      },
+      {
+        "name": "query_completed_tasks",
+        "allowedCallers": [
+          "host",
+          "subapp",
+          "agent"
+        ],
+        "exposure": {
+          "apiVersion": 1,
+          "description": "按本地时区读取指定周（周一至周日）内完成的任务及其完成时间。",
+          "effect": "read"
+        },
+        "requiredCapabilities": [
+          "storage.records"
+        ],
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "weekStart": {
+              "type": "string",
+              "minLength": 10,
+              "maxLength": 10
+            },
+            "after": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            }
+          },
+          "required": [
+            "weekStart"
+          ],
+          "additionalProperties": false
+        },
+        "outputSchema": {
+          "type": "object",
+          "properties": {
+            "items": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "title": {
+                    "type": "string"
+                  },
+                  "labels": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "maxLength": 40
+                    },
+                    "maxItems": 5
+                  },
+                  "completedAt": {
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "id",
+                  "title",
+                  "completedAt"
                 ],
                 "additionalProperties": false
               },
@@ -190,11 +290,22 @@
                     "maxLength": 40
                   },
                   "maxItems": 5
+                },
+                "status": {
+                  "type": "string",
+                  "enum": [
+                    "open",
+                    "completed"
+                  ]
+                },
+                "completedAt": {
+                  "type": "integer"
                 }
               },
               "required": [
                 "id",
-                "title"
+                "title",
+                "status"
               ],
               "additionalProperties": false
             },
@@ -264,11 +375,22 @@
                     "maxLength": 40
                   },
                   "maxItems": 5
+                },
+                "status": {
+                  "type": "string",
+                  "enum": [
+                    "open",
+                    "completed"
+                  ]
+                },
+                "completedAt": {
+                  "type": "integer"
                 }
               },
               "required": [
                 "id",
-                "title"
+                "title",
+                "status"
               ],
               "additionalProperties": false
             }
@@ -293,6 +415,75 @@
           ],
           "additionalProperties": false
         }
+      },
+      {
+        "name": "set_task_completed",
+        "allowedCallers": [
+          "ui"
+        ],
+        "requiredCapabilities": [
+          "storage.records"
+        ],
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "expected": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                },
+                "labels": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "maxLength": 40
+                  },
+                  "maxItems": 5
+                },
+                "status": {
+                  "type": "string",
+                  "enum": [
+                    "open",
+                    "completed"
+                  ]
+                },
+                "completedAt": {
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "id",
+                "title",
+                "status"
+              ],
+              "additionalProperties": false
+            },
+            "completed": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "expected",
+            "completed"
+          ],
+          "additionalProperties": false
+        },
+        "outputSchema": {
+          "type": "object",
+          "properties": {
+            "ok": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "ok"
+          ],
+          "additionalProperties": false
+        }
       }
     ]
   },
@@ -308,7 +499,150 @@
       "reason": "在后台计算任务统计。"
     }
   ],
-  "storageSchemaVersion": 1,
+  "storageSchemaVersion": 2,
+  "interop": {
+    "resources": [
+      {
+        "name": "tasks",
+        "apiVersion": 1,
+        "operations": [
+          {
+            "operation": "query",
+            "handler": "query_data_tasks",
+            "description": "按可选标签分页读取此安装实例的任务。",
+            "allowedCallers": [
+              "host",
+              "subapp"
+            ],
+            "requiredCapabilities": [
+              "storage.records"
+            ],
+            "inputSchema": {
+              "type": "object",
+              "properties": {
+                "label": {
+                  "type": "string",
+                  "maxLength": 40
+                }
+              },
+              "additionalProperties": false
+            },
+            "outputSchema": {
+              "type": "object",
+              "properties": {
+                "items": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "id": {
+                        "type": "string"
+                      },
+                      "title": {
+                        "type": "string"
+                      },
+                      "labels": {
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "maxLength": 40
+                        },
+                        "maxItems": 5
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "title"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "maxItems": 10
+                },
+                "nextCursor": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 512
+                }
+              },
+              "required": [
+                "items"
+              ],
+              "additionalProperties": false
+            }
+          },
+          {
+            "operation": "get",
+            "handler": "get_data_task",
+            "description": "按任务 ID 读取此安装实例的单条任务。",
+            "allowedCallers": [
+              "host",
+              "subapp"
+            ],
+            "requiredCapabilities": [
+              "storage.records"
+            ],
+            "inputSchema": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 256
+                }
+              },
+              "required": [
+                "id"
+              ],
+              "additionalProperties": false
+            },
+            "outputSchema": {
+              "type": "object",
+              "properties": {
+                "item": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "labels": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "maxLength": 40
+                      },
+                      "maxItems": 5
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "title"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "additionalProperties": false
+            }
+          }
+        ]
+      }
+    ],
+    "events": {
+      "subscriptions": [
+        {
+          "packageId": "weekly-report",
+          "name": "managed_draft_saved",
+          "apiVersion": 1,
+          "background": {
+            "handler": "handle_managed_draft_saved",
+            "collection": "draft_events"
+          }
+        }
+      ]
+    }
+  },
   "recordModels": [
     {
       "collection": "tasks",
@@ -334,14 +668,28 @@
               "maxLength": 40
             },
             "maxItems": 5
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "open",
+              "completed"
+            ]
+          },
+          "completedAt": {
+            "type": "integer"
           }
         },
         "required": [
           "id",
-          "title"
+          "title",
+          "status"
         ],
         "additionalProperties": false
-      }
+      },
+      "indexes": [
+        "status"
+      ]
     },
     {
       "collection": "task_labels",
@@ -371,12 +719,23 @@
             "type": "string",
             "minLength": 1,
             "maxLength": 40
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "open",
+              "completed"
+            ]
+          },
+          "completedAt": {
+            "type": "integer"
           }
         },
         "required": [
           "id",
           "title",
-          "label"
+          "label",
+          "status"
         ],
         "additionalProperties": false
       },
@@ -406,6 +765,24 @@
       "from": 0,
       "to": 1,
       "operations": []
+    },
+    {
+      "from": 1,
+      "to": 2,
+      "operations": [
+        {
+          "type": "setDefault",
+          "collection": "tasks",
+          "field": "status",
+          "value": "open"
+        },
+        {
+          "type": "setDefault",
+          "collection": "task_labels",
+          "field": "status",
+          "value": "open"
+        }
+      ]
     }
   ]
 }
