@@ -12,8 +12,8 @@ import type { InputSubmissionView } from "./submission.ts"
 export type WhenBusy = "steer" | "followUp" | "reject"
 
 export type IpcMap = {
-  "yach.status": { readonly request: Record<string, never>; readonly response: { readonly enabled: boolean; readonly mode: "user" | "app"; readonly installed: boolean; readonly configured: boolean; readonly userLoginPresent: boolean } }
-  "yach.configure": { readonly request: { readonly enabled: boolean; readonly mode: "user" | "app" }; readonly response: Record<string, never> }
+  "yach.status": { readonly request: Record<string, never>; readonly response: { readonly enabled: boolean; readonly mode: "user" | "app"; readonly installed: boolean; readonly configured: boolean; readonly executablePath?: string; readonly configuredExecutablePath?: string } }
+  "yach.configure": { readonly request: { readonly enabled: boolean; readonly mode: "user" | "app"; readonly executablePath?: string }; readonly response: Record<string, never> }
   /** 应用与环境信息；也是「主进程已就绪」的探针。 */
   "app.info": {
     readonly request: Record<string, never>
@@ -23,6 +23,16 @@ export type IpcMap = {
   "app.status": {
     readonly request: Record<string, never>
     readonly response: HostStatus
+  }
+  /** 渲染层性能埋点：首屏提交、可交互、知识库 SubApp 冷启动耗时。 */
+  "app.perf": {
+    readonly request: {
+      readonly stage: "first-commit" | "interactive" | "knowledge-base-open"
+      readonly at: number
+      readonly durationMs?: number
+      readonly detail?: string
+    }
+    readonly response: Record<string, never>
   }
   /** 仅宿主失效后允许重启应用；不能重试单次存储操作或降级为内存库。 */
   "app.restart": {

@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process"
+import { RESOURCE_LIMITS } from "@pi/shared-types"
 import { lstat, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises"
 import { createRequire } from "node:module"
 import path from "node:path"
@@ -70,32 +71,36 @@ export class SubappPackageBuilder {
   readonly #store: SubappPackageStore
   readonly #buildRoot: string
   readonly #worker: string
-  readonly #sign: ((packageHash: string) => SubappPackageSignature) | undefined
+  readonly #sign: ((packageHash: string) => SubappPackageSignature | Promise<SubappPackageSignature>) | undefined
+  readonly #executable: string | undefined
 
-  constructor(input: { dataRoot: string; worker?: string; sign?: (packageHash: string) => SubappPackageSignature; trust?: SubappPackageTrustStore }) {
+  constructor(input: { dataRoot: string; worker?: string; sign?: (packageHash: string) => SubappPackageSignature | Promise<SubappPackageSignature>; trust?: SubappPackageTrustStore; executable?: string }) {
     this.#store = new SubappPackageStore(input.dataRoot, { trust: input.trust })
     this.#buildRoot = path.join(path.resolve(input.dataRoot), "subapps", "build-jobs")
     this.#worker = input.worker ?? path.resolve(process.cwd(), "apps/desktop/build/subapp-build-worker.mjs")
     this.#sign = input.sign
+    this.#executable = input.executable
   }
 
-  async buildAndPublish(manifest: SubappPackageManifest | undefined, source: string, options: { sourceBoundary?: string; validateManifest?: (manifest: SubappPackageManifest) => void } = {}): Promise<{ packageHash: string; directory: string; trust: SubappInstallCandidate["trust"]; manifest: SubappPackageManifest }> {
+  async buildAndPublish(manifest: SubappPackageManifest | undefined, source: string, options: { sourceBoundary?: string; validateManifest?: (manifest: SubappPackageManifest) => void | Promise<void> } = {}): Promise<{ packageHash: string; directory: string; trust: SubappInstallCandidate["trust"]; manifest: SubappPackageManifest }> {
     return await this.#build(manifest, source, options, async (effectiveManifest, output) => {
       const published = await this.#store.publish(effectiveManifest, output, this.#sign)
       return { ...published, manifest: effectiveManifest }
     })
   }
 
-  async inspect(manifest: SubappPackageManifest | undefined, source: string, options: { sourceBoundary?: string; validateManifest?: (manifest: SubappPackageManifest) => void } = {}): Promise<SubappPackageManifest> {
+  async inspect(manifest: SubappPackageManifest | undefined, source: string, options: { sourceBoundary?: string; validateManifest?: (manifest: SubappPackageManifest) => void | Promise<void> } = {}): Promise<SubappPackageManifest> {
     return await this.#build(manifest, source, options, async effectiveManifest => effectiveManifest)
   }
 
   /** 临时构建产物只在回调期间存在；运行诊断不能发布或安装它。 */
-  async inspectRuntime<T>(source: string, options: { sourceBoundary?: string; validateManifest?: (manifest: SubappPackageManifest) => void }, inspect: (manifest: SubappPackageManifest, output: string) => Promise<T>): Promise<T> {
+  async inspectRuntime<T>(source: string, options: { sourceBoundary?: string; validateManifest?: (manifest: SubappPackageManifest) => void | Promise<void> }, inspect: (manifest: SubappPackageManifest, output: string) => Promise<T>): Promise<T> {
     return await this.#build(undefined, source, options, inspect, "runtime")
   }
 
-  async #build<T>(manifest: SubappPackageManifest | undefined, source: string, options: { sourceBoundary?: string; validateManifest?: (manifest: SubappPackageManifest) => void }, finish: (manifest: SubappPackageManifest, output: string) => Promise<T>, finishStage: "publish" | "runtime" = "publish"): Promise<T> {
+  async close(): Promise<void> { /* 本地构建器无需释放进程。 */ }
+
+  async #build<T>(manifest: SubappPackageManifest | undefined, source: string, options: { sourceBoundary?: string; validateManifest?: (manifest: SubappPackageManifest) => void | Promise<void> }, finish: (manifest: SubappPackageManifest, output: string) => Promise<T>, finishStage: "publish" | "runtime" = "publish"): Promise<T> {
     await mkdir(this.#buildRoot, { recursive: true, mode: 0o700 })
     const job = await realpath(await mkdtemp(path.join(this.#buildRoot, "job-")))
     let stage: SubappBuildStage = "source"
@@ -123,7 +128,7 @@ export class SubappPackageBuilder {
       })
       let snapshotManifest: SubappPackageManifest | undefined
       if (manifestStat !== undefined) {
-        if (!manifestStat.isFile() || manifestStat.size > 64 * 1024) throw new SubappPackageError("Subapp manifest 无效。")
+        if (!manifestStat.isFile() || manifestStat.size > RESOURCE_LIMITS.subapp.manifestBytes) throw new SubappPackageError("Subapp manifest 无效。")
         const content = await readFile(manifestFile, "utf8")
         try { snapshotManifest = JSON.parse(content) as SubappPackageManifest }
         catch { throw new SubappPackageError("Subapp manifest.json 不是有效的 JSON。") }
@@ -133,7 +138,7 @@ export class SubappPackageBuilder {
       const effectiveManifest = manifest ?? snapshotManifest
       if (effectiveManifest === undefined) throw new SubappPackageError("无法读取 subapp manifest.json。")
       validateSubappPackageManifest(effectiveManifest)
-      options.validateManifest?.(effectiveManifest)
+      await options.validateManifest?.(effectiveManifest)
       const mode = effectiveManifest.externalUi === undefined ? "local-ui" : "external-ui"
       const service = (effectiveManifest.extension?.tools.length ?? 0) > 0 || (effectiveManifest.service.methods?.length ?? 0) > 0 || (effectiveManifest.interop?.resources?.length ?? 0) > 0 || (effectiveManifest.interop?.events?.subscriptions?.some(subscription => subscription.background !== undefined) ?? false) || effectiveManifest.capabilities.some(capability => capability.name === "jobs.manage") ? "service-required" : "service-optional"
       // 编译阶段不再允许读取原源码目录，确保 esbuild 只使用快照。
@@ -170,7 +175,7 @@ export class SubappPackageBuilder {
     }).catch(() => {
       throw new SubappPackageError("缺少 Subapp 安全快照程序，请重新构建应用。")
     })
-    const executable = await realpath(process.execPath)
+    const executable = await realpath(this.#executable ?? process.execPath)
     const vendor = path.join(path.dirname(worker), "vendor", "esbuild")
     const packagedVendor = vendor.replace(/\.asar\//, ".asar.unpacked/")
     const dependency = await realpath(packagedVendor).catch(async () => await realpath(path.dirname(createRequire(worker).resolve("esbuild/package.json"))))
@@ -221,6 +226,10 @@ export class SubappPackageBuilder {
     if (result.code !== 0) throw new SubappPackageError(formatWorkerFailure(result.stderr))
   }
 }
+
+
+/** 本地与 utilityProcess 包构建编排共享的公开接口。 */
+export type SubappPackageBuilderApi = Pick<SubappPackageBuilder, "buildAndPublish" | "inspect" | "inspectRuntime" | "close">
 
 /**
  * 新构建的 v5 本地应用必须真的实现 manifest 声明的名称。只做保守的字符串确认，

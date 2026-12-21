@@ -8,7 +8,10 @@ export function useSubapps(hostLoaded: boolean, onError: (message: string) => vo
   const candidateRef = useRef(new URLSearchParams(window.location.search).get("subappInstall"))
   const [installations, setInstallations] = useState<readonly SubappInstallation[]>()
   const [workshopOpen, setWorkshopOpen] = useState(false)
-  const [expanded, setExpanded] = useState(true)
+  const [expanded, setExpanded] = useState(() => {
+    try { return localStorage.getItem("pi.sidebar.subappsExpanded") === "true" }
+    catch { return false }
+  })
   const [activeId, setActiveId] = useState<string>()
   const [uninstallingId, setUninstallingId] = useState<string>()
   const [diagnostics, setDiagnostics] = useState<readonly SubappDiagnosticEvent[]>()
@@ -65,15 +68,23 @@ export function useSubapps(hostLoaded: boolean, onError: (message: string) => vo
   }
   useEffect(() => window.pi?.subapps.onUiClosed(id => setActiveId(current => current === id ? undefined : current)), [])
   useEffect(() => {
-    if (hostLoaded) refresh()
-  }, [hostLoaded, refresh])
+    try { localStorage.setItem("pi.sidebar.subappsExpanded", String(expanded)) }
+    catch { /* 本地偏好不可写时不影响功能。 */ }
+  }, [expanded])
   useEffect(() => {
     if (!hostLoaded) return
+    // 首屏只展示子应用入口；用户展开列表、打开工坊或存在安装候选时才拉取安装实例。
+    if (!expanded && !workshopOpen && installCandidateId === null) return
+    if (installations !== undefined) return
+    refresh()
+  }, [hostLoaded, expanded, workshopOpen, installCandidateId, installations, refresh])
+  useEffect(() => {
+    if (!hostLoaded || !workshopOpen) return
     let active = true
     void window.pi?.subapps.canRotateLocalSigning().then(value => { if (active) setCanRotateSigning(value) })
       .catch(error => { if (active) onError(error instanceof Error ? error.message : "无法读取签名密钥状态。") })
     return () => { active = false }
-  }, [hostLoaded, onError])
+  }, [hostLoaded, workshopOpen, onError])
 
   const closeActive = (): void => {
     uiGeneration.current += 1
@@ -90,11 +101,15 @@ export function useSubapps(hostLoaded: boolean, onError: (message: string) => vo
       return
     }
     const generation = ++uiGeneration.current
+    const startedAt = performance.now()
     void (async () => {
       if (installation.state !== "ready" && !await bridge.enableInstallation(installation.installationId)) return
       if (generation !== uiGeneration.current) return
       await bridge.openUi(installation.installationId)
       if (generation !== uiGeneration.current) return
+      if (installation.packageId === "knowledge-base") {
+        void window.pi?.invoke("app.perf", { stage: "knowledge-base-open", at: Date.now(), durationMs: Math.round(performance.now() - startedAt), detail: installation.installationId }).catch(() => {})
+      }
       setWorkshopOpen(false)
       setActiveId(installation.installationId)
       refresh()

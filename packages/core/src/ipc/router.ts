@@ -27,7 +27,7 @@ import type {
   OpenedView,
   WhenBusy,
 } from "@pi/shared-types"
-import { IpcError, toIpcErrorPayload } from "@pi/shared-types"
+import { IpcError, RESOURCE_LIMITS, toIpcErrorPayload } from "@pi/shared-types"
 
 import type { ApprovalBroker } from "../approvals/broker.ts"
 import { inspectHarness } from "../diagnostics/inspect.ts"
@@ -40,7 +40,6 @@ import { parseChatInput } from "./chat-input.ts"
 
 // 路由配置选项
 export type IpcRouterOptions = {
-  readonly yach?: { status: () => Promise<IpcResponse<"yach.status">>; configure: (enabled: boolean, mode: "user" | "app") => Promise<void> }
   readonly harness: Harness // harness 主机
   readonly manager: SessionManager // 会话管理器
   readonly hub: FrameHub // 会话帧管理器
@@ -70,7 +69,6 @@ export class IpcRouter {
   readonly #workspace: string | undefined
   readonly #openFile: IpcRouterOptions["openFile"]
   readonly #copyText: IpcRouterOptions["copyText"]
-  readonly #yach: IpcRouterOptions["yach"]
   #restarting: Promise<void> | undefined
 
   constructor(options: IpcRouterOptions) {
@@ -85,7 +83,6 @@ export class IpcRouter {
     this.#workspace = options.workspace
     this.#openFile = options.openFile
     this.#copyText = options.copyText
-    this.#yach = options.yach
   }
 
   /** 处理渲染进程发过来的命令 */
@@ -121,15 +118,6 @@ export class IpcRouter {
       this.#host?.assertAvailable()
     }
     switch (channel) {
-      case "yach.status": {
-        if (this.#yach === undefined) throw new IpcError("UNKNOWN", "当前运行模式不支持知音楼连接。")
-        return await this.#yach.status() as IpcResponse<K>
-      }
-      case "yach.configure": {
-        if (this.#yach === undefined) throw new IpcError("UNKNOWN", "当前运行模式不支持知音楼连接。")
-        if (typeof input["enabled"] !== "boolean" || (input["mode"] !== "user" && input["mode"] !== "app")) throw new IpcError("INVALID_ARGUMENT", "知音楼连接设置无效。")
-        await this.#yach.configure(input["enabled"], input["mode"]); return {} as IpcResponse<K>
-      }
       // 获取宿主信息
       case "app.info":
         return this.#info as IpcResponse<K>
@@ -504,9 +492,8 @@ export class IpcRouter {
       }
 
       default: {
-        // 命令表里加了名字但这里没实现：明确报错，不要静默返回 undefined。
-        const exhaustive: never = channel
-        throw new IpcError("UNKNOWN", `未实现的通道：${String(exhaustive)}`)
+        // 桌面专属集成通道由桌面主进程处理；核心路由只处理 Agent 运行时通道。
+        throw new IpcError("UNKNOWN", `未实现的核心通道：${String(channel)}`)
       }
     }
   }
@@ -519,7 +506,7 @@ export class IpcRouter {
     const { stat } = await import("node:fs/promises")
     const info = await stat(target)
     if (!info.isFile()) throw new IpcError("INVALID_ARGUMENT", "不是普通文件，无法在应用内编辑。")
-    if (info.size > 2 * 1024 * 1024) throw new IpcError("INVALID_ARGUMENT", "文件超过 2MB，请用系统程序打开。")
+    if (info.size > RESOURCE_LIMITS.files.editorOpenBytes) throw new IpcError("INVALID_ARGUMENT", `文件超过 ${RESOURCE_LIMITS.files.editorOpenBytes / 1024 / 1024} MiB，无法在应用内编辑；请用系统程序打开，或让 Agent 用 read 工具分段读取。`)
     return target
   }
 

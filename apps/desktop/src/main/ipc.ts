@@ -4,7 +4,7 @@
  */
 import { ipcMain, type IpcMainInvokeEvent } from "electron"
 
-import { IPC_INVOKE_CHANNEL } from "@pi/shared-types"
+import { IPC_INVOKE_CHANNEL, IpcError, toIpcErrorPayload } from "@pi/shared-types"
 import type { IpcChannel, IpcResult } from "@pi/shared-types"
 
 import type { DesktopRuntime } from "./runtime.ts"
@@ -16,6 +16,7 @@ const CHANNEL_LIST = [
   "app.info", // 应用与环境信息；
   "app.status", // 宿主状态
   "app.restart", // 宿主失效后重启应用
+  "app.perf", // 渲染层性能埋点
   "changes.get", // 本轮改动统计
   "changes.diff", // 单文件 patch
   "file.read", // 内置编辑器读文件
@@ -58,12 +59,36 @@ const HOST_OVERLAY_CHANNELS: ReadonlySet<string> = new Set([
   "yach.configure",
 ])
 
+function asObject(request: unknown): Record<string, unknown> {
+  if (typeof request !== "object" || request === null || Array.isArray(request)) throw new IpcError("INVALID_ARGUMENT", "请求参数必须是对象。")
+  return request as Record<string, unknown>
+}
+
+async function handleYachChannel(runtime: DesktopRuntime, channel: "yach.status" | "yach.configure", request: unknown): Promise<IpcResult<IpcChannel>> {
+  try {
+    if (channel === "yach.status") {
+      asObject(request)
+      return { ok: true, value: await runtime.yachStatus() } as IpcResult<IpcChannel>
+    }
+    const input = asObject(request)
+    if (typeof input["enabled"] !== "boolean" || (input["mode"] !== "user" && input["mode"] !== "app") || (input["executablePath"] !== undefined && typeof input["executablePath"] !== "string")) {
+      throw new IpcError("INVALID_ARGUMENT", "知音楼连接设置无效。")
+    }
+    await runtime.configureYach(input["enabled"], input["mode"], input["executablePath"])
+    return { ok: true, value: {} } as IpcResult<IpcChannel>
+  } catch (error) {
+    return { ok: false, error: toIpcErrorPayload(error) }
+  }
+}
+
 export type RegisterIpcOptions = {
   readonly runtime: DesktopRuntime
   /** 检查是否为信任窗口发来的调用；不是就拒绝。 */
   readonly isTrustedSender: (event: IpcMainInvokeEvent) => boolean
   /** 原生 Host 覆盖层 sender；它只能调用 `HOST_OVERLAY_CHANNELS`。 */
   readonly isTrustedOverlaySender?: (event: IpcMainInvokeEvent) => boolean
+  /** 性能埋点回调（首屏/可交互/知识库打开耗时）。 */
+  readonly onPerfMark?: (mark: { readonly stage: "first-commit" | "interactive" | "knowledge-base-open"; readonly at: number; readonly durationMs?: number; readonly detail?: string }) => void
 }
 
 /** 注册命令通道，返回注销函数（退出时用）。 */
@@ -104,6 +129,25 @@ export function registerIpc(options: RegisterIpcOptions): () => void {
           },
         }
       }
+      if (channel === "app.perf") {
+        try {
+          const input = asObject(request)
+          const stage = input["stage"]
+          const at = input["at"]
+          if ((stage !== "first-commit" && stage !== "interactive" && stage !== "knowledge-base-open") || typeof at !== "number" || !Number.isFinite(at)) {
+            throw new IpcError("INVALID_ARGUMENT", "性能埋点参数无效。")
+          }
+          const durationMs = input["durationMs"]
+          if (durationMs !== undefined && (typeof durationMs !== "number" || !Number.isFinite(durationMs))) throw new IpcError("INVALID_ARGUMENT", "性能埋点耗时无效。")
+          const detail = input["detail"]
+          if (detail !== undefined && typeof detail !== "string") throw new IpcError("INVALID_ARGUMENT", "性能埋点详情无效。")
+          options.onPerfMark?.({ stage, at, ...(typeof durationMs === "number" ? { durationMs } : {}), ...(typeof detail === "string" ? { detail } : {}) })
+          return { ok: true, value: {} } as IpcResult<IpcChannel>
+        } catch (error) {
+          return { ok: false, error: toIpcErrorPayload(error) }
+        }
+      }
+      if (channel === "yach.status" || channel === "yach.configure") return await handleYachChannel(runtime, channel, request)
       /**
        * DesktopRuntime 声明了 router: IpcRouter 属性
        * handle方法：返回命令的调用结果

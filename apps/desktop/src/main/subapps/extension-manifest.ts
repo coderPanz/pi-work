@@ -1,11 +1,12 @@
 import type { SubappExtensionManifest } from "@pi/shared-types"
+import { RESOURCE_LIMITS } from "@pi/shared-types"
 
 import { SubappPackageError } from "./package-store.ts"
 
 const name = /^[a-z][a-z0-9_]{0,63}$/
 const maxTools = 16
 const maxTimeoutMs = 60_000
-const maxResultBytes = 64 * 1024
+const maxResultBytes = RESOURCE_LIMITS.subapp.toolResultBytes
 
 /** 静态 descriptor 的 Host 校验；只允许 JSON 数据，禁止 callback / import / executable 字段。 */
 export const validateSubappExtensionManifest = (manifest: SubappExtensionManifest): void => {

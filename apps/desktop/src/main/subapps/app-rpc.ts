@@ -5,7 +5,7 @@ import type { SubappAppCall, SubappAppCallResult, SubappAppCaller, SubappAppCall
 import { DataCursors, dataFields, dataGrantKey, pickDataFields, type DataCall } from "./data-gateway.ts"
 import type { SubappDiagnostics } from "./diagnostics.ts"
 import { appCallerInstallationId, appCallerTarget, appMethodGrant, sameAppCaller, type StoredInstallation, type SubappInstallationStore } from "./installation-store.ts"
-import type { SubappJobScheduler } from "./job-scheduler.ts"
+import type { SubappJobSchedulerApi } from "./job-scheduler.ts"
 import { SubappPackageError } from "./package-store.ts"
 import type { SubappRuntimeManager } from "./runtime-manager.ts"
 import { isServiceJson, isServiceObject, matchesServiceSchema } from "./service-schema.ts"
@@ -29,7 +29,7 @@ export class SubappAppRpc {
   constructor(private readonly deps: {
     installations: SubappInstallationStore
     runtimes: SubappRuntimeManager
-    jobs: SubappJobScheduler
+    jobs: SubappJobSchedulerApi
     diagnostics: SubappDiagnostics
     available: (installationId: string) => boolean
     serialize: <T>(installationId: string, operation: () => Promise<T>) => Promise<T>

@@ -4,6 +4,7 @@ import path from "node:path"
 import type { Model, Models } from "@earendil-works/pi-ai"
 import { PROVIDER_ID } from "@pi/core"
 import type { KnowledgeStore } from "@pi/ext-kb"
+import { KNOWLEDGE_LIMITS } from "@pi/shared-types"
 import type { KnowledgeOrganizeJob, KnowledgeOrganizerUsage } from "@pi/shared-types"
 import { knowledgeChangeExcerpt, knowledgeChunks } from "./knowledge-organize-diff.ts"
 
@@ -95,7 +96,7 @@ export class KnowledgeOrganizer {
     return this.#state.usage?.day === today ? this.#state.usage : { day: today, calls: 0, tokens: 0, unknown: 0 }
   }
   async configure(modelId: string | undefined, dailyTokenLimit: number): Promise<void> {
-    if (!Number.isSafeInteger(dailyTokenLimit) || dailyTokenLimit < 0 || dailyTokenLimit > 100_000_000) throw new Error("每日 Token 限额无效。")
+    if (!Number.isSafeInteger(dailyTokenLimit) || dailyTokenLimit < 0 || dailyTokenLimit > KNOWLEDGE_LIMITS.maxOrganizerDailyTokens) throw new Error("每日 Token 限额无效。")
     if (modelId !== undefined && !(this.#models().getModels(PROVIDER_ID).some(model => model.id === modelId))) throw new Error("整理模型不可用，请检查模型配置。")
     await this.#serial(async () => { this.#state.modelId = modelId; this.#state.dailyTokenLimit = dailyTokenLimit; await this.#save() })
   }
@@ -329,7 +330,7 @@ export class KnowledgeOrganizer {
         const chosen = Array.isArray(proposal.related) ? new Set(proposal.related.filter((id): id is string => typeof id === "string")) : new Set<string>()
         const related = candidates.filter(item => chosen.has(item.id)).slice(0, 5)
         if (related.length > 0) proposal.content += `\n\n## 相关知识\n\n${related.map(item => `- [${item.title.replaceAll("\\", "\\\\").replaceAll("[", "\\[").replaceAll("]", "\\]")}](wiki/${item.id})`).join("\n")}`
-        if (Buffer.byteLength(proposal.content) > 128 * 1024) throw new Error("模型返回的内容超过页面大小限制。")
+        if (Buffer.byteLength(proposal.content) > KNOWLEDGE_LIMITS.pageBytes) throw new Error("模型返回的内容超过页面大小限制。")
         await this.#finish(job, { status: "ready", processedParts: chunks.length, totalParts: chunks.length, checkpoint: undefined, proposal: { title: proposal.title, content: proposal.content, cardSummary: proposal.summary.trim(), related }, model: model.id })
       } catch (error) {
         if (this.#closed) return

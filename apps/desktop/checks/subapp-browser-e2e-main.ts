@@ -53,7 +53,7 @@ async function run(): Promise<void> {
     const overlayControl = registerHostOverlay({ host, preload: process.env["PI_BROWSER_OVERLAY_PRELOAD"]!, renderer: rendererFileUrl(path.resolve("apps/desktop/dist/renderer/index.html")), isTrustedSender })
     overlay = overlayControl
     platform = await SubappPlatform.open({ dataRoot: root, workspaceRoot: root, host, preload: process.env["PI_BROWSER_SUBAPP_PRELOAD"]!, buildWorker: path.resolve("apps/desktop/dist/build/subapp-build-worker.mjs"), closeSubappBrowser: id => browser?.closeForInstallation(id) })
-    unregisterIpc = registerSubappInstallIpc({ platform, isTrustedSender })
+    unregisterIpc = registerSubappInstallIpc({ getPlatform: async () => platform!, isTrustedSender })
     await host.loadURL("data:text/html,<title>Host</title>")
     await host.webContents.executeJavaScript(`window.browserRequests = []; window.browserFailure = undefined;
       window.pi.subapps.onBrowserOpen(async request => {

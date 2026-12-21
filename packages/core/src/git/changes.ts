@@ -11,17 +11,18 @@ import { execFile } from "node:child_process"
 import { readFile, rm, stat } from "node:fs/promises"
 import path from "node:path"
 import { promisify } from "node:util"
+import { RESOURCE_LIMITS } from "@pi/shared-types"
 
 const run = promisify(execFile)
-const MAX_PATCH_BYTES = 256 * 1024
-const TIMEOUT_MS = 10_000
+const MAX_PATCH_BYTES = RESOURCE_LIMITS.files.maxPatchBytes
+const TIMEOUT_MS = RESOURCE_LIMITS.files.gitTimeoutMs
 
 async function git(workspace: string, args: readonly string[]): Promise<string | undefined> {
   try {
     const { stdout } = await run("git", [...args], {
       cwd: workspace,
       timeout: TIMEOUT_MS,
-      maxBuffer: 8 * 1024 * 1024,
+      maxBuffer: RESOURCE_LIMITS.files.gitBufferBytes,
       windowsHide: true,
     })
     return stdout
@@ -115,7 +116,7 @@ export async function summary(workspace: string, baseline: string | undefined, s
     const [added, removed, ...rest] = line.split("\t")
     const file = rest.join("\t")
     if (file === "" || added === undefined || removed === undefined) continue
-    if (files.length >= 200) {
+    if (files.length >= RESOURCE_LIMITS.files.maxChangeFiles) {
       truncated = true
       break
     }
@@ -130,7 +131,7 @@ export async function summary(workspace: string, baseline: string | undefined, s
   // 补上本轮新建、git 还没有跟踪的文件
   if (sinceMs !== undefined) {
     for (const file of await untrackedPaths(workspace)) {
-      if (files.length >= 200) {
+      if (files.length >= RESOURCE_LIMITS.files.maxChangeFiles) {
         truncated = true
         break
       }

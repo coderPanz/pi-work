@@ -2,18 +2,16 @@ import { createHash, randomUUID } from "node:crypto"
 import { constants } from "node:fs"
 import { mkdir, open, readFile, readdir, realpath, rename, unlink, writeFile } from "node:fs/promises"
 import path from "node:path"
-import { isImageMimeType, knowledgeImagePath, knowledgeImageReference, MAX_CHAT_IMAGE_BYTES } from "@pi/shared-types"
+import { isImageMimeType, isKnowledgeHash, isKnowledgeId, KNOWLEDGE_LIMITS, knowledgeImagePath, knowledgeImageReference, MAX_CHAT_IMAGE_BYTES } from "@pi/shared-types"
 import type { ChatImage, KnowledgeCard, KnowledgeRelated } from "@pi/shared-types"
 
-const MAX_SOURCE_BYTES = 1024 * 1024
-const MAX_PAGE_BYTES = 128 * 1024
-const MAX_FILES = 2000
-const MAX_VERSIONS = 1024
+const MAX_SOURCE_BYTES = KNOWLEDGE_LIMITS.sourceBytes
+const MAX_PAGE_BYTES = KNOWLEDGE_LIMITS.pageBytes
+const MAX_FILES = KNOWLEDGE_LIMITS.maxFiles
+const MAX_VERSIONS = KNOWLEDGE_LIMITS.maxVersions
 // 用户文档会自动保存，保留已有快照并给连续编辑预留更大的版本空间。
-const MAX_DOCUMENT_VERSIONS = 100_000
-const MAX_SCAN_BYTES = 64 * 1024 * 1024
-const HASH = /^[a-f0-9]{64}$/
-const ID = /^[a-f0-9]{32}$/
+const MAX_DOCUMENT_VERSIONS = KNOWLEDGE_LIMITS.maxDocumentVersions
+const MAX_SCAN_BYTES = KNOWLEDGE_LIMITS.maxScanBytes
 const HEADER = "<!-- pi-kb:"
 
 type Source = {
@@ -38,8 +36,8 @@ function inside(root: string, target: string): boolean {
   const relative = path.relative(root, target)
   return relative !== ".." && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative)
 }
-function validId(id: string): void { if (!ID.test(id)) throw new Error("无效的知识库 ID。") }
-function validHash(value: string): void { if (!HASH.test(value)) throw new Error("无效的资料版本。") }
+function validId(id: string): void { if (!isKnowledgeId(id)) throw new Error("无效的知识库 ID。") }
+function validHash(value: string): void { if (!isKnowledgeHash(value)) throw new Error("无效的资料版本。") }
 function checkAbort(signal?: AbortSignal): void { signal?.throwIfAborted() }
 function validateLines(citation: Citation): void {
   const { startLine, endLine } = citation
@@ -79,8 +77,8 @@ function readPage(text: string): Page {
   if (!text.startsWith(HEADER) || end < 0) throw new Error("Wiki 页面元数据损坏。")
   const meta = JSON.parse(text.slice(HEADER.length, end)) as Omit<Page, "content">
   validId(meta.id)
-  if (typeof meta.title !== "string" || typeof meta.updatedAt !== "string" || !Array.isArray(meta.citations) || meta.citations.length === 0 || meta.citations.length > 32) throw new Error("Wiki 页面来源无效。")
-  if (meta.cardSummary !== undefined && (typeof meta.cardSummary !== "string" || meta.cardSummary.length > 240)) throw new Error("知识卡片摘要无效。")
+  if (typeof meta.title !== "string" || typeof meta.updatedAt !== "string" || !Array.isArray(meta.citations) || meta.citations.length === 0 || meta.citations.length > KNOWLEDGE_LIMITS.maxCitations) throw new Error("Wiki 页面来源无效。")
+  if (meta.cardSummary !== undefined && (typeof meta.cardSummary !== "string" || meta.cardSummary.length > KNOWLEDGE_LIMITS.maxCardSummaryChars)) throw new Error("知识卡片摘要无效。")
   for (const citation of meta.citations) { validId(citation.sourceId); validHash(citation.hash); validateLines(citation) }
   return { ...meta, content: text.slice(end + 5) }
 }
@@ -90,7 +88,7 @@ function readDocument(text: string): UserDocument {
   if (!text.startsWith(DOCUMENT_HEADER) || end < 0) throw new Error("文档元数据损坏。")
   const meta = JSON.parse(text.slice(DOCUMENT_HEADER.length, end)) as Omit<UserDocument, "content">
   validId(meta.id)
-  if (typeof meta.title !== "string" || typeof meta.updatedAt !== "string" || typeof meta.revision !== "string" || !ID.test(meta.revision)) throw new Error("文档元数据损坏。")
+  if (typeof meta.title !== "string" || typeof meta.updatedAt !== "string" || typeof meta.revision !== "string" || !isKnowledgeId(meta.revision)) throw new Error("文档元数据损坏。")
   if (meta.folderId !== undefined) validId(meta.folderId)
   return { ...meta, content: text.slice(end + 5) }
 }
@@ -223,8 +221,8 @@ export class KnowledgeStore {
   async saveDocument(input: { id?: string; revision?: string; title: string; content: string; folderId?: string | null }): Promise<UserDocument> {
     return this.serial(async () => {
       const title = input.title.trim()
-      if (!title || title.length > 200 || /[\r\n]/.test(title)) throw new Error("文档标题须为 1–200 字的单行文本。")
-      if (Buffer.byteLength(input.content) > MAX_PAGE_BYTES) throw new Error("文档正文不能超过 128 KiB。")
+      if (!title || title.length > KNOWLEDGE_LIMITS.maxTitleChars || /[\r\n]/.test(title)) throw new Error("文档标题须为 1–200 字的单行文本。")
+      if (Buffer.byteLength(input.content) > MAX_PAGE_BYTES) throw new Error("文档正文不能超过 128 KiB；可拆分为多篇文档，或放入工作区后用 kb_ingest 导入整理。")
       if (/!\[[^\]]*\]\(blob:/i.test(input.content)) throw new Error("图片仍在处理中，请稍后再保存。")
       let previous: UserDocument | undefined
       if (input.id !== undefined) {
@@ -284,7 +282,7 @@ export class KnowledgeStore {
       let bytes: Buffer
       try {
         const info = await file.stat()
-        if (!info.isFile() || info.size > MAX_SOURCE_BYTES) throw new Error("仅支持不超过 1 MiB 的普通文本文件。")
+        if (!info.isFile() || info.size > MAX_SOURCE_BYTES) throw new Error("仅支持不超过 1 MiB 的普通文本文件；更大文件请用 read/bash 分段处理或拆分后再导入。")
         const buffer = Buffer.allocUnsafe(MAX_SOURCE_BYTES + 1)
         let length = 0
         while (length < buffer.length) {
@@ -334,10 +332,10 @@ export class KnowledgeStore {
         if (document.revision !== input.expectedDocument.revision) throw new Error("文档已更新，请重新整理。")
       }
       const title = input.title.trim()
-      if (!title || title.length > 200 || /[\r\n]/.test(title)) throw new Error("页面标题须为 1–200 字的单行文本。")
+      if (!title || title.length > KNOWLEDGE_LIMITS.maxTitleChars || /[\r\n]/.test(title)) throw new Error("页面标题须为 1–200 字的单行文本。")
       if (!input.content.trim() || Buffer.byteLength(input.content) > MAX_PAGE_BYTES) throw new Error("页面内容不能为空或超过 128 KiB。")
-      if (input.cardSummary !== undefined && (!input.cardSummary.trim() || input.cardSummary.length > 240)) throw new Error("知识卡片摘要须为 1–240 字。")
-      if (input.citations.length === 0 || input.citations.length > 32) throw new Error("每个 Wiki 页面必须引用 1–32 个资料版本。")
+      if (input.cardSummary !== undefined && (!input.cardSummary.trim() || input.cardSummary.length > KNOWLEDGE_LIMITS.maxCardSummaryChars)) throw new Error("知识卡片摘要须为 1–240 字。")
+      if (input.citations.length === 0 || input.citations.length > KNOWLEDGE_LIMITS.maxCitations) throw new Error("每个 Wiki 页面必须引用 1–32 个资料版本。")
       for (const citation of input.citations) {
         const source = await this.source(citation.sourceId)
         if (source.removed || source.hash !== citation.hash) throw new Error(`资料 ${citation.sourceId} 已移除或版本已变更，请重新读取。`)
@@ -399,7 +397,7 @@ export class KnowledgeStore {
     }
     cards.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt) || a.id.localeCompare(b.id))
     const start = Math.max(0, Math.floor(offset))
-    return { cards: cards.slice(start, start + 50), nextOffset: start + 50 < cards.length ? start + 50 : null }
+    return { cards: cards.slice(start, start + KNOWLEDGE_LIMITS.maxCardPage), nextOffset: start + KNOWLEDGE_LIMITS.maxCardPage < cards.length ? start + KNOWLEDGE_LIMITS.maxCardPage : null }
   }
   async list(offset = 0, signal?: AbortSignal): Promise<{ items: Array<{ kind: "source" | "wiki" | "document"; id: string; title: string; stale: boolean; updatedAt?: string; folderId?: string }>; nextOffset: number | null }> {
     const items: Array<{ kind: "source" | "wiki" | "document"; id: string; title: string; stale: boolean; updatedAt?: string; folderId?: string }> = []
@@ -420,7 +418,7 @@ export class KnowledgeStore {
     }
     items.sort((a, b) => a.kind.localeCompare(b.kind) || (a.kind === "document" && b.kind === "document" ? (b.updatedAt ?? "").localeCompare(a.updatedAt ?? "") : 0) || a.title.localeCompare(b.title) || a.id.localeCompare(b.id))
     const start = Math.max(0, Math.floor(offset))
-    return { items: items.slice(start, start + 100), nextOffset: start + 100 < items.length ? start + 100 : null }
+    return { items: items.slice(start, start + KNOWLEDGE_LIMITS.maxListPage), nextOffset: start + KNOWLEDGE_LIMITS.maxListPage < items.length ? start + KNOWLEDGE_LIMITS.maxListPage : null }
   }
   /** 从现有链接即时计算双向关系，不修改其他页面或历史快照。 */
   async related(kind: "wiki" | "document", id: string, signal?: AbortSignal): Promise<{ related: KnowledgeRelated[]; truncated: boolean }> {
@@ -494,7 +492,7 @@ export class KnowledgeStore {
       else related[related.indexOf(existing)] = { ...existing, stale: existing.stale || item.stale, direction: existing.direction === item.direction ? existing.direction : "both" }
     }
     related.sort((a, b) => Number(a.stale) - Number(b.stale) || a.title.localeCompare(b.title) || a.id.localeCompare(b.id))
-    return { related: related.slice(0, 50), truncated: related.length > 50 }
+    return { related: related.slice(0, KNOWLEDGE_LIMITS.maxRelated), truncated: related.length > KNOWLEDGE_LIMITS.maxRelated }
   }
   async lint(signal?: AbortSignal): Promise<{ stalePages: string[]; brokenLinks: Array<{ page: string; target: string }>; missingSnapshots: string[]; corruptSnapshots: string[]; truncated: boolean }> {
     const pages: Page[] = []
@@ -549,7 +547,7 @@ export class KnowledgeStore {
   }
   async search(query: string, signal?: AbortSignal): Promise<{ results: SearchResult[]; truncated: boolean }> {
     const terms = query.trim().toLocaleLowerCase().split(/\s+/u).filter(Boolean)
-    if (!terms.length || query.length > 200) throw new Error("请输入不超过 200 字的查询。")
+    if (!terms.length || query.length > KNOWLEDGE_LIMITS.maxQueryChars) throw new Error("请输入不超过 200 字的查询。")
     const result: Array<SearchResult & { score: number }> = []
     let scannedBytes = 0
     let truncated = false
@@ -584,6 +582,6 @@ export class KnowledgeStore {
       if (scannedBytes > MAX_SCAN_BYTES) { truncated = true; break }
       scan("document", document.id, document.title, document.content, false, [], document.folderId)
     }
-    return { results: result.sort((a, b) => b.score - a.score || a.title.localeCompare(b.title)).slice(0, 20).map(({ score: _score, ...entry }) => entry), truncated: truncated || result.length > 20 }
+    return { results: result.sort((a, b) => b.score - a.score || a.title.localeCompare(b.title)).slice(0, KNOWLEDGE_LIMITS.maxSearchResults).map(({ score: _score, ...entry }) => entry), truncated: truncated || result.length > KNOWLEDGE_LIMITS.maxSearchResults }
   }
 }

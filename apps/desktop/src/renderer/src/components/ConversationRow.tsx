@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react"
+import { LoaderCircle } from "lucide-react"
 
 import type { ConversationId, ConversationSummary } from "@pi/shared-types"
 
@@ -115,7 +116,9 @@ export function ConversationRow({ item, active, deletable, deleteBlockedReason, 
           >
             <span className={`min-w-0 flex-1 truncate text-[14px] leading-5 ${active ? "font-semibold" : "font-medium"}`}>{item.title ?? `会话 #${item.id}`}</span>
             {item.pinned ? <Icon name="pin" className="size-3 text-tertiary" /> : null}
-            {item.busy || item.queued > 0 ? <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-tertiary" /> : null}
+            {item.busy
+              ? <LoaderCircle aria-hidden="true" className="workpi-spinner size-3.5 shrink-0 text-tertiary" strokeWidth={1.75} />
+              : item.queued > 0 ? <span aria-hidden="true" className="size-2 shrink-0 rounded-full bg-accent" /> : null}
             <span className="sr-only">{item.pinned ? "，已置顶" : ""}{item.busy ? "，运行中" : ""}{item.queued > 0 ? `，排队 ${item.queued} 条` : ""}{stamp === undefined ? "" : `，${stamp}`}</span>
           </button>
           {/* 悬停/键盘聚焦时才出现，平时不占视觉份量；菜单打开时保持可见。 */}

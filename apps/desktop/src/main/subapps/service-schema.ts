@@ -1,14 +1,15 @@
+import { RESOURCE_LIMITS } from "@pi/shared-types"
 import type { SubappAppCall, SubappAppCallerIdentity, SubappAppCallerTarget, SubappAppMethodTarget, SubappCapabilityName, SubappServiceMethod } from "@pi/shared-types"
 
 const methodName = /^[a-z][a-z0-9_]{0,63}$/
-const maxDepth = 16
-const maxBytes = 64 * 1024
+const maxDepth = RESOURCE_LIMITS.subapp.serviceSchemaDepth
+const maxBytes = RESOURCE_LIMITS.subapp.serviceJsonBytes
 export const isServiceObject = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value)
 const scalar = (value: unknown): boolean => value === null || typeof value === "string" || typeof value === "boolean" || (typeof value === "number" && Number.isFinite(value))
 
 /** 首版只接受不含引用、正则或自定义执行逻辑的 JSON Schema 子集。 */
 export const validateServiceMethods = (methods: readonly SubappServiceMethod[], capabilities: readonly SubappCapabilityName[], publicExposure = false, recordModels: readonly string[] = []): void => {
-  if (!Array.isArray(methods) || methods.length > 32) throw new Error("Service 方法声明数量无效。")
+  if (!Array.isArray(methods) || methods.length > RESOURCE_LIMITS.subapp.serviceMaxMethods) throw new Error("Service 方法声明数量无效。")
   const names = new Set<string>()
   for (const method of methods) {
     if (!isServiceObject(method) || typeof method.name !== "string" || !methodName.test(method.name) || names.has(method.name)) throw new Error("Service 方法名称无效或重复。")
@@ -69,7 +70,7 @@ const assertSchema = (schema: unknown, depth: number): void => {
   if (values !== undefined && (!Array.isArray(values) || values.length === 0 || values.length > 100 || !values.every(scalar))) throw new Error("Service 方法 JSON Schema enum 无效。")
   if (type === "object") {
     const properties = schema["properties"] ?? {}
-    if (!isServiceObject(properties) || Object.keys(properties).length > 128) throw new Error("Service 方法 JSON Schema properties 无效。")
+    if (!isServiceObject(properties) || Object.keys(properties).length > RESOURCE_LIMITS.subapp.serviceMaxProperties) throw new Error("Service 方法 JSON Schema properties 无效。")
     for (const child of Object.values(properties)) assertSchema(child, depth + 1)
     const required = schema["required"] ?? []
     if (!Array.isArray(required) || required.some(key => typeof key !== "string" || !Object.hasOwn(properties, key)) || new Set(required).size !== required.length) throw new Error("Service 方法 JSON Schema required 无效。")

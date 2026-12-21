@@ -7,13 +7,14 @@
 import type { ExecutionEnv } from "@earendil-works/pi-durable/env"
 import type { PromptSection } from "@earendil-works/pi-durable"
 import type { Context } from "@earendil-works/chord"
+import { RESOURCE_LIMITS } from "@pi/shared-types"
 
 /** 约定文档最多注入多少字符：再长会挤占上下文，模型可以自己 `read`。 */
-const AGENTS_LIMIT = 4_000
+const AGENTS_LIMIT = RESOURCE_LIMITS.tool.contextAgentsMaxChars
 /** 顶层条目最多列多少个。 */
-const ENTRY_LIMIT = 40
+const ENTRY_LIMIT = RESOURCE_LIMITS.tool.contextMaxEntries
 /** 命令列表最多展示多少条 script。 */
-const SCRIPT_LIMIT = 20
+const SCRIPT_LIMIT = RESOURCE_LIMITS.tool.contextMaxScripts
 /** 依赖/产物目录不列，和检索工具保持一致。 */
 const SKIP = new Set(["node_modules", ".git", "dist", "build", ".next", "coverage", ".cache", "out"])
 
@@ -123,7 +124,7 @@ const LOG_SAMPLE = 50
 /** 判定为 Conventional Commits 的阈值：一半以上提交符合就算。 */
 const CONVENTIONAL_RATIO = 0.5
 /** 从规范文档里摘多少行与提交有关的说明。 */
-const CONVENTION_LINES = 8
+const CONVENTION_LINES = RESOURCE_LIMITS.tool.contextMaxConventionLines
 
 const CONVENTIONAL = /^(feat|fix|docs|style|refactor|perf|test|build|ci|chore|revert)(\([^)]+\))?!?: .+/
 
@@ -149,7 +150,7 @@ function commitLines(text: string): readonly string[] {
   return lines
     .slice(0, CONVENTION_LINES)
     // 行首的列表符号由我们自己加，先剥掉原有的 `-` / `*`
-    .map(line => line.trim().replace(/^[-*]\s+/, "").slice(0, 160))
+    .map(line => line.trim().replace(/^[-*]\s+/, "").slice(0, RESOURCE_LIMITS.tool.contextMaxLineChars))
 }
 
 /**

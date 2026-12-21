@@ -1,4 +1,36 @@
 import type { ImageMimeType } from "./images.ts"
+import { RESOURCE_LIMITS } from "./limits.ts"
+
+/** 知识库宿主、Agent 工具与 SubApp SDK 共用的配额；SubApp UI 因源码快照边界保留同值本地常量。 */
+export const KNOWLEDGE_LIMITS = {
+  sourceBytes: 1024 * 1024,
+  documentBytes: 128 * 1024,
+  pageBytes: 128 * 1024,
+  maxFiles: 2000,
+  maxVersions: 1024,
+  maxDocumentVersions: 100_000,
+  maxScanBytes: 64 * 1024 * 1024,
+  maxQueryChars: 200,
+  maxTitleChars: 200,
+  maxFolderNameChars: 100,
+  maxCardSummaryChars: 240,
+  maxCitations: 32,
+  maxRelated: 50,
+  maxSearchResults: 20,
+  maxListPage: 100,
+  maxCardPage: 50,
+  maxExcerptChars: 12_000,
+  maxOffset: 10_000_000,
+  maxOrganizerDailyTokens: 100_000_000,
+  maxImageBytes: RESOURCE_LIMITS.transport.maxChatImageBytes,
+  maxPastedImagesBytes: RESOURCE_LIMITS.transport.maxChatImagesBytes,
+  maxImageWidth: 4096,
+} as const
+
+const KNOWLEDGE_ID = /^[a-f0-9]{32}$/
+const KNOWLEDGE_HASH = /^[a-f0-9]{64}$/
+export const isKnowledgeId = (value: unknown): value is string => typeof value === "string" && KNOWLEDGE_ID.test(value)
+export const isKnowledgeHash = (value: unknown): value is string => typeof value === "string" && KNOWLEDGE_HASH.test(value)
 
 const IMAGE_EXTENSIONS: Readonly<Record<string, ImageMimeType>> = {
   png: "image/png", jpg: "image/jpeg", gif: "image/gif", webp: "image/webp",
@@ -9,13 +41,13 @@ export function knowledgeImageReference(value: string): { digest: string; mimeTy
   const match = /^\.\.\/assets\/([a-f0-9]{64})\.(png|jpg|gif|webp)(?:#width=([1-9][0-9]{0,3}))?$/.exec(value)
   if (match === null) return undefined
   const width = match[3] === undefined ? undefined : Number(match[3])
-  if (width !== undefined && width > 4096) return undefined
+  if (width !== undefined && width > KNOWLEDGE_LIMITS.maxImageWidth) return undefined
   return { digest: match[1]!, mimeType: IMAGE_EXTENSIONS[match[2]!]!, ...(width === undefined ? {} : { width }) }
 }
 
 export function knowledgeImagePath(digest: string, mimeType: ImageMimeType): string {
   const extension = Object.keys(IMAGE_EXTENSIONS).find(key => IMAGE_EXTENSIONS[key] === mimeType)
-  if (!/^[a-f0-9]{64}$/.test(digest) || extension === undefined) throw new Error("无效的图片引用。")
+  if (!isKnowledgeHash(digest) || extension === undefined) throw new Error("无效的图片引用。")
   return `../assets/${digest}.${extension}`
 }
 

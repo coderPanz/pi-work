@@ -1,10 +1,9 @@
-import { useCallback, useEffect, useState } from "react"
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react"
 
 import { EntryKind, failedInput, hostUnavailable, submissionFailure } from "@pi/shared-types"
 import type { ChatImage, SubappInstallation } from "@pi/shared-types"
 
 import { ApprovalBar } from "./components/ApprovalBar.tsx"
-import { BrowserPanel } from "./components/BrowserPanel.tsx"
 import { AssistantAvatar } from "./components/AssistantAvatar.tsx"
 import { Composer } from "./components/Composer.tsx"
 import { ConversationTree } from "./components/ConversationTree.tsx"
@@ -12,9 +11,6 @@ import { Icon } from "./components/Icon.tsx"
 import { MessageList } from "./components/MessageList.tsx"
 import { HostFailureBanner } from "./components/HostFailureBanner.tsx"
 import { ModelSettingsDialog } from "./components/ModelSettingsDialog.tsx"
-import { SubappInstallDialog } from "./components/SubappInstallDialog.tsx"
-import { SubappSidebarMenu } from "./components/SubappSidebarMenu.tsx"
-import { SubappWorkshop } from "./components/SubappWorkshop.tsx"
 import {
   compactionFailure,
   conversationModel,
@@ -38,6 +34,12 @@ import { useSubapps } from "./hooks/useSubapps.ts"
 import { useBrowser } from "./hooks/useBrowser.ts"
 import { ChatDrafts } from "./lib/chatDrafts.ts"
 import { Button } from "./components/ui/Button.tsx"
+
+// 子应用相关界面按需加载：首屏只渲染对话工作区，不让工坊/安装/浏览器进入首屏 chunk。
+const SubappWorkshop = lazy(() => import("./components/SubappWorkshop.tsx").then(module => ({ default: module.SubappWorkshop })))
+const SubappInstallDialog = lazy(() => import("./components/SubappInstallDialog.tsx").then(module => ({ default: module.SubappInstallDialog })))
+const SubappSidebarMenu = lazy(() => import("./components/SubappSidebarMenu.tsx").then(module => ({ default: module.SubappSidebarMenu })))
+const BrowserPanel = lazy(() => import("./components/BrowserPanel.tsx").then(module => ({ default: module.BrowserPanel })))
 
 export function App() {
   // 获取应用信息和状态，host.status 左侧会话列表的汇总信息
@@ -116,8 +118,24 @@ export function App() {
   )
 
   const { selected, collapsed, draftOpen, recent, create, select, remove, rename, pin, toggle } = useConversationNavigation(host, run, returnToConversation, drafts)
+  // 性能埋点：首屏提交与输入区可交互时间；主进程按 sinceReadyMs 汇总。
+  const perfReported = useRef({ firstCommit: false, interactive: false })
+  useEffect(() => {
+    if (perfReported.current.firstCommit) return
+    perfReported.current.firstCommit = true
+    requestAnimationFrame(() => {
+      void invoke("app.perf", { stage: "first-commit", at: Date.now() }).catch(() => {})
+    })
+  }, [])
   // 对话内容、流式生成的状态
   const conversation = useConversation(selected, !unavailable)
+  useEffect(() => {
+    if (perfReported.current.interactive || !host.loaded || selected === undefined) return
+    perfReported.current.interactive = true
+    requestAnimationFrame(() => {
+      void invoke("app.perf", { stage: "interactive", at: Date.now() }).catch(() => {})
+    })
+  }, [host.loaded, selected])
   // 当前会话还有哪些工具调用在等你批准」
   const approvals = useApprovals(selected, !unavailable)
   // 用于追踪：用户发出去的指令 的生命周期
@@ -215,7 +233,7 @@ export function App() {
         />
       ) : null}
 
-      {subapps.installCandidateId === null ? null : <SubappInstallDialog key={subapps.installCandidateId} candidateId={subapps.installCandidateId} onInstalled={subapps.refresh} onClose={() => subapps.closeInstallDialog(subapps.installCandidateId!)} />}
+      {subapps.installCandidateId === null ? null : <Suspense fallback={null}><SubappInstallDialog key={subapps.installCandidateId} candidateId={subapps.installCandidateId} onInstalled={subapps.refresh} onClose={() => subapps.closeInstallDialog(subapps.installCandidateId!)} /></Suspense>}
 
       <HostFailureBanner status={host.status} restarting={busyAction === "重启"} onRestart={() => {
         void run("重启", host.restart)
@@ -367,7 +385,7 @@ export function App() {
                 <Icon name="chevron" className={`size-3 transition-transform ${subapps.expanded ? "rotate-90" : ""}`} />
               </button>
             </div>
-            {subapps.expanded ? <div className="max-h-[min(24vh,168px)] overflow-y-auto"><SubappSidebarMenu
+            {subapps.expanded ? <div className="max-h-[min(24vh,168px)] overflow-y-auto"><Suspense fallback={null}><SubappSidebarMenu
               installations={subapps.installations}
               activeId={subapps.activeId}
               workshopActive={subapps.workshopOpen}
@@ -378,7 +396,7 @@ export function App() {
               onRenameApp={subapps.renameApp}
               onUninstallApp={subapps.uninstallApp}
               uninstallingId={subapps.uninstallingId}
-            /></div> : null}
+            /></Suspense></div> : null}
           </div>
           </nav>
 
@@ -433,31 +451,33 @@ export function App() {
           }}
         >
           {subapps.workshopOpen ? (
-            <SubappWorkshop
-              preparingWeeklyReport={subapps.preparingWeeklyReport}
-              onPrepareWeeklyReport={subapps.prepareWeeklyReport}
-              preparingKnowledgeBase={subapps.preparingKnowledgeBase}
-              onPrepareKnowledgeBase={subapps.prepareKnowledgeBase}
-              installations={subapps.installations}
-              jobs={subapps.jobs}
-              clearingJobsId={subapps.clearingJobsId}
-              jobNotice={subapps.jobNotice}
-              diagnostics={subapps.diagnostics}
-              canRotateSigning={subapps.canRotateSigning}
-              rotatingSigning={subapps.rotatingSigning}
-              signingNotice={subapps.signingNotice}
-              onReturnToConversation={returnToConversation}
-              onStartConversation={createSubappConversation}
-              onRefresh={subapps.refresh}
-              onLoadJobs={subapps.loadJobs}
-              onLoadDiagnostics={subapps.loadDiagnostics}
-              onOpenInstallation={openSubapp}
-              onToggleInstallation={subapps.toggleApp}
-              onRevokeCapability={subapps.revokeCapability}
-              onCancelJob={subapps.cancelJob}
-              onClearCompletedJobs={subapps.clearCompletedJobs}
-              onRotateSigning={subapps.rotateSigning}
-            />
+            <Suspense fallback={<div className="flex flex-1 items-center justify-center text-[13px] text-tertiary">正在加载子应用工坊…</div>}>
+              <SubappWorkshop
+                preparingWeeklyReport={subapps.preparingWeeklyReport}
+                onPrepareWeeklyReport={subapps.prepareWeeklyReport}
+                preparingKnowledgeBase={subapps.preparingKnowledgeBase}
+                onPrepareKnowledgeBase={subapps.prepareKnowledgeBase}
+                installations={subapps.installations}
+                jobs={subapps.jobs}
+                clearingJobsId={subapps.clearingJobsId}
+                jobNotice={subapps.jobNotice}
+                diagnostics={subapps.diagnostics}
+                canRotateSigning={subapps.canRotateSigning}
+                rotatingSigning={subapps.rotatingSigning}
+                signingNotice={subapps.signingNotice}
+                onReturnToConversation={returnToConversation}
+                onStartConversation={createSubappConversation}
+                onRefresh={subapps.refresh}
+                onLoadJobs={subapps.loadJobs}
+                onLoadDiagnostics={subapps.loadDiagnostics}
+                onOpenInstallation={openSubapp}
+                onToggleInstallation={subapps.toggleApp}
+                onRevokeCapability={subapps.revokeCapability}
+                onCancelJob={subapps.cancelJob}
+                onClearCompletedJobs={subapps.clearCompletedJobs}
+                onRotateSigning={subapps.rotateSigning}
+              />
+            </Suspense>
           ) : <>
           <MessageList
             snapshot={snapshot}
@@ -513,11 +533,10 @@ export function App() {
             onThinkingChange={async level => selected === undefined ? false : await run("切换思考强度", async () => { await invoke("conv.setThinking", { conversationId: selected, thinkingLevel: level }) })}
             onSend={send}
             onAbort={abort}
-            controls={<Button variant="ghost" size="icon" className="pi-composer-browser" aria-label="打开浏览器" aria-pressed={browser.open} data-tooltip="打开浏览器" onClick={() => browser.show()}><Icon name="globe" className="size-4" /></Button>}
           />
           </>}
         </section>
-        {browser.open && !subapps.workshopOpen && (browser.installationId === undefined ? subapps.activeId === undefined : browser.installationId === subapps.activeId) ? <BrowserPanel
+        {browser.open && !subapps.workshopOpen && (browser.installationId === undefined ? subapps.activeId === undefined : browser.installationId === subapps.activeId) ? <Suspense fallback={null}><BrowserPanel
           state={browser.state}
           suspended={settingsOpen || subapps.installCandidateId !== null}
           onNewTab={browser.newTab}
@@ -527,7 +546,7 @@ export function App() {
           onAction={browser.action}
           onClose={browser.close}
           onBounds={browser.setBounds}
-        /> : null}
+        /></Suspense> : null}
         </div>
       </div>
       </fieldset>

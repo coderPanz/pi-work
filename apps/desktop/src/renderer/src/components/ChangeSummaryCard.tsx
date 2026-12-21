@@ -5,13 +5,13 @@
  * 故意不落盘 patch：每轮存 diff 会让磁盘长期膨胀。
  */
 import { Fragment, useState } from "react"
-import type { ChangeSummaryView } from "@pi/shared-types"
+import { RESOURCE_LIMITS, type ChangeSummaryView } from "@pi/shared-types"
 
 import { Icon } from "./Icon.tsx"
 import { InlineFileEditor } from "./InlineFileEditor.tsx"
 import { Select } from "./ui/Select.tsx"
 
-const MAX_LINES = 400
+const MAX_LINES = RESOURCE_LIMITS.files.maxPatchLines
 
 export type ChangeSummaryCardProps = {
   readonly summary: ChangeSummaryView | undefined
@@ -136,7 +136,7 @@ export function ChangeSummaryCard({ summary, touchedPaths, onOpenFile, onEdited,
           ))}
           {revertError === undefined ? null : <p role="alert" className="pi-agent-note mt-3 font-medium text-primary">{revertError}</p>}
           {repo ? <p className="pi-agent-note mt-3">撤销只针对所选基线：已跟踪文件回到基线版本，新增文件会被删除。</p> : null}
-          {summary?.truncated === true ? <p className="pi-agent-note mt-2">改动较多，只统计了前 200 个文件。</p> : null}
+          {summary?.truncated === true ? <p className="pi-agent-note mt-2">改动较多，只统计了前 {RESOURCE_LIMITS.files.maxChangeFiles} 个文件。</p> : null}
         </div>
       ) : null}
     </section>

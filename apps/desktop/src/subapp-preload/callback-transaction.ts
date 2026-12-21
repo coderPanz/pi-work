@@ -1,3 +1,4 @@
+import { RESOURCE_LIMITS } from "@pi/shared-types"
 import type { SubappCallbackEventTransactionResult, SubappCallbackTransaction, SubappCallbackTransactionResult, SubappRecordPage, SubappRecordQuery, SubappSdkOperation, SubappStorageTransactionAction, SubappTransactionalEvent } from "@pi/shared-types"
 
 type Invoke = <T>(operation: SubappSdkOperation, payload: Record<string, unknown>) => Promise<T>
@@ -22,7 +23,7 @@ const runCallbackTransactionCore = async <T, R>(invoke: Invoke, callback: (trans
   }
   const append = (action: SubappStorageTransactionAction): void => {
     const candidate = [...actions, action]
-    if (new TextEncoder().encode(JSON.stringify({ conditions: [], actions: candidate })).byteLength > 64 * 1024) throw new Error("存储事务写入超过 64 KiB。")
+    if (new TextEncoder().encode(JSON.stringify({ conditions: [], actions: candidate })).byteLength > RESOURCE_LIMITS.storage.transactionRequestBytes) throw new Error("存储事务写入超过 64 KiB。")
     actions.push(action)
   }
   const get = async <V>(operation: SubappSdkOperation, payload: Record<string, unknown>): Promise<V> => {

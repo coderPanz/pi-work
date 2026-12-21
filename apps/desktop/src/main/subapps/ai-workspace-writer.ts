@@ -1,7 +1,10 @@
 import { spawn } from "node:child_process"
+import { RESOURCE_LIMITS } from "@pi/shared-types"
 import { createHash, randomUUID } from "node:crypto"
 import { appendFile, mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises"
 import path from "node:path"
+import { Readable } from "node:stream"
+import { pipeline } from "node:stream/promises"
 
 import type { SubappInstallation } from "@pi/shared-types"
 import { SubappPackageError } from "./package-store.ts"
@@ -36,12 +39,12 @@ export class SubappAiWorkspaceWriter {
       return scope.scopes
     })
     for (const value of [input.expected, input.content]) {
-      if (typeof value !== "string" || Buffer.byteLength(value, "utf8") > 4_096 || containsUnsafeCharacters(value, true)) throw new SubappPackageError("文件内容超过 4 KiB 或包含不支持的控制字符。")
+      if (typeof value !== "string" || containsUnsafeCharacters(value, true)) throw new SubappPackageError("文件内容包含不支持的控制字符。")
     }
     const parent = await this.#parent(input.relativePath, scopes[0]!)
     if (await this.#parent(input.relativePath, scopes[1]!) !== parent) throw new SubappPackageError("文件不在获授权范围内。")
     if (this.#confirming) throw new SubappPackageError("已有文件操作等待确认。")
-    const signal = AbortSignal.any([input.signal, AbortSignal.timeout(20_000)])
+    const signal = input.signal
     this.#confirming = true
     let approval: Approval | undefined
     try {
@@ -65,10 +68,10 @@ export class SubappAiWorkspaceWriter {
       if (await unlessAborted(() => approval.revalidate(), signal) !== true || await this.#parent(input.relativePath, scopes[0]!) !== parent || await this.#parent(input.relativePath, scopes[1]!) !== parent || !approval.stillValid() || signal.aborted) throw new SubappPackageError("文件替换授权或目录状态已变化。")
       const expected = Buffer.from(input.expected, "utf8")
       const content = Buffer.from(input.content, "utf8")
-      const header = Buffer.alloc(8)
-      header.writeUInt32BE(expected.length, 0)
-      header.writeUInt32BE(content.length, 4)
-      await this.#replaceFile({ helper, profile, parent, file, temporary, data: Buffer.concat([header, expected, content]), signal })
+      const header = Buffer.alloc(16)
+      header.writeBigUInt64BE(BigInt(expected.length), 0)
+      header.writeBigUInt64BE(BigInt(content.length), 8)
+      await this.#replaceFile({ helper, profile, parent, file, temporary, header, expected, content, signal })
       outcome = "allowed"
     } finally {
       try { if (job !== undefined) await rm(job, { recursive: true, force: true }) }
@@ -81,10 +84,10 @@ export class SubappAiWorkspaceWriter {
     if (!input.installation.grant.capabilities.includes("workspace.write")) throw new SubappPackageError("用户未授予 workspace.write。")
     const scope = input.installation.grant.scopedCapabilities.find(capability => capability.name === "workspace.write")
     if (scope === undefined || !scope.scopes.includes(`workspace:${this.#workspaceId}`)) throw new SubappPackageError("工作区写入范围未获授权。")
-    if (typeof input.content !== "string" || Buffer.byteLength(input.content, "utf8") > 4_096 || containsUnsafeCharacters(input.content, true)) throw new SubappPackageError("文件内容超过 4 KiB 或包含不支持的控制字符。")
+    if (typeof input.content !== "string" || containsUnsafeCharacters(input.content, true)) throw new SubappPackageError("文件内容包含不支持的控制字符。")
     const parent = await this.#parent(input.relativePath, scope.scopes)
     if (this.#confirming) throw new SubappPackageError("已有文件创建操作等待确认。")
-    const signal = AbortSignal.any([input.signal, AbortSignal.timeout(20_000)])
+    const signal = input.signal
     this.#confirming = true
     let approval: Approval | undefined
     try {
@@ -141,15 +144,23 @@ export class SubappAiWorkspaceWriter {
     await appendFile(file, `${JSON.stringify({ at: Date.now(), installationId, source: "agent", operation: `workspace.${operation}`, outcome })}\n`, "utf8")
   }
 
-  async #replaceFile(input: { helper: string; profile: string; parent: string; file: string; temporary: string; data: Buffer; signal: AbortSignal }): Promise<void> {
+  async #replaceFile(input: { helper: string; profile: string; parent: string; file: string; temporary: string; header: Buffer; expected: Buffer; content: Buffer; signal: AbortSignal }): Promise<void> {
     input.signal.throwIfAborted()
     const result = await new Promise<number | null>((resolve, reject) => {
       const child = spawn("/usr/bin/sandbox-exec", ["-D", `TARGET=${input.file}`, "-D", `TEMP=${input.temporary}`, "-D", `HELPER=${input.helper}`, "-f", input.profile, input.helper, input.parent, path.basename(input.file), path.basename(input.temporary)], { cwd: input.parent, env: { PATH: "/usr/bin:/bin" }, stdio: ["pipe", "ignore", "ignore"] })
       const abort = (): void => { child.kill("SIGKILL") }
       input.signal.addEventListener("abort", abort, { once: true })
       if (input.signal.aborted) abort()
-      child.stdin.on("error", () => {})
-      child.stdin.end(input.data)
+      const send = async function* (): AsyncGenerator<Buffer> {
+        yield input.header
+        for (const data of [input.expected, input.content]) {
+          for (let offset = 0; offset < data.length; offset += RESOURCE_LIMITS.transport.fileChunkBytes) {
+            input.signal.throwIfAborted()
+            yield data.subarray(offset, Math.min(offset + RESOURCE_LIMITS.transport.fileChunkBytes, data.length))
+          }
+        }
+      }
+      void pipeline(Readable.from(send()), child.stdin).catch(() => undefined)
       child.once("error", error => { input.signal.removeEventListener("abort", abort); reject(error) })
       child.once("close", code => { input.signal.removeEventListener("abort", abort); resolve(code) })
     }).catch(() => { throw new SubappPackageError("无法启动隔离文件替换程序。") })
@@ -163,8 +174,14 @@ export class SubappAiWorkspaceWriter {
       const abort = (): void => { child.kill("SIGKILL") }
       input.signal.addEventListener("abort", abort, { once: true })
       if (input.signal.aborted) abort()
-      child.stdin.on("error", () => {})
-      child.stdin.end(input.content, "utf8")
+      const content = Buffer.from(input.content, "utf8")
+      const send = async function* (): AsyncGenerator<Buffer> {
+        for (let offset = 0; offset < content.length; offset += RESOURCE_LIMITS.transport.fileChunkBytes) {
+          input.signal.throwIfAborted()
+          yield content.subarray(offset, Math.min(offset + RESOURCE_LIMITS.transport.fileChunkBytes, content.length))
+        }
+      }
+      void pipeline(Readable.from(send()), child.stdin).catch(() => undefined)
       child.once("error", error => { input.signal.removeEventListener("abort", abort); reject(error) })
       child.once("close", code => { input.signal.removeEventListener("abort", abort); resolve(code) })
     }).catch(() => { throw new SubappPackageError("无法启动隔离文件创建程序。") })

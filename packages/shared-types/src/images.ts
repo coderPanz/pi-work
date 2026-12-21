@@ -1,10 +1,12 @@
+import { RESOURCE_LIMITS } from "./limits.ts"
+
 /** 图片以模型协议中的 base64 内容保存，并随会话历史一起恢复。 */
 export const IMAGE_MIME_TYPES = ["image/png", "image/jpeg", "image/gif", "image/webp"] as const
 export type ImageMimeType = (typeof IMAGE_MIME_TYPES)[number]
 export type ChatImage = { readonly type: "image"; readonly data: string; readonly mimeType: ImageMimeType }
-export const MAX_CHAT_IMAGES = 4
-export const MAX_CHAT_IMAGE_BYTES = 5 * 1024 * 1024
-export const MAX_CHAT_IMAGES_BYTES = 10 * 1024 * 1024
+export const MAX_CHAT_IMAGES = RESOURCE_LIMITS.transport.maxChatImages
+export const MAX_CHAT_IMAGE_BYTES = RESOURCE_LIMITS.transport.maxChatImageBytes
+export const MAX_CHAT_IMAGES_BYTES = RESOURCE_LIMITS.transport.maxChatImagesBytes
 
 export function isImageMimeType(value: unknown): value is ImageMimeType {
   return typeof value === "string" && (IMAGE_MIME_TYPES as readonly string[]).includes(value)

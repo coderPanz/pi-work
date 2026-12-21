@@ -6,6 +6,8 @@ import type { KnowledgeCard, KnowledgeDocument, KnowledgeFolder, KnowledgeItem, 
 export type SubappCapabilityName =
   | "workspace.read"
   | "workspace.write"
+  /** 受限于 manifest 声明子目录的子应用文件读写能力。 */
+  | "workspace.files"
   | "command.run"
   | "network.fetch"
   | "network.directFetch"
@@ -510,7 +512,7 @@ export interface SubappJob {
   error?: { code: string; message: string }
 }
 
-export type SubappSdkOperation = "storage.kv.get" | "storage.kv.set" | "storage.kv.delete" | "storage.transaction" | "storage.transactionAndEmit" | "storage.transaction.callback.version" | "storage.transaction.callback.commit" | "storage.transaction.callback.commitAndEmit" | "storage.transaction.callback.query" | "storage.records.get" | "storage.records.put" | "storage.records.list" | "storage.records.query" | "storage.records.batch" | "storage.records.conditionalBatch" | "storage.records.transaction" | "storage.records.transactionAndEmit" | "storage.blobs.put" | "storage.blobs.get" | "storage.blobs.delete" | "workspace.read" | "workspace.list" | "system.notify" | "network.fetch" | "browser.open" | "ai.run" | "ai.models" | "service.call" | "jobs.enqueue" | "jobs.schedule" | "jobs.scheduleRecurring" | "jobs.emitEvent" | "jobs.get" | "jobs.list" | "jobs.cancel" | "jobs.delete" | "yach.weeklyDraft.save"
+export type SubappSdkOperation = "storage.kv.get" | "storage.kv.set" | "storage.kv.delete" | "storage.transaction" | "storage.transactionAndEmit" | "storage.transaction.callback.version" | "storage.transaction.callback.commit" | "storage.transaction.callback.commitAndEmit" | "storage.transaction.callback.query" | "storage.records.get" | "storage.records.put" | "storage.records.list" | "storage.records.query" | "storage.records.batch" | "storage.records.conditionalBatch" | "storage.records.transaction" | "storage.records.transactionAndEmit" | "storage.blobs.put" | "storage.blobs.get" | "storage.blobs.delete" | "workspace.read" | "workspace.list" | "workspace.writeText" | "workspace.delete" | "system.notify" | "network.fetch" | "browser.open" | "ai.run" | "ai.models" | "service.call" | "jobs.enqueue" | "jobs.schedule" | "jobs.scheduleRecurring" | "jobs.emitEvent" | "jobs.get" | "jobs.list" | "jobs.cancel" | "jobs.delete" | "yach.weeklyDraft.save"
   | "knowledge.list" | "knowledge.cards" | "knowledge.search" | "knowledge.read" | "knowledge.saveDocument" | "knowledge.deleteDocument" | "knowledge.folders" | "knowledge.createFolder" | "knowledge.saveImage" | "knowledge.readImage"
   | "knowledge.organizer.list" | "knowledge.organizer.enable" | "knowledge.organizer.onDemand" | "knowledge.organizer.configure" | "knowledge.organizer.enqueue" | "knowledge.organizer.apply" | "knowledge.organizer.dismiss"
   | "events.publish" | "events.transactionRecords" | "events.list" | "events.subscribe" | "events.unsubscribe"

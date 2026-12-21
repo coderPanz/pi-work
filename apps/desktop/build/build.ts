@@ -5,7 +5,7 @@
  *   tsx build/build.ts --gate    只构建 main，并用 Electron 跑存储验证
  */
 import { spawn } from "node:child_process" // 创建子进程-跑程序
-import { chmod, copyFile, cp, mkdir } from "node:fs/promises"
+import { chmod, copyFile, cp, mkdir, rm } from "node:fs/promises"
 import { createRequire } from "node:module"
 import path from "node:path"
 import { fileURLToPath } from "node:url" // 将 file URL 转为标准 path
@@ -50,11 +50,18 @@ const harnessExternal = [
 // 主进程打包配置
 const mainOptions = {
   ...shared,
+  splitting: true,
   external: ["electron", ...harnessExternal],
   // 打包入口
   entryPoints: {
     index: path.join(appRoot, "src/main/index.ts"),
     gate: path.join(appRoot, "src/main/gate.ts"),
+    "subapp-storage-worker": path.join(appRoot, "src/main/subapps/storage-worker.ts"),
+    "subapp-resource-ledger-worker": path.join(appRoot, "src/main/subapps/resource-ledger-worker.ts"),
+    "subapp-job-scheduler-worker": path.join(appRoot, "src/main/subapps/job-scheduler-worker.ts"),
+    "subapp-package-builder-worker": path.join(appRoot, "src/main/subapps/package-builder-worker.ts"),
+    "subapp-ai-session-worker": path.join(appRoot, "src/main/subapps/ai-session-worker.ts"),
+    "subapp-event-bus-worker": path.join(appRoot, "src/main/subapps/event-bus-worker.ts"),
   },
   // 打包出口
   outdir: path.join(outDir, "main"),
@@ -78,17 +85,21 @@ const preloadOptions = {
 
 // 构建主进程
 async function buildMain(): Promise<void> {
+  // 清掉上一轮带 hash 的拆包 chunk，避免 dist 里堆积已失效文件。
+  await rm(path.join(outDir, "main"), { recursive: true, force: true })
   await esbuild(mainOptions)
 }
 
 // 构建 preload 层
 async function buildPreload(): Promise<void> {
+  await rm(path.join(outDir, "preload"), { recursive: true, force: true })
   await esbuild(preloadOptions)
 }
 
 /** Build Worker 作为独立 Node 入口保留，不能被 main bundle 内联后在主进程执行。 */
 async function buildSubappWorker(): Promise<void> {
   const directory = path.join(outDir, "build")
+  await rm(directory, { recursive: true, force: true })
   await mkdir(directory, { recursive: true })
   await copyFile(path.join(appRoot, "build/subapp-build-worker.mjs"), path.join(directory, "subapp-build-worker.mjs"))
   const capabilityRoot = path.join(directory, "capabilities")

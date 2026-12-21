@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto"
+import { RESOURCE_LIMITS } from "@pi/shared-types"
 
 import type { Context, JsonValue } from "@earendil-works/chord"
 import { defineExtension, defineTool, type Extension, type Registry, type ToolRegistration } from "@earendil-works/pi-durable"
@@ -19,7 +20,7 @@ export interface SubappAgentWriteRequest {
   signal?: AbortSignal
 }
 
-const maxResultBytes = 64 * 1024
+const maxResultBytes = RESOURCE_LIMITS.subapp.toolResultBytes
 const maxSchemaDepth = 16
 const jobPollIntervalMs = 500
 const terminalJobStates = new Set<SubappAppJobStatus["state"]>(["succeeded", "failed", "cancelled"])

@@ -13,6 +13,8 @@
  */
 import { useEffect, useRef, useState } from "react"
 
+import { RESOURCE_LIMITS } from "@pi/shared-types"
+
 import { invoke } from "../ipc.ts"
 
 /** 停止输入多久后写盘。 */
@@ -25,7 +27,7 @@ const REFRESH_MS = 3_000
  * 超过这个大小的文件不自动保存：自动保存是整文件覆盖，大文件连打字会放大 IO，
  * 也更容易让同步盘反复上传。改为手动 ⌘S，并明确提示“未保存”。
  */
-const AUTOSAVE_LIMIT_BYTES = 512 * 1024
+const AUTOSAVE_LIMIT_BYTES = RESOURCE_LIMITS.files.editorAutosaveBytes
 
 export type InlineFileEditorProps = {
   readonly path: string

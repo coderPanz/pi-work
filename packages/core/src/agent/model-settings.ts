@@ -18,7 +18,7 @@ import {
 import { anthropicMessagesApi } from "@earendil-works/pi-ai/api/anthropic-messages.lazy"
 
 import { ConfigError } from "../errors.ts"
-import { createGatewayModels, DEFAULT_BASE_URL, gatewayLimitsFromEnv, PROVIDER_ID } from "./models.ts"
+import { createGatewayModels, DEFAULT_BASE_URL, gatewayLimitsFromEnv, PROVIDER_ID, type GatewayRuntimeConfig } from "./models.ts"
 
 /** 配置来源：env 用于开发与 CI，settings 是用户在应用内保存的。 */
 export type ModelConfigSource = "env" | "settings"
@@ -157,6 +157,21 @@ export class ModelSettings {
     this.#snapshot = await this.#resolve(context)
     this.#models = buildRegistry(this.#snapshot, gatewayAuth(this.#secret, this.#env), this.#env)
     this.#warming = Promise.resolve()
+  }
+
+  /** 生成可传给独立 AI worker 的网关配置；apiKey 仅存在于内存 RPC 中，不落日志。 */
+  async runtimeGatewayConfig(context: Context): Promise<GatewayRuntimeConfig | undefined> {
+    const snapshot = await this.#resolve(context)
+    if (snapshot === undefined) return undefined
+    const stored = await this.#secret.read()
+    const apiKey = stored !== undefined && stored !== "" ? stored : (this.#env["ANTHROPIC_API_KEY"]?.trim() || undefined)
+    return {
+      modelId: snapshot.modelId,
+      baseUrl: snapshot.baseUrl,
+      ...gatewayLimitsFromEnv(this.#env),
+      ...(this.#env["PI_MODEL_CATALOG"]?.trim() === "tokenplan" ? { catalog: "tokenplan" as const } : {}),
+      ...(apiKey === undefined ? {} : { apiKey }),
+    }
   }
 
   /** 密钥来源说明，给设置面板显示。 */

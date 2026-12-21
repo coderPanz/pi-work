@@ -30,11 +30,13 @@ export { ConfigError, UserError } from "./errors.ts"
 export {
   createGatewayModel,
   createModelRegistry,
+  createRuntimeModels,
   DEFAULT_BASE_URL,
   gatewayConfigFromEnv,
   pickModel,
   PROVIDER_ID,
   type GatewayConfig,
+  type GatewayRuntimeConfig,
   type GatewayModel,
 } from "./agent/models.ts"
 export {

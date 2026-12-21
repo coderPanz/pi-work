@@ -4,6 +4,7 @@ import path from "node:path"
 import { BACKGROUND_CONTEXT, withAbortSignal } from "@earendil-works/chord/context"
 import { createModels, type Models } from "@earendil-works/pi-ai"
 import { defineExtension, defineTool, type ConversationId, type ModelRef, type Registry, type ToolRegistration } from "@earendil-works/pi-durable"
+import { RESOURCE_LIMITS } from "@pi/shared-types"
 import type { SubappCapabilityName, ViewSnapshot } from "@pi/shared-types"
 import { createPiRegistry, createStorage, HarnessHost, materializeView } from "@pi/core"
 import { Type } from "typebox"
@@ -66,7 +67,7 @@ export class SubappAiSessionManager {
   async saveContextSnapshot(installationId: string, snapshot: SubappContextSnapshot): Promise<void> {
     this.#assertInstallationId(installationId)
     if (!/^[a-zA-Z0-9_-]{1,128}$/.test(snapshot.id) || snapshot.source !== "user-selected-main-conversation") throw new Error("Subapp 上下文快照无效。")
-    if (snapshot.content !== undefined && Buffer.byteLength(snapshot.content.text, "utf8") > 128 * 1024) throw new Error("Subapp 上下文快照超过 128 KiB。")
+    if (snapshot.content !== undefined && Buffer.byteLength(snapshot.content.text, "utf8") > RESOURCE_LIMITS.subapp.aiContextSnapshotBytes) throw new Error("Subapp 上下文快照超过 128 KiB。")
     const directory = path.join(this.#dataRoot, "installations", installationId, "ai", "snapshots")
     await mkdir(directory, { recursive: true })
     await writeFile(path.join(directory, `${snapshot.id}.json`), `${JSON.stringify(snapshot)}\n`, "utf8")
@@ -223,6 +224,12 @@ export class SubappAiSessionManager {
   }
 }
 
+
+/** 本地与 utilityProcess AI 会话管理器共享的公开接口。 */
+export type SubappAiSessionManagerApi = Pick<SubappAiSessionManager,
+  "saveContextSnapshot" | "readContextSnapshot" | "openDefault" | "openSession" | "runPrompt" |
+  "closeSession" | "closeInstallation" | "close">
+
 const workspaceReadExtension = (read: (path: string, signal: AbortSignal) => Promise<string>, signal: AbortSignal) => defineExtension({
   name: "subapp-workspace-read",
   tools: [defineTool({
@@ -236,10 +243,9 @@ const workspaceReadExtension = (read: (path: string, signal: AbortSignal) => Pro
         signal.throwIfAborted()
         const text = await read(path, signal)
         signal.throwIfAborted()
-        if (Buffer.byteLength(text, "utf8") > 64 * 1024) throw new Error("文件内容超过 AI 工具输出上限。")
         return { output: [{ type: "text" as const, text }] }
       } catch {
-        return { isError: true, output: [{ type: "text" as const, text: "无法读取该文件，请检查授权、路径和文件大小。" }] }
+        return { isError: true, output: [{ type: "text" as const, text: "无法读取该文件，请检查授权和路径。" }] }
       }
     },
   })],
@@ -249,8 +255,8 @@ const workspaceWriteExtension = (write: (path: string, content: string, signal: 
   name: "subapp-workspace-create",
   tools: [defineTool({
     name: "create_workspace_file",
-    description: "在获授权工作区内创建不存在的文本文件；每次都需要用户确认，不能覆盖已有文件。最多 4 KiB。",
-    parameters: Type.Object({ path: Type.String({ minLength: 1, maxLength: 1024 }), content: Type.String({ maxLength: 4096 }) }),
+    description: "在获授权工作区内创建不存在的文本文件；每次都需要用户确认，不能覆盖已有文件。",
+    parameters: Type.Object({ path: Type.String({ minLength: 1, maxLength: 1024 }), content: Type.String() }),
     replay: "unsafe",
     executionMode: "sequential",
     async execute({ path, content }) {
@@ -270,8 +276,8 @@ const workspaceReplaceExtension = (replace: (path: string, expected: string, con
   name: "subapp-workspace-replace",
   tools: [defineTool({
     name: "replace_workspace_file",
-    description: "逐次确认后替换已授权的现有文本文件；提供完整旧内容以检测冲突，新旧内容各最多 4 KiB。",
-    parameters: Type.Object({ path: Type.String({ minLength: 1, maxLength: 1024 }), expected: Type.String({ maxLength: 4096 }), content: Type.String({ maxLength: 4096 }) }),
+    description: "逐次确认后替换已授权的现有文本文件；提供完整旧内容以检测冲突。",
+    parameters: Type.Object({ path: Type.String({ minLength: 1, maxLength: 1024 }), expected: Type.String(), content: Type.String() }),
     replay: "unsafe", executionMode: "sequential",
     async execute({ path, expected, content }) {
       try {
@@ -338,7 +344,7 @@ const networkReadExtension = (fetch: (url: string, signal: AbortSignal) => Promi
         signal.throwIfAborted()
         const result = await fetch(url, signal)
         signal.throwIfAborted()
-        if (Buffer.byteLength(result.body, "utf8") > 64 * 1024) throw new Error("网络内容超过 AI 工具输出上限。")
+        if (Buffer.byteLength(result.body, "utf8") > RESOURCE_LIMITS.subapp.aiOutputBytes) throw new Error("网络内容超过 AI 工具输出上限。")
         return { output: [{ type: "text" as const, text: `HTTP ${result.status}\n${result.body}` }] }
       } catch {
         return { isError: true, output: [{ type: "text" as const, text: "无法读取该地址，请检查网络和响应大小。" }] }

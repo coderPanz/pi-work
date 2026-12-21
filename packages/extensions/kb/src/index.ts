@@ -1,7 +1,9 @@
 import { defineExtension, defineTool, type Extension, type ToolExecutionResult, type ToolRegistration } from "@earendil-works/pi-durable"
 import { Type } from "typebox"
+import { KNOWLEDGE_LIMITS } from "@pi/shared-types"
 import { KnowledgeStore } from "./store.ts"
 export { KnowledgeStore } from "./store.ts"
+export { readKnowledgeDocument } from "./view.ts"
 
 const result = (data: unknown): ToolExecutionResult => ({ output: [{ type: "text", text: JSON.stringify(data) }] })
 const failure = (error: unknown): ToolExecutionResult => ({ isError: true, output: [{ type: "text", text: error instanceof Error ? error.message : "知识库操作失败。" }] })
@@ -9,7 +11,7 @@ const id = Type.String({ description: "知识库返回的资料、文档或 Wiki
 const citation = Type.Object({ sourceId: id, hash: Type.String({ description: "读取资料时返回的完整版本 hash。" }), startLine: Type.Optional(Type.Integer({ minimum: 1 })), endLine: Type.Optional(Type.Integer({ minimum: 1 })) })
 const excerpt = (content: string, offset: number | undefined) => {
   const start = Math.max(0, Math.min(content.length, Math.floor(offset ?? 0)))
-  const end = Math.min(content.length, start + 12000)
+  const end = Math.min(content.length, start + KNOWLEDGE_LIMITS.maxExcerptChars)
   return { content: content.slice(start, end), offset: start, startLine: 1 + (content.slice(0, start).match(/\n/g)?.length ?? 0), nextOffset: end < content.length ? end : null }
 }
 const outline = (content: string) => {

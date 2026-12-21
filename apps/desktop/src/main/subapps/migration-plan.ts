@@ -1,3 +1,4 @@
+import { RESOURCE_LIMITS } from "@pi/shared-types"
 import type { SubappStorageMigration } from "@pi/shared-types"
 
 const name = /^[a-z][a-z0-9_]{0,63}$/
@@ -38,7 +39,7 @@ export function validateMigrationPlan(value: unknown, targetVersion: number): as
         if (type === "renameField" || type === "renameBlobJsonField") {
           if (typeof operation.from !== "string" || typeof operation.to !== "string" || !name.test(operation.from) || !name.test(operation.to) || operation.from === operation.to) throw new Error("数据迁移字段名无效。")
         } else if (type === "spliceBlobBytes") {
-          if (!Number.isSafeInteger(operation.offset) || (operation.offset as number) < 0 || (operation.offset as number) > 10 * 1024 * 1024 || !boundedBase64(operation.expectedBase64, false) || !boundedBase64(operation.replacementBase64, true)) throw new Error("二进制 Blob 迁移偏移或字节内容无效。")
+          if (!Number.isSafeInteger(operation.offset) || (operation.offset as number) < 0 || (operation.offset as number) > RESOURCE_LIMITS.storage.blobBytesPerScope || !boundedBase64(operation.expectedBase64, false) || !boundedBase64(operation.replacementBase64, true)) throw new Error("二进制 Blob 迁移偏移或字节内容无效。")
         } else if (typeof operation.field !== "string" || !name.test(operation.field)) throw new Error("数据迁移字段名无效。")
       }
       if (type === "setDefault" || type === "setKvDefault" || type === "setBlobJsonDefault") {

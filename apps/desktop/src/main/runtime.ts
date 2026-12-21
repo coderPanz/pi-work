@@ -30,16 +30,18 @@ import {
   workspacePaths,
   type WorkspacePaths,
 } from "@pi/core"
+import type { GatewayRuntimeConfig } from "@pi/core"
 import type { ApprovalContext, ApprovalRequest } from "@pi/ext-coding"
 import { createCodingExtension } from "@pi/ext-coding"
 import { createKnowledgeExtension, KnowledgeStore } from "@pi/ext-kb"
 import { createWebSearchExtension } from "@pi/ext-web"
+import { RESOURCE_LIMITS } from "@pi/shared-types"
 import type { HostInfo, PushMap, PushChannel, ViewFrame } from "@pi/shared-types"
 
 import { createSafeStorageSecret } from "./secret-store.ts"
 import { KnowledgeOrganizer } from "./knowledge-organizer.ts"
 import { createSubappKnowledgeGateway, type SubappKnowledgeGateway } from "./subapps/knowledge-gateway.ts"
-import { createYachExtension, YachConnector } from "./yach-connector.ts"
+import { createYachExtension, YachConnector, type YachStatus } from "./yach-connector.ts"
 
 // 桌面端运行时配置
 export type DesktopRuntimeOptions = {
@@ -93,6 +95,7 @@ export class DesktopRuntime {
   readonly subappModels: () => Models
   readonly subappDefaultModel: () => { provider: string; modelId: string } | undefined
   readonly subappKnowledge: SubappKnowledgeGateway | undefined
+  readonly #modelSettings: ModelSettings | undefined
   readonly #publish: DesktopRuntimeOptions["publish"] // 推送出口： 用于运行时想把某个状态告诉界面时
   readonly #stopSink: () => void // 停止帧 sink ：用于停止向接受者推送会话帧
   #closing: Promise<void> | undefined // 应用退出，持续关闭
@@ -117,6 +120,7 @@ export class DesktopRuntime {
     subappModels: () => Models
     subappDefaultModel: () => { provider: string; modelId: string } | undefined
     subappKnowledge: SubappKnowledgeGateway | undefined
+    modelSettings?: ModelSettings
     organizer: KnowledgeOrganizer | undefined
     yach: YachConnector
   }) {
@@ -130,6 +134,7 @@ export class DesktopRuntime {
     this.subappModels = input.subappModels
     this.subappDefaultModel = input.subappDefaultModel
     this.subappKnowledge = input.subappKnowledge
+    this.#modelSettings = input.modelSettings
     this.#organizer = input.organizer
     this.#yach = input.yach
     this.#publish = input.options.publish
@@ -192,7 +197,7 @@ export class DesktopRuntime {
             approvalsRef.current?.request(request, context) ?? false,
         }),
         createWebSearchExtension(),
-        createYachExtension(yach),
+        ...(yach.isEnabled() ? [createYachExtension(yach)] : []),
         ...(knowledge === undefined ? [] : [createKnowledgeExtension({ root: path.join(paths.root, "knowledge"), workspace: paths.workspace, store: knowledge, onDemand: id => organizerRef.current?.requestOnDemand(id) ?? Promise.resolve("unavailable") })]),
       ],
     })
@@ -214,9 +219,9 @@ export class DesktopRuntime {
         progress: { partialIntervalMs: 100 },
         compaction: {
           enabled: true,
-          reserveTokens: 16_384,
-          keepRecentTokens: 20_000,
-          backgroundTokens: 32_768,
+          reserveTokens: RESOURCE_LIMITS.model.compactionReserveTokens,
+          keepRecentTokens: RESOURCE_LIMITS.model.compactionKeepRecentTokens,
+          backgroundTokens: RESOURCE_LIMITS.model.compactionBackgroundTokens,
         },
       }),
       log,
@@ -306,7 +311,6 @@ export class DesktopRuntime {
       approvals: broker,
       info,
       host,
-      yach: { status: () => yach.status(), configure: (enabled, mode) => yach.configure(enabled, mode) },
       restart: options.restart,
       models: modelRef.current,
       workspace: paths.workspace,
@@ -339,6 +343,7 @@ export class DesktopRuntime {
       manager,
       registry,
       subappKnowledge,
+      modelSettings: modelRef.current,
       organizer,
       yach,
       subappModels: resolveModels,
@@ -355,8 +360,25 @@ export class DesktopRuntime {
     return this.#closing
   }
 
+  async subappModelConfig(): Promise<GatewayRuntimeConfig | undefined> {
+    return await this.#modelSettings?.runtimeGatewayConfig(BACKGROUND_CONTEXT)
+  }
+
   async saveSubappWeeklyDraft(draft: SubappWeeklyDraft, signal?: AbortSignal): Promise<void> {
     await this.#yach.saveWeeklyDraft(draft, signal)
+  }
+
+  async yachStatus(): Promise<YachStatus> {
+    this.host.assertAvailable()
+    return await this.#yach.status()
+  }
+
+  async configureYach(enabled: boolean, mode: "user" | "app", executablePath?: string): Promise<void> {
+    this.host.assertAvailable()
+    await this.#yach.configure(enabled, mode, executablePath)
+    const installed = this.registry.snapshot().extension("yach") !== undefined
+    if (this.#yach.isEnabled() && !installed) this.registry.install(createYachExtension(this.#yach))
+    else if (!this.#yach.isEnabled() && installed) this.registry.uninstall(createYachExtension(this.#yach))
   }
 
   // 关闭运行时

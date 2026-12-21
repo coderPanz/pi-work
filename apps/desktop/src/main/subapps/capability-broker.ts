@@ -1,4 +1,5 @@
 import { readFile, writeFile } from "node:fs/promises"
+import { RESOURCE_LIMITS } from "@pi/shared-types"
 import path from "node:path"
 import { spawn } from "node:child_process"
 
@@ -136,7 +137,7 @@ export class CapabilityBroker {
       this.#assertContext(context)
       if (![this.#requested, this.#grant, this.#policy].every(set => hasCommand(set, command)))
         throw new CapabilityDeniedError("命令不在 manifest、用户授权或宿主策略共同允许的结构化 allowlist 中。")
-      return await this.#spawn(command, options.timeoutMs ?? 5_000, options.maxOutputBytes ?? 64 * 1024)
+      return await this.#spawn(command, options.timeoutMs ?? 5_000, options.maxOutputBytes ?? RESOURCE_LIMITS.subapp.commandOutputBytes)
     })
   }
 

@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto"
+import { RESOURCE_LIMITS } from "@pi/shared-types"
 
 import type { JsonValue } from "@earendil-works/chord"
 import type { SubappExtensionManifest as StaticExtensionManifest, SubappGrant } from "@pi/shared-types"
@@ -41,7 +42,7 @@ const packageIdPattern = /^[a-z][a-z0-9-]{0,63}$/
 const installationIdPattern = /^[a-z0-9-]{1,128}$/
 const toolNamePattern = /^[a-z][a-z0-9_]{0,63}$/
 const maxTools = 16
-const maxResultBytes = 64 * 1024
+const maxResultBytes = RESOURCE_LIMITS.subapp.toolResultBytes
 
 const errorResult = (code: string, message: string) => ({
   isError: true,

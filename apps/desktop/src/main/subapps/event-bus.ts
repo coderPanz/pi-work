@@ -3,16 +3,17 @@ import type { SubappAppCallerTarget, SubappEventAccess, SubappEventAccessEntry, 
 
 import { isEventSource, isEventTopic } from "./data-gateway.ts"
 import { appCallerTarget, appMethodGrant, sameAppCaller, type StoredInstallation, type SubappInstallationStore } from "./installation-store.ts"
-import { SubappEventDeliveryCancelled, type SubappJobScheduler } from "./job-scheduler.ts"
+import { SubappEventDeliveryCancelled, type SubappJobSchedulerApi } from "./job-scheduler.ts"
 import { SubappPackageError } from "./package-store.ts"
 import type { SubappRuntimeManager } from "./runtime-manager.ts"
 import { isAppJobId, isServiceJson, matchesServiceSchema } from "./service-schema.ts"
-import type { PendingAppEvent, StorageBroker } from "./storage-broker.ts"
+import type { PendingAppEvent } from "./storage-broker.ts"
+import type { AsyncStorageBroker } from "./storage-service.ts"
 
 type EventDeclarations = NonNullable<NonNullable<SubappPackageManifest["interop"]>["events"]>
 type EventSubscription = NonNullable<EventDeclarations["subscriptions"]>[number]
 type Participant = { installation: StoredInstallation; events: EventDeclarations }
-type LiveSubscription = {
+export type LiveSubscription = {
   source: SubappEventSource
   subscriber: SubappEventSubscriber
   subscribeGrantId: string
@@ -46,16 +47,19 @@ export class SubappEventBus {
   readonly #timer = setInterval(() => this.kick(), 5_000)
 
   constructor(private readonly deps: {
-    installations: SubappInstallationStore
-    runtimes: SubappRuntimeManager
-    jobs: SubappJobScheduler
-    storage: (installationId: string) => Promise<StorageBroker>
+    installations: Pick<SubappInstallationStore, "get" | "setAppMethodAccess" | "rotateEventEpoch">
+    runtimes: {
+      interop: (installationId: string) => SubappRuntimeManager["interop"] extends (...args: never[]) => infer R ? R | Promise<R> : never
+      callEvent: SubappRuntimeManager["callEvent"]
+    }
+    jobs: Pick<SubappJobSchedulerApi, "enqueue" | "cancelEventJobsBy">
+    storage: (installationId: string) => Promise<AsyncStorageBroker>
     available: (installationId: string) => boolean
     serialize: <T>(installationId: string, operation: () => Promise<T>) => Promise<T>
   }) { this.#timer.unref() }
 
-  resume(installation: StoredInstallation): void {
-    const events = this.deps.runtimes.interop(installation.installationId)?.events
+  async resume(installation: StoredInstallation): Promise<void> {
+    const events = (await this.deps.runtimes.interop(installation.installationId))?.events
     if (events === undefined || installation.state !== "ready" || installation.upgrade !== undefined) return
     this.#ready.set(installation.installationId, { installation, events })
     this.kick()
@@ -63,12 +67,13 @@ export class SubappEventBus {
 
   async suspend(installationId: string): Promise<void> {
     this.#ready.delete(installationId)
+    const installations = new Set([installationId])
     const matches: MatchDelivery = d => d.source.publisher.installationId === installationId || d.subscriber.installationId === installationId
     this.#disconnect(s => s.source.publisher.installationId === installationId || (s.subscriber !== "host" && s.subscriber.installationId === installationId))
     this.#abort(matches)
     if (await this.deps.installations.get(installationId) !== undefined) await this.deps.installations.rotateEventEpoch(installationId)
     await Promise.allSettled([...this.#pumps.values()])
-    await this.deps.jobs.cancelEventJobs(matches)
+    await this.deps.jobs.cancelEventJobsBy({ installationIds: [...installations] })
   }
 
   async close(): Promise<void> {
@@ -131,7 +136,7 @@ export class SubappEventBus {
         if (old !== undefined) {
           // 等待已开始写入 Job 的投递完成交接，再扫描待取消的任务。
           await this.#pumps.get(id)
-          await this.deps.jobs.cancelEventJobs(matches)
+          await this.deps.jobs.cancelEventJobsBy({ grantIds: [old] })
         }
       } finally { if (old !== undefined) this.#revoking.delete(old) }
       this.kick()
@@ -188,7 +193,7 @@ export class SubappEventBus {
     const publishGrantId = this.#grant(publisher, name, apiVersion, "publish")
     const context = { installationId: id }
     if (publishGrantId === undefined) {
-      if (transaction?.whenAuthorized === true) return storage.transactionRecords(context, "installation", transaction.conditions, transaction.actions)
+      if (transaction?.whenAuthorized === true) return await storage.transactionRecords(context, "installation", transaction.conditions, transaction.actions)
       throw new SubappPackageError("此来源和主题未获准发布。")
     }
     const source = { publisher: eventPublisher(publisher.installation), name, apiVersion }
@@ -202,7 +207,7 @@ export class SubappEventBus {
         publisherEpoch: eventEpoch(publisher), subscriberEpoch: eventEpoch(route.subscriber),
       } })
     }
-    const result = storage.transactionAndPublish(context, transaction === undefined ? [] : transaction.conditions, transaction === undefined ? [] : transaction.actions, deliveries)
+    const result = await storage.transactionAndPublish(context, transaction === undefined ? [] : transaction.conditions, transaction === undefined ? [] : transaction.actions, deliveries)
     if (!result.ok) return result
     for (const [owner, subscriptions] of this.#live) for (const [key, entry] of subscriptions) {
       if (!sameAppCaller(entry.source.publisher, caller) || !sameTopic(entry.source, topic)) continue
@@ -227,11 +232,11 @@ export class SubappEventBus {
   async #pump(publisherId: string): Promise<void> {
     const storage = await this.deps.storage(publisherId)
     if (this.#participant(publisherId) === undefined) return
-    for (const { jobId, delivery } of storage.pendingAppEvents()) {
+    for (const { jobId, delivery } of await storage.pendingAppEvents()) {
       if (this.#participant(publisherId) === undefined) break
       const subscriberId = delivery.subscriber.installationId
       if (await this.deps.installations.get(subscriberId) === undefined) {
-        storage.acknowledgeAppEvent(jobId)
+        await storage.acknowledgeAppEvent(jobId)
         continue
       }
       // 订阅方暂时停用、升级或尚未恢复时保留 outbox，等再次就绪后按原 epoch 判定。
@@ -239,13 +244,13 @@ export class SubappEventBus {
       if (current === undefined || this.#closing || !this.deps.available(subscriberId)) continue
       // 当前实例已就绪时，旧 package 身份、授权、epoch 或声明失效的投递不再恢复。
       if (!sameAppCaller(delivery.subscriber, appCallerTarget(current.installation)) || this.#valid(delivery) === undefined) {
-        storage.acknowledgeAppEvent(jobId)
+        await storage.acknowledgeAppEvent(jobId)
         continue
       }
       // 每个目标有独立的持久 ID。Job 先提交；即使宿主此时退出，恢复也只确认同一 Job。
       try {
         await this.deps.jobs.enqueue({ jobId, installationId: delivery.subscriber.installationId, trigger: "event", eventDelivery: delivery,
-          onAccepted: () => storage.acknowledgeAppEvent(jobId) })
+          onAccepted: () => { void storage.acknowledgeAppEvent(jobId).catch(error => console.error("[subapp] 互联事件确认失败", error)) } })
       } catch (error) {
         console.error("[subapp] 互联事件等待进入 Job 队列", error)
       }
@@ -255,7 +260,7 @@ export class SubappEventBus {
   async canDelete(job: SubappJob): Promise<boolean> {
     const source = job.eventDelivery?.source.publisher.installationId
     if (source === undefined || await this.deps.installations.get(source) === undefined) return true
-    return !(await this.deps.storage(source)).hasPendingAppEvent(job.jobId)
+    return !(await (await this.deps.storage(source)).hasPendingAppEvent(job.jobId))
   }
 
   canExecute(job: SubappJob): boolean {
@@ -336,4 +341,22 @@ export class SubappEventBus {
     entries?.delete(id)
     if (entries?.size === 0) this.#live.delete(owner)
   }
+}
+
+/** 本地与 utilityProcess 事件总线共享的公开接口。 */
+export type SubappEventBusApi = {
+  resume(installation: StoredInstallation): Promise<void>
+  suspend(installationId: string): Promise<void>
+  close(): Promise<void>
+  listAccess(installationId: string): Promise<readonly SubappEventAccessEntry[]>
+  setAccess(access: SubappEventAccess, approve: false | ((entry: SubappEventAccessEntry) => Promise<boolean>)): Promise<boolean>
+  listSources(caller: SubappEventSubscriber): Promise<readonly SubappEventSource[]>
+  subscribe(owner: number, id: unknown, source: unknown, subscriber: SubappEventSubscriber, send: LiveSubscription["send"]): Promise<void>
+  unsubscribe(owner: number, id: unknown): Promise<void>
+  closeDocument(owner: number): Promise<void>
+  publish(caller: SubappAppCallerTarget, topic: unknown, payload: unknown, signal?: AbortSignal, transaction?: { conditions: unknown; actions: unknown; whenAuthorized: unknown }): Promise<SubappEventTransactionResult>
+  kick(): void
+  canDelete(job: SubappJob): Promise<boolean>
+  canExecute(job: SubappJob): Promise<boolean>
+  runJob(job: SubappJob, signal: AbortSignal): Promise<void>
 }

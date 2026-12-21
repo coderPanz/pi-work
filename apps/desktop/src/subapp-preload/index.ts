@@ -112,7 +112,7 @@ ipcRenderer.on("pi-subapp:event", (_event, value: unknown) => {
   try { listener(message) } catch { /* 应用回调不能中断 IPC。 */ }
 })
 
-const features = new Set(["storage.kv", "storage.kv.delete", "storage.transaction", "storage.transactionAndEmit", "storage.transaction.callback", "storage.transaction.callback.query", "storage.transaction.callback.emit", "storage.records", "storage.records.get", "storage.records.query", "storage.records.query.numeric-range", "storage.records.batch", "storage.records.conditionalBatch", "storage.records.transaction", "storage.records.transactionAndEmit", "storage.records.models", "storage.records.models.indexes", "storage.blobs", "workspace", "network.fetch", "browser.open", "knowledge.query", "knowledge.write", "knowledge.organize", "yach.weeklyDraft.save", "system.lifecycle", "system.theme", "tools", "jobs", "jobs.manage", "jobs.schedule", "jobs.scheduleRecurring", "jobs.emitEvent", "jobs.idempotency", "jobs.list", "jobs.delete", "ai.run", "ai.run.outputSchema", "ai.models", "ai.run.modelId", "service.call", "service.call.aiProgress", "service.call.aiLong", "events", "events.publish", "events.transactionRecords", "events.list", "events.subscribe"])
+const features = new Set(["storage.kv", "storage.kv.delete", "storage.transaction", "storage.transactionAndEmit", "storage.transaction.callback", "storage.transaction.callback.query", "storage.transaction.callback.emit", "storage.records", "storage.records.get", "storage.records.query", "storage.records.query.numeric-range", "storage.records.batch", "storage.records.conditionalBatch", "storage.records.transaction", "storage.records.transactionAndEmit", "storage.records.models", "storage.records.models.indexes", "storage.blobs", "workspace", "workspace.files", "network.fetch", "browser.open", "knowledge.query", "knowledge.write", "knowledge.organize", "yach.weeklyDraft.save", "system.lifecycle", "system.theme", "tools", "jobs", "jobs.manage", "jobs.schedule", "jobs.scheduleRecurring", "jobs.emitEvent", "jobs.idempotency", "jobs.list", "jobs.delete", "ai.run", "ai.run.outputSchema", "ai.models", "ai.run.modelId", "service.call", "service.call.aiProgress", "service.call.aiLong", "events", "events.publish", "events.transactionRecords", "events.list", "events.subscribe"])
 let nextServiceCall = 0
 let nextAppCall = 0
 features.add("app.rpc")
@@ -228,6 +228,8 @@ const api = Object.freeze({
   workspace: Object.freeze({
     readText: async (path: string): Promise<string> => await invoke("workspace.read", { path }),
     list: async (path = "."): Promise<readonly string[]> => await invoke("workspace.list", { path }),
+    writeText: async (path: string, content: string): Promise<void> => await invoke("workspace.writeText", { path, content }),
+    delete: async (path: string): Promise<void> => await invoke("workspace.delete", { path }),
   }),
   system: Object.freeze({
     notify: async (title: string, body: string): Promise<void> => await invoke("system.notify", { title, body }),

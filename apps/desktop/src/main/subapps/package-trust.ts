@@ -21,6 +21,11 @@ export class SubappPackageTrustStore {
     }
   }
 
+  /** 序列化当前信任策略，供 utilityProcess 内重建同一校验策略。 */
+  config(): { requireSignature: boolean; publishers: readonly SubappTrustedPublisher[] } {
+    return { requireSignature: this.#requireSignature, publishers: [...this.#keys.values()] }
+  }
+
   verify(packageHash: string, signature: SubappPackageSignature | undefined): "unsigned" | "trusted" | "local" {
     if (signature === undefined) {
       if (this.#requireSignature) throw new SubappPackageError("Host policy 要求 package 签名。")

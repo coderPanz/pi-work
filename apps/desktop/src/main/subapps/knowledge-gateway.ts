@@ -1,5 +1,5 @@
-import type { KnowledgeStore } from "@pi/ext-kb"
-import type { KnowledgeDocument, SubappKnowledgeClient, SubappKnowledgeReadInput } from "@pi/shared-types"
+import { readKnowledgeDocument, type KnowledgeStore } from "@pi/ext-kb"
+import type { SubappKnowledgeClient } from "@pi/shared-types"
 
 import type { KnowledgeOrganizer } from "../knowledge-organizer.ts"
 
@@ -14,54 +14,11 @@ export function createSubappKnowledgeGateway(
   organizer: KnowledgeOrganizer,
   log: (line: string, detail?: Record<string, unknown>) => void,
 ): SubappKnowledgeGateway {
-  const read = async ({ kind, id, hash }: SubappKnowledgeReadInput): Promise<KnowledgeDocument> => {
-    if (kind === "source") {
-      const { source, content, hash: version } = await store.readSource(id, hash)
-      return {
-        kind,
-        id,
-        title: source.title,
-        content,
-        sourcePath: source.path,
-        hash: version,
-        updatedAt: source.updatedAt,
-        stale: source.removed || source.hash !== version,
-        citations: [],
-      }
-    }
-    if (kind === "document") {
-      const [document, links] = await Promise.all([store.document(id), store.related("document", id)])
-      return { kind, ...document, stale: false, citations: [], related: links.related, relatedTruncated: links.truncated }
-    }
-    const page = await store.page(id)
-    const citations = await Promise.all(page.citations.map(async citation => {
-      try {
-        const source = await store.source(citation.sourceId)
-        return { ...citation, title: source.title, path: source.path }
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error
-        return { ...citation, title: "来源已缺失", path: "" }
-      }
-    }))
-    const links = await store.related("wiki", id)
-    return {
-      kind,
-      id,
-      title: page.title,
-      content: page.content,
-      updatedAt: page.updatedAt,
-      stale: await store.isStale(page.citations),
-      citations,
-      related: links.related,
-      relatedTruncated: links.truncated,
-    }
-  }
-
   return {
     list: async (offset = 0, signal) => await store.list(offset, signal),
     cards: async offset => await store.cards(offset),
     search: async (query, signal) => await store.search(query, signal),
-    read,
+    read: async input => await readKnowledgeDocument(store, input),
     saveDocument: async input => {
       const document = await store.saveDocument(input)
       await organizer.documentSaved(document.id).catch(error => log("knowledge enqueue failed", { error: String(error) }))

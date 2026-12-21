@@ -1,3 +1,4 @@
+import { useState } from "react"
 import type { SubappCapabilityName, SubappDiagnosticEvent, SubappInstallation, SubappInstallationState, SubappJobSummary } from "@pi/shared-types"
 
 import knowledgeBase from "../../../../../../subapps/knowledge-base/manifest.json"
@@ -5,6 +6,7 @@ import weeklyReport from "../../../../../../subapps/weekly-report/manifest.json"
 import { Icon } from "./Icon.tsx"
 import { SubappEventPanel } from "./SubappEventPanel.tsx"
 import { SubappMethodPanel } from "./SubappMethodPanel.tsx"
+import { YachSettings } from "./YachSettings.tsx"
 import { Button } from "./ui/Button.tsx"
 
 const STATUS_META: Record<SubappInstallationState, { readonly label: string; readonly className: string; readonly dotClassName: string }> = {
@@ -50,6 +52,7 @@ function InstallationCard(props: {
   readonly installation: SubappInstallation
   readonly catalog: readonly SubappInstallation[]
   readonly clearing: boolean
+  readonly advanced: boolean
   readonly onOpen: () => void
   readonly onToggle: () => void
   readonly onClearJobs: () => void
@@ -96,7 +99,7 @@ function InstallationCard(props: {
           <p className="mt-4 rounded-xl bg-danger-soft px-3 py-2.5 text-[11px] leading-5 text-danger">{installation.recovery.message}</p>
         )}
 
-        <div className="mt-5">
+        {props.advanced ? <div className="mt-5">
           <div className="flex items-center justify-between gap-3">
             <span className="text-[11px] font-medium text-secondary">已授权权限</span>
             <span className="text-[10px] text-tertiary">{installation.grant.capabilities.length} 项</span>
@@ -119,9 +122,9 @@ function InstallationCard(props: {
               ))}
             </div>
           )}
-        </div>
-        {installation.state === "ready" ? <SubappMethodPanel key={installation.packageHash} installationId={installation.installationId} catalog={props.catalog} /> : null}
-        {installation.state === "ready" ? <SubappEventPanel key={`events-${installation.packageHash}`} installationId={installation.installationId} catalog={props.catalog} /> : null}
+        </div> : null}
+        {props.advanced && installation.state === "ready" ? <SubappMethodPanel key={installation.packageHash} installationId={installation.installationId} catalog={props.catalog} /> : null}
+        {props.advanced && installation.state === "ready" ? <SubappEventPanel key={`events-${installation.packageHash}`} installationId={installation.installationId} catalog={props.catalog} /> : null}
       </div>
 
       <div className="flex flex-wrap items-center gap-2 border-t border-divider bg-subtle/55 px-5 py-3">
@@ -130,14 +133,14 @@ function InstallationCard(props: {
           打开
         </Button>
         <Button variant="secondary" size="sm" disabled={!canToggle(installation)} onClick={props.onToggle}>{toggleLabel(installation)}</Button>
-        <button
+        {props.advanced ? <button
           className="ml-auto flex items-center gap-1.5 rounded-md px-2 py-1.5 text-[11px] text-tertiary transition-colors hover:bg-hover hover:text-primary disabled:opacity-50"
           disabled={props.clearing}
           onClick={props.onClearJobs}
         >
           <Icon name="trash" className="size-3" />
           {props.clearing ? "正在清理…" : "清理任务记录"}
-        </button>
+        </button> : null}
       </div>
     </article>
   )
@@ -273,6 +276,7 @@ export function SubappWorkshop(props: {
   readonly onClearCompletedJobs: (installationId: string) => void
   readonly onRotateSigning: () => void
 }) {
+  const [advancedOpen, setAdvancedOpen] = useState(false)
   const installations = props.installations ?? []
   const installationCount = props.installations?.length ?? 0
   const readyCount = installations.filter(installation => installation.state === "ready").length
@@ -302,6 +306,15 @@ export function SubappWorkshop(props: {
         >
           <Icon name="refresh" className="size-3" />
           刷新
+        </button>
+        <button
+          className={`flex items-center gap-1 rounded-md px-2 py-1 hover:bg-hover hover:text-primary ${advancedOpen ? "bg-selection text-primary" : "text-secondary"}`}
+          aria-pressed={advancedOpen}
+          data-tooltip="权限、应用互联、任务与审计"
+          onClick={() => setAdvancedOpen(value => !value)}
+        >
+          <Icon name="shield" className="size-3" />
+          {advancedOpen ? "收起高级管理" : "高级管理"}
         </button>
         <button
           className="flex items-center gap-1 rounded-md px-2 py-1 text-secondary hover:bg-hover hover:text-primary"
@@ -352,7 +365,7 @@ export function SubappWorkshop(props: {
             </div>
           </section>
 
-          <div className="mt-8 grid items-start gap-6 xl:grid-cols-[minmax(0,1.55fr)_minmax(320px,0.8fr)]">
+          <div className={`mt-8 grid items-start gap-6 ${advancedOpen ? "xl:grid-cols-[minmax(0,1.55fr)_minmax(320px,0.8fr)]" : ""}`}>
             <section aria-labelledby="installed-apps-title">
               <div className="flex items-end justify-between gap-4">
                 <div>
@@ -386,6 +399,7 @@ export function SubappWorkshop(props: {
                     installation={installation}
                     catalog={installations}
                     clearing={props.clearingJobsId === installation.installationId}
+                    advanced={advancedOpen}
                     onOpen={() => props.onOpenInstallation(installation)}
                     onToggle={() => props.onToggleInstallation(installation)}
                     onClearJobs={() => props.onClearCompletedJobs(installation.installationId)}
@@ -395,10 +409,10 @@ export function SubappWorkshop(props: {
               </div>
             </section>
 
-            <aside className="space-y-4">
+            {advancedOpen ? <aside className="space-y-4">
               <div>
                 <h2 className="text-[17px] font-semibold tracking-tight">运行管理</h2>
-                <p className="mt-1 text-[11px] text-tertiary">任务、审计与本机签名。</p>
+                <p className="mt-1 text-[11px] text-tertiary">任务、审计、连接与本机签名。</p>
               </div>
               <JobsPanel
                 jobs={props.jobs}
@@ -421,7 +435,10 @@ export function SubappWorkshop(props: {
                   {props.signingNotice === undefined ? null : <p role="status" className="mt-3 text-[11px] leading-5 text-secondary">{props.signingNotice}</p>}
                 </section>
               )}
-            </aside>
+              <section className="rounded-2xl border border-divider bg-surface p-5">
+                <YachSettings disabled={false} />
+              </section>
+            </aside> : null}
           </div>
         </div>
       </div>

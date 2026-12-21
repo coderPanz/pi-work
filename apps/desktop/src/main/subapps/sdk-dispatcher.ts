@@ -1,188 +1,28 @@
 import type { JsonValue } from "@earendil-works/chord"
-import { isImageMimeType } from "@pi/shared-types"
-import type { SubappCapabilityName, SubappInstallation, SubappJob, SubappJobEvent, SubappJobStatus, SubappRecordModel, SubappSdkOperation, SubappSdkRequest, SubappWeeklyDraft, SubappWeeklyDraftAttachment, SubappWeeklyDraftResult, SubappTransactionalEvent, ViewSnapshot } from "@pi/shared-types"
+import { RESOURCE_LIMITS } from "@pi/shared-types"
+import type { SubappInstallation, SubappJob, SubappJobEvent, SubappJobStatus, SubappRecordModel, SubappSdkRequest, SubappWeeklyDraft, SubappWeeklyDraftAttachment, SubappWeeklyDraftResult, SubappTransactionalEvent, ViewSnapshot } from "@pi/shared-types"
 import type { SubappJobResource } from "./job-resource-governor.ts"
 
 import { constants } from "node:fs"
-import { createHash } from "node:crypto"
-import { appendFile, lstat, mkdir, open, opendir, realpath } from "node:fs/promises"
+import { createHash, randomUUID } from "node:crypto"
+import { appendFile, lstat, mkdir, open, opendir, realpath, rename, rm, writeFile } from "node:fs/promises"
 import path from "node:path"
 
-import { StorageBroker, StorageDeniedError, StorageQuotaError } from "./storage-broker.ts"
-import type { SubappEventBus } from "./event-bus.ts"
+import { StorageDeniedError, StorageQuotaError } from "./storage-broker.ts"
+import { createSubappStorageProvider, type AsyncStorageBroker, type SubappStorageProvider } from "./storage-service.ts"
+import type { SubappEventBusApi } from "./event-bus.ts"
 import { appCallerTarget } from "./installation-store.ts"
 import type { SubappAiProfile } from "./ai-session-manager.ts"
 import type { SubappSdkDispatcher } from "./electron-runtime-adapter.ts"
-import type { SubappJobScheduler } from "./job-scheduler.ts"
+import type { SubappJobSchedulerApi } from "./job-scheduler.ts"
 import { SubappResourceQuotaError } from "./job-resource-governor.ts"
 import { SubappPackageError } from "./package-store.ts"
 import { isServiceJson, matchesServiceSchema, validateJsonSchema } from "./service-schema.ts"
 import type { SubappKnowledgeGateway } from "./knowledge-gateway.ts"
+import { dispatchSubappKnowledge, knowledgeOperations } from "./knowledge-sdk.ts"
 
-const maxWorkspaceFileBytes = 1_048_576
-const maxWorkspaceEntries = 5_000
-const maxNetworkRequestsPerInstallation = 8
-const maxRequestsPerInstallation = 64
-const knowledgeOperations: ReadonlySet<SubappSdkOperation> = new Set([
-  "knowledge.list", "knowledge.cards", "knowledge.search", "knowledge.read", "knowledge.saveDocument", "knowledge.deleteDocument",
-  "knowledge.folders", "knowledge.createFolder", "knowledge.saveImage", "knowledge.readImage",
-  "knowledge.organizer.list", "knowledge.organizer.enable", "knowledge.organizer.onDemand", "knowledge.organizer.configure",
-  "knowledge.organizer.enqueue", "knowledge.organizer.apply", "knowledge.organizer.dismiss",
-])
-
-const knowledgePayload = (value: unknown, allowed: readonly string[]): Record<string, unknown> => {
-  if (typeof value !== "object" || value === null || Array.isArray(value) || Object.keys(value).some(key => !allowed.includes(key)))
-    throw new SubappPackageError("知识库请求参数无效。")
-  return value as Record<string, unknown>
-}
-
-const knowledgeText = (value: unknown, message: string): string => {
-  if (typeof value !== "string") throw new SubappPackageError(message)
-  return value
-}
-
-const knowledgeId = (value: unknown): string => {
-  const id = knowledgeText(value, "知识库 ID 无效。")
-  if (!/^[a-f0-9]{32}$/.test(id)) throw new SubappPackageError("知识库 ID 无效。")
-  return id
-}
-
-const knowledgeOffset = (value: unknown): number => {
-  if (value === undefined) return 0
-  if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 0 || value > 10_000_000) throw new SubappPackageError("知识库分页位置无效。")
-  return value
-}
-
-const dispatchSubappKnowledge = async (gateway: SubappKnowledgeGateway | undefined, input: {
-  installation: SubappInstallation
-  request: SubappSdkRequest
-  signal?: AbortSignal
-}): Promise<unknown> => {
-  const { installation, request } = input
-  const operation = request.operation
-  const write = operation === "knowledge.saveDocument" || operation === "knowledge.deleteDocument" || operation === "knowledge.createFolder" || operation === "knowledge.saveImage"
-  const organizing = operation.startsWith("knowledge.organizer.")
-  const capabilities: SubappCapabilityName[] = organizing
-    ? operation === "knowledge.organizer.enable" || operation === "knowledge.organizer.onDemand" || operation === "knowledge.organizer.configure"
-      ? ["knowledge.organize"]
-      : operation === "knowledge.organizer.apply" ? ["knowledge.organize", "knowledge.query", "knowledge.write"] : ["knowledge.organize", "knowledge.query"]
-    : write ? ["knowledge.write"] : ["knowledge.query"]
-  if (capabilities.some(capability => !installation.grant.capabilities.includes(capability)))
-    throw new SubappPackageError(`用户未授予 ${capabilities.find(capability => !installation.grant.capabilities.includes(capability))} capability。`)
-  if (gateway === undefined) throw new SubappPackageError("当前运行模式不支持知识库。")
-  input.signal?.throwIfAborted()
-  const payload = request.payload
-  let result: unknown
-  switch (operation) {
-    case "knowledge.list": {
-      const args = knowledgePayload(payload, ["offset"])
-      result = await gateway.list(knowledgeOffset(args["offset"]), input.signal)
-      break
-    }
-    case "knowledge.cards": {
-      const args = knowledgePayload(payload, ["offset"])
-      result = await gateway.cards(knowledgeOffset(args["offset"]))
-      break
-    }
-    case "knowledge.search": {
-      const args = knowledgePayload(payload, ["query"])
-      const query = knowledgeText(args["query"], "知识库查询无效。")
-      if (!query.trim() || query.length > 200) throw new SubappPackageError("请输入不超过 200 字的查询。")
-      result = await gateway.search(query, input.signal)
-      break
-    }
-    case "knowledge.read": {
-      const args = knowledgePayload(payload, ["kind", "id", "hash"])
-      const kind = args["kind"]
-      if (kind !== "source" && kind !== "wiki" && kind !== "document") throw new SubappPackageError("无效的知识类型。")
-      const hash = args["hash"]
-      if (hash !== undefined && (typeof hash !== "string" || !/^[a-f0-9]{64}$/.test(hash))) throw new SubappPackageError("资料版本无效。")
-      result = await gateway.read({ kind, id: knowledgeId(args["id"]), ...(typeof hash === "string" ? { hash } : {}) })
-      break
-    }
-    case "knowledge.saveDocument": {
-      const args = knowledgePayload(payload, ["id", "revision", "title", "content", "folderId"])
-      const id = args["id"] === undefined ? undefined : knowledgeId(args["id"])
-      const revision = args["revision"] === undefined ? undefined : knowledgeId(args["revision"])
-      const folderId = args["folderId"]
-      if (folderId !== undefined && folderId !== null) knowledgeId(folderId)
-      const title = knowledgeText(args["title"], "文档标题必须是字符串。")
-      const content = knowledgeText(args["content"], "文档正文必须是字符串。")
-      if (Buffer.byteLength(content, "utf8") > 128 * 1024) throw new SubappPackageError("文档正文不能超过 128 KiB。")
-      result = await gateway.saveDocument({ title, content, ...(id === undefined ? {} : { id }), ...(revision === undefined ? {} : { revision }), ...(folderId === undefined ? {} : { folderId: folderId as string | null }) })
-      break
-    }
-    case "knowledge.deleteDocument": {
-      const args = knowledgePayload(payload, ["id", "revision"])
-      await gateway.deleteDocument(knowledgeId(args["id"]), knowledgeId(args["revision"]))
-      result = undefined
-      break
-    }
-    case "knowledge.folders":
-      knowledgePayload(payload, [])
-      result = await gateway.folders()
-      break
-    case "knowledge.createFolder": {
-      const args = knowledgePayload(payload, ["name"])
-      const name = knowledgeText(args["name"], "文件夹名称必须是字符串。")
-      if (!name.trim() || name.length > 100) throw new SubappPackageError("文件夹名称须为 1–100 字。")
-      result = await gateway.createFolder(name)
-      break
-    }
-    case "knowledge.saveImage": {
-      const args = knowledgePayload(payload, ["image"])
-      const image = knowledgePayload(args["image"], ["type", "mimeType", "data"])
-      if (image["type"] !== "image" || !isImageMimeType(image["mimeType"]) || typeof image["data"] !== "string" || image["data"].length > Math.ceil(5 * 1024 * 1024 / 3) * 4)
-        throw new SubappPackageError("图片格式无效或超过 5 MiB。")
-      result = await gateway.saveImage({ type: "image", mimeType: image["mimeType"], data: image["data"] })
-      break
-    }
-    case "knowledge.readImage": {
-      const args = knowledgePayload(payload, ["path"])
-      result = await gateway.readImage(knowledgeText(args["path"], "图片引用无效。"))
-      break
-    }
-    case "knowledge.organizer.list":
-      knowledgePayload(payload, [])
-      result = await gateway.organizer.list()
-      break
-    case "knowledge.organizer.enable":
-    case "knowledge.organizer.onDemand": {
-      const args = knowledgePayload(payload, ["enabled"])
-      if (typeof args["enabled"] !== "boolean") throw new SubappPackageError("整理设置无效。")
-      if (operation === "knowledge.organizer.enable") await gateway.organizer.enable(args["enabled"])
-      else await gateway.organizer.onDemand(args["enabled"])
-      result = undefined
-      break
-    }
-    case "knowledge.organizer.configure": {
-      const args = knowledgePayload(payload, ["modelId", "dailyTokenLimit"])
-      const modelId = args["modelId"]
-      const limit = args["dailyTokenLimit"]
-      if (modelId !== undefined && (typeof modelId !== "string" || !modelId.trim() || modelId.length > 200)) throw new SubappPackageError("整理模型无效。")
-      if (typeof limit !== "number" || !Number.isSafeInteger(limit) || limit < 0 || limit > 100_000_000) throw new SubappPackageError("每日 Token 限额无效。")
-      await gateway.organizer.configure(typeof modelId === "string" ? modelId : undefined, limit)
-      result = undefined
-      break
-    }
-    case "knowledge.organizer.enqueue":
-    case "knowledge.organizer.apply":
-    case "knowledge.organizer.dismiss": {
-      const args = knowledgePayload(payload, ["id"])
-      const id = knowledgeId(args["id"])
-      if (operation === "knowledge.organizer.enqueue") await gateway.organizer.enqueue(id)
-      else if (operation === "knowledge.organizer.apply") await gateway.organizer.apply(id)
-      else await gateway.organizer.dismiss(id)
-      result = undefined
-      break
-    }
-    default:
-      throw new SubappPackageError("该知识库 SDK 操作尚未启用。")
-  }
-  input.signal?.throwIfAborted()
-  return result
-}
-
+const maxNetworkRequestsPerInstallation = RESOURCE_LIMITS.subapp.sdkMaxNetworkRequestsPerInstallation
+const maxRequestsPerInstallation = RESOURCE_LIMITS.subapp.sdkMaxRequestsPerInstallation
 export function subappBrowserUrl(value: unknown): string {
   if (typeof value !== "string" || value.length === 0 || value.length > 8192 || value.trim() !== value) throw new SubappPackageError("浏览器网址无效。")
   let url: URL
@@ -193,8 +33,8 @@ export function subappBrowserUrl(value: unknown): string {
 
 /** SDK dispatcher：受权限控制的能力每次按 installation grant 重新授权。 */
 export class SubappSdkBrokerDispatcher implements SubappSdkDispatcher {
-  readonly #dataRoot: string
-  readonly #storage = new Map<string, Promise<StorageBroker>>()
+  readonly #storage = new Map<string, Promise<AsyncStorageBroker>>()
+  readonly #storageProvider: SubappStorageProvider
   readonly #jobEvents = new Map<string, readonly SubappJobEvent[]>()
   readonly #networkRequests = new Map<string, number>()
   readonly #requests = new Map<string, number>()
@@ -204,19 +44,18 @@ export class SubappSdkBrokerDispatcher implements SubappSdkDispatcher {
   readonly #aiModels?: (installation: SubappInstallation) => Promise<{ models: readonly { id: string; name: string }[]; modelId?: string }>
   readonly #saveWeeklyDraft?: (installation: SubappInstallation, draft: SubappWeeklyDraft, signal?: AbortSignal) => Promise<void>
   readonly #browserOpen?: (installation: SubappInstallation, url: string) => void
-  readonly #charge?: (input: { installationId: string; jobId?: string; occurrenceId?: string; resource: SubappJobResource; amount: number; consumed?: boolean }) => void
-  readonly #jobs?: { scheduler: SubappJobScheduler; canEnqueue: (installationId: string) => Promise<boolean>; canDeliver?: (installationId: string) => Promise<boolean> }
+  readonly #charge?: (input: { installationId: string; jobId?: string; occurrenceId?: string; resource: SubappJobResource; amount: number; consumed?: boolean }) => void | Promise<void>
+  readonly #jobs?: { scheduler: SubappJobSchedulerApi; canEnqueue: (installationId: string) => Promise<boolean>; canDeliver?: (installationId: string) => Promise<boolean> }
   readonly #onJobRequest?: (jobId: string, occurrenceId: string) => () => void
   readonly #outboxRunning = new Map<string, Promise<void>>()
   #outboxTimer: ReturnType<typeof setInterval> | undefined
   #closing = false
-  #events?: SubappEventBus
+  #events?: SubappEventBusApi
   readonly #knowledge?: SubappKnowledgeGateway
 
-  bindEvents(events: SubappEventBus): void { this.#events = events }
+  bindEvents(events: SubappEventBusApi): void { this.#events = events }
 
-  constructor(dataRoot: string, workspace: { id: string; root: string }, aiRun?: (input: { installation: SubappInstallation; sessionName: string; profile: SubappAiProfile; prompt: string; modelId?: string; signal?: AbortSignal; jobId?: string; occurrenceId?: string; onProgress?: (snapshot: ViewSnapshot) => void }) => Promise<{ output: string; textOutput?: string; chargedTokens: number }>, charge?: (input: { installationId: string; jobId?: string; occurrenceId?: string; resource: SubappJobResource; amount: number; consumed?: boolean }) => void, jobs?: { scheduler: SubappJobScheduler; canEnqueue: (installationId: string) => Promise<boolean>; canDeliver?: (installationId: string) => Promise<boolean> }, onJobRequest?: (jobId: string, occurrenceId: string) => () => void, aiModels?: (installation: SubappInstallation) => Promise<{ models: readonly { id: string; name: string }[]; modelId?: string }>, browserOpen?: (installation: SubappInstallation, url: string) => void, saveWeeklyDraft?: (installation: SubappInstallation, draft: SubappWeeklyDraft, signal?: AbortSignal) => Promise<void>, knowledge?: SubappKnowledgeGateway) {
-    this.#dataRoot = dataRoot
+  constructor(dataRoot: string, workspace: { id: string; root: string }, aiRun?: (input: { installation: SubappInstallation; sessionName: string; profile: SubappAiProfile; prompt: string; modelId?: string; signal?: AbortSignal; jobId?: string; occurrenceId?: string; onProgress?: (snapshot: ViewSnapshot) => void }) => Promise<{ output: string; textOutput?: string; chargedTokens: number }>, charge?: (input: { installationId: string; jobId?: string; occurrenceId?: string; resource: SubappJobResource; amount: number; consumed?: boolean }) => void | Promise<void>, jobs?: { scheduler: SubappJobSchedulerApi; canEnqueue: (installationId: string) => Promise<boolean>; canDeliver?: (installationId: string) => Promise<boolean> }, onJobRequest?: (jobId: string, occurrenceId: string) => () => void, aiModels?: (installation: SubappInstallation) => Promise<{ models: readonly { id: string; name: string }[]; modelId?: string }>, browserOpen?: (installation: SubappInstallation, url: string) => void, saveWeeklyDraft?: (installation: SubappInstallation, draft: SubappWeeklyDraft, signal?: AbortSignal) => Promise<void>, knowledge?: SubappKnowledgeGateway, storageProvider?: SubappStorageProvider) {
     this.#workspace = { id: workspace.id, root: path.resolve(workspace.root) }
     this.#auditFile = path.join(path.resolve(dataRoot), "subapps", "audit", "sdk.jsonl")
     this.#aiRun = aiRun
@@ -224,6 +63,7 @@ export class SubappSdkBrokerDispatcher implements SubappSdkDispatcher {
     this.#browserOpen = browserOpen
     this.#saveWeeklyDraft = saveWeeklyDraft
     this.#knowledge = knowledge
+    this.#storageProvider = storageProvider ?? createSubappStorageProvider({ dataRoot: `${path.resolve(dataRoot)}/subapps` })
     this.#charge = charge
     this.#jobs = jobs
     this.#onJobRequest = onJobRequest
@@ -358,13 +198,13 @@ export class SubappSdkBrokerDispatcher implements SubappSdkDispatcher {
         try { validateJsonSchema(outputSchema) } catch { throw new SubappPackageError("AI 输出 schema 无效或包含不支持的约束。") }
       }
       if (this.#aiRun === undefined) throw new SubappPackageError("Host 未配置 Subapp AI runner。")
-      this.#charge?.({ installationId: installation.installationId, jobId: input.jobId, occurrenceId: input.occurrenceId, resource: "aiTokens", amount: 0 })
+      await this.#charge?.({ installationId: installation.installationId, jobId: input.jobId, occurrenceId: input.occurrenceId, resource: "aiTokens", amount: 0 })
       const result = await this.#aiRun({ installation, sessionName, profile: profile as SubappAiProfile, prompt, ...(typeof modelId === "string" ? { modelId } : {}), signal: input.signal, jobId: input.jobId, occurrenceId: input.occurrenceId, onProgress: input.onAiProgress })
-      this.#charge?.({ installationId: installation.installationId, jobId: input.jobId, occurrenceId: input.occurrenceId, resource: "aiTokens", amount: result.chargedTokens, consumed: true })
+      await this.#charge?.({ installationId: installation.installationId, jobId: input.jobId, occurrenceId: input.occurrenceId, resource: "aiTokens", amount: result.chargedTokens, consumed: true })
       input.signal?.throwIfAborted()
       if (validateOutput) {
         const output = result.textOutput ?? result.output
-        if (Buffer.byteLength(output, "utf8") > 64 * 1024) throw new SubappPackageError("AI 输出超过 64 KiB 限制。")
+        if (Buffer.byteLength(output, "utf8") > RESOURCE_LIMITS.subapp.aiOutputBytes) throw new SubappPackageError("AI 输出超过 64 KiB 限制。")
         let value: unknown
         try { value = JSON.parse(output) } catch { throw new SubappPackageError("AI 输出不是有效 JSON。") }
         if (!isServiceJson(value) || !matchesServiceSchema(value, outputSchema as Record<string, unknown>)) throw new SubappPackageError("AI 输出不符合声明的 schema。")
@@ -382,7 +222,7 @@ export class SubappSdkBrokerDispatcher implements SubappSdkDispatcher {
       const normalizedMethod = method.toUpperCase()
       if (!/^[!#$%&'*+.^_`|~0-9A-Z-]{1,64}$/.test(normalizedMethod)) throw new SubappPackageError("网络请求 method 格式无效。")
       const installationId = installation.installationId
-      this.#charge?.({ installationId, jobId: input.jobId, occurrenceId: input.occurrenceId, resource: "networkBytes", amount: 0 })
+      await this.#charge?.({ installationId, jobId: input.jobId, occurrenceId: input.occurrenceId, resource: "networkBytes", amount: 0 })
       const active = this.#networkRequests.get(installationId) ?? 0
       if (active >= maxNetworkRequestsPerInstallation) throw new SubappPackageError("当前应用的并发网络请求已达到上限。")
       this.#networkRequests.set(installationId, active + 1)
@@ -391,11 +231,11 @@ export class SubappSdkBrokerDispatcher implements SubappSdkDispatcher {
         const signal = input.signal === undefined ? timeout : AbortSignal.any([timeout, input.signal])
         const response = await fetch(url, { method: normalizedMethod, signal })
         const length = Number(response.headers.get("content-length") ?? "0")
-        if (Number.isFinite(length) && length > 1_048_576) {
+        if (Number.isFinite(length) && length > RESOURCE_LIMITS.subapp.networkResponseBytes) {
           await response.body?.cancel().catch(() => {})
           throw new SubappPackageError("网络响应超过 1 MiB 限制。")
         }
-        const bytes = await readNetworkBody(response, amount => this.#charge?.({ installationId, jobId: input.jobId, occurrenceId: input.occurrenceId, resource: "networkBytes", amount, consumed: true }))
+        const bytes = await readNetworkBody(response, async amount => await this.#charge?.({ installationId, jobId: input.jobId, occurrenceId: input.occurrenceId, resource: "networkBytes", amount, consumed: true }))
         return { status: response.status, body: new TextDecoder().decode(bytes) }
       } finally {
         const remaining = (this.#networkRequests.get(installationId) ?? 1) - 1
@@ -412,6 +252,27 @@ export class SubappSdkBrokerDispatcher implements SubappSdkDispatcher {
       const target = await this.#workspacePath(requestedPath, scope.scopes)
       if (request.operation === "workspace.read") return await readWorkspaceFile(target, input.signal)
       return await listWorkspaceDirectory(target, input.signal)
+    }
+    if (request.operation === "workspace.writeText" || request.operation === "workspace.delete") {
+      const scope = installation.grant.scopedCapabilities.find(capability => capability.name === "workspace.files")
+      if (!installation.grant.capabilities.includes("workspace.files") || scope === undefined || !scope.scopes.includes(`workspace:${this.#workspace.id}`))
+        throw new SubappPackageError("用户未授予当前工作区的 workspace.files capability。")
+      const roots = scope.scopes.filter(value => !value.startsWith("workspace:"))
+      if (roots.length === 0) throw new SubappPackageError("workspace.files 必须声明至少一个相对目录 scope。")
+      const requestedPath = request.payload["path"]
+      if (typeof requestedPath !== "string") throw new SubappPackageError("workspace path 必须是相对字符串。")
+      if (request.operation === "workspace.writeText") {
+        const content = request.payload["content"]
+        if (typeof content !== "string") throw new SubappPackageError("workspace 文件内容必须是字符串。")
+        const target = await this.#workspaceWriteTarget(requestedPath, roots)
+        input.signal?.throwIfAborted()
+        await writeWorkspaceFile(target, content)
+        return undefined
+      }
+      const target = await this.#workspaceExistingFile(requestedPath, roots)
+      input.signal?.throwIfAborted()
+      await rm(target, { force: false })
+      return undefined
     }
     if (request.operation === "system.notify") {
       if (!installation.grant.capabilities.includes("system.notify")) throw new SubappPackageError("用户未授予 system.notify capability。")
@@ -449,10 +310,10 @@ export class SubappSdkBrokerDispatcher implements SubappSdkDispatcher {
       const storage = await this.storageFor(installation.installationId)
       input.signal?.throwIfAborted()
       const result = request.operation === "storage.transaction.callback.commitAndEmit"
-        ? storage.transactionStorageAtRevisionAndEmit({ installationId: installation.installationId }, request.payload["revision"], request.payload["actions"], event as unknown as SubappTransactionalEvent)
+        ? await storage.transactionStorageAtRevisionAndEmit({ installationId: installation.installationId }, request.payload["revision"], request.payload["actions"], event as unknown as SubappTransactionalEvent)
         : request.operation === "storage.transactionAndEmit"
-        ? storage.transactionStorageAndEmit({ installationId: installation.installationId }, request.payload["conditions"], request.payload["actions"], event as unknown as SubappTransactionalEvent)
-        : storage.transactionRecordsAndEmit({ installationId: installation.installationId }, request.payload["conditions"], request.payload["actions"], event as unknown as SubappTransactionalEvent)
+        ? await storage.transactionStorageAndEmit({ installationId: installation.installationId }, request.payload["conditions"], request.payload["actions"], event as unknown as SubappTransactionalEvent)
+        : await storage.transactionRecordsAndEmit({ installationId: installation.installationId }, request.payload["conditions"], request.payload["actions"], event as unknown as SubappTransactionalEvent)
       if (result.ok) this.kickOutbox(installation.installationId)
       return result
     }
@@ -461,18 +322,18 @@ export class SubappSdkBrokerDispatcher implements SubappSdkDispatcher {
     if (request.operation === "storage.kv.get" || request.operation === "storage.kv.set" || request.operation === "storage.kv.delete") {
       const key = request.payload["key"]
       if (typeof key !== "string") throw new SubappPackageError("storage key 必须是字符串。")
-      if (request.operation === "storage.kv.get") return storage.getKv({ installationId: installation.installationId }, "installation", key)
-      if (request.operation === "storage.kv.delete") return storage.deleteKv({ installationId: installation.installationId }, "installation", key)
+      if (request.operation === "storage.kv.get") return await storage.getKv({ installationId: installation.installationId }, "installation", key)
+      if (request.operation === "storage.kv.delete") return await storage.deleteKv({ installationId: installation.installationId }, "installation", key)
       const value = request.payload["value"]
       if (!isJsonValue(value)) throw new SubappPackageError("storage value 必须是 JSON 值。")
-      storage.setKv({ installationId: installation.installationId }, "installation", key, value)
+      await storage.setKv({ installationId: installation.installationId }, "installation", key, value)
       return undefined
     }
     if (request.operation === "storage.blobs.put" || request.operation === "storage.blobs.get" || request.operation === "storage.blobs.delete") {
       if (request.operation === "storage.blobs.put") {
         const bytes = request.payload["bytes"]
         if (!(bytes instanceof Uint8Array)) throw new SubappPackageError("blob bytes 必须是 Uint8Array。")
-        this.#charge?.({ installationId: installation.installationId, jobId: input.jobId, occurrenceId: input.occurrenceId, resource: "blobBytes", amount: bytes.byteLength })
+        await this.#charge?.({ installationId: installation.installationId, jobId: input.jobId, occurrenceId: input.occurrenceId, resource: "blobBytes", amount: bytes.byteLength })
         return await storage.putBlob({ installationId: installation.installationId }, "installation", bytes)
       }
       const id = request.payload["id"]
@@ -481,34 +342,34 @@ export class SubappSdkBrokerDispatcher implements SubappSdkDispatcher {
       return await storage.deleteBlob({ installationId: installation.installationId }, "installation", id)
     }
     if (request.operation === "storage.records.batch") {
-      storage.batchRecords({ installationId: installation.installationId }, "installation", request.payload["operations"])
+      await storage.batchRecords({ installationId: installation.installationId }, "installation", request.payload["operations"])
       return undefined
     }
     if (request.operation === "storage.records.conditionalBatch")
-      return storage.conditionalBatchRecords({ installationId: installation.installationId }, "installation", request.payload["conditions"], request.payload["operations"])
+      return await storage.conditionalBatchRecords({ installationId: installation.installationId }, "installation", request.payload["conditions"], request.payload["operations"])
     if (request.operation === "storage.records.transaction")
-      return storage.transactionRecords({ installationId: installation.installationId }, "installation", request.payload["conditions"], request.payload["actions"])
+      return await storage.transactionRecords({ installationId: installation.installationId }, "installation", request.payload["conditions"], request.payload["actions"])
     if (request.operation === "storage.transaction")
-      return storage.transactionStorage({ installationId: installation.installationId }, request.payload["conditions"], request.payload["actions"])
+      return await storage.transactionStorage({ installationId: installation.installationId }, request.payload["conditions"], request.payload["actions"])
     if (request.operation === "storage.transaction.callback.version")
-      return storage.storageRevision({ installationId: installation.installationId })
+      return await storage.storageRevision({ installationId: installation.installationId })
     if (request.operation === "storage.transaction.callback.commit")
-      return storage.transactionStorageAtRevision({ installationId: installation.installationId }, request.payload["revision"], request.payload["actions"])
+      return await storage.transactionStorageAtRevision({ installationId: installation.installationId }, request.payload["revision"], request.payload["actions"])
     if (request.operation === "storage.transaction.callback.query")
-      return storage.queryStorageAtRevision({ installationId: installation.installationId }, request.payload["revision"], request.payload["actions"], request.payload["collection"], request.payload["options"])
+      return await storage.queryStorageAtRevision({ installationId: installation.installationId }, request.payload["revision"], request.payload["actions"], request.payload["collection"], request.payload["options"])
     if (request.operation === "storage.records.get" || request.operation === "storage.records.put" || request.operation === "storage.records.list" || request.operation === "storage.records.query") {
       const collection = request.payload["collection"]
       if (typeof collection !== "string") throw new SubappPackageError("storage collection 必须是字符串。")
-      if (request.operation === "storage.records.list") return storage.listRecords({ installationId: installation.installationId }, "installation", collection)
-      if (request.operation === "storage.records.query") return storage.queryRecords({ installationId: installation.installationId }, "installation", collection, request.payload["options"])
+      if (request.operation === "storage.records.list") return await storage.listRecords({ installationId: installation.installationId }, "installation", collection)
+      if (request.operation === "storage.records.query") return await storage.queryRecords({ installationId: installation.installationId }, "installation", collection, request.payload["options"])
       const key = request.payload["key"]
       if (request.operation === "storage.records.get") {
         if (typeof key !== "string") throw new SubappPackageError("record key 无效。")
-        return storage.getRecord({ installationId: installation.installationId }, "installation", collection, key)
+        return await storage.getRecord({ installationId: installation.installationId }, "installation", collection, key)
       }
       const value = request.payload["value"]
       if (typeof key !== "string" || !isJsonValue(value)) throw new SubappPackageError("record key 与 value 无效。")
-      storage.putRecord({ installationId: installation.installationId }, "installation", collection, key, value)
+      await storage.putRecord({ installationId: installation.installationId }, "installation", collection, key, value)
       return undefined
     }
     throw new SubappPackageError("该 Subapp SDK capability 尚未启用。")
@@ -518,15 +379,16 @@ export class SubappSdkBrokerDispatcher implements SubappSdkDispatcher {
     this.#closing = true
     if (this.#outboxTimer !== undefined) clearInterval(this.#outboxTimer)
     await Promise.allSettled([...this.#outboxRunning.values()])
-    await Promise.all([...this.#storage.values()].map(async opening => await (await opening).close()))
+    await Promise.all([...this.#storage.values()].map(async opening => await (await opening).close().catch(error => console.error("[subapp] 关闭存储失败", error))))
     this.#storage.clear()
+    await this.#storageProvider.close().catch(error => console.error("[subapp] 关闭存储进程失败", error))
   }
 
   async configureRecordModels(installationId: string, models: readonly SubappRecordModel[]): Promise<void> {
     const existing = this.#storage.get(installationId)
     if (models.length === 0 && existing === undefined) return
     const storage = existing === undefined ? await this.storageFor(installationId) : await existing
-    storage.configureModels(models)
+    await storage.configureModels(models)
   }
 
   configureJobEvents(installationId: string, events: readonly SubappJobEvent[]): void {
@@ -549,7 +411,7 @@ export class SubappSdkBrokerDispatcher implements SubappSdkDispatcher {
 
   async canDeleteJob(job: SubappJob): Promise<boolean> {
     if (job.idempotencyNamespace !== "outbox") return true
-    return !(await this.storageFor(job.installationId)).hasPendingEvent(job.jobId)
+    return !(await (await this.storageFor(job.installationId)).hasPendingEvent(job.jobId))
   }
 
   kickOutbox(installationId: string): void {
@@ -558,11 +420,11 @@ export class SubappSdkBrokerDispatcher implements SubappSdkDispatcher {
     const operation = (async () => {
       if (!await jobs.canDeliver!(installationId) || this.#closing || !this.#jobEvents.has(installationId)) return
       const storage = await this.storageFor(installationId)
-      for (const { jobId, ...event } of storage.pendingEvents()) {
+      for (const { jobId, ...event } of await storage.pendingEvents()) {
         if (this.#closing || !this.#jobEvents.has(installationId) || !await jobs.canDeliver!(installationId)) break
         if (!this.#matchesEvent(installationId, event)) continue
         try {
-          await jobs.scheduler.enqueue({ installationId, trigger: "event", origin: "subapp", input: { event }, idempotencyKey: jobId, idempotencyNamespace: "outbox", jobId, onAccepted: () => storage.markEventDelivered(jobId) })
+          await jobs.scheduler.enqueue({ installationId, trigger: "event", origin: "subapp", input: { event }, idempotencyKey: jobId, idempotencyNamespace: "outbox", jobId, onAccepted: () => { void storage.markEventDelivered(jobId).catch(error => console.error("[subapp] 事务事件确认失败", error)) } })
         } catch (error) {
           // 队列或任务历史已满时，逐条重试只会重复扫描相同的调度器文件。
           console.error("[subapp] 事务事件投递等待重试", error)
@@ -582,7 +444,7 @@ export class SubappSdkBrokerDispatcher implements SubappSdkDispatcher {
     if (this.#closing) throw new SubappPackageError("SDK 正在关闭。")
     const storage = await this.storageFor(installationId)
     if (this.#closing) throw new SubappPackageError("SDK 正在关闭。")
-    return storage.pendingEvents().length
+    return (await storage.pendingEvents()).length
   }
 
   async closeInstallation(installationId: string): Promise<void> {
@@ -591,7 +453,7 @@ export class SubappSdkBrokerDispatcher implements SubappSdkDispatcher {
     const opening = this.#storage.get(installationId)
     if (opening === undefined) return
     this.#storage.delete(installationId)
-    await (await opening).close()
+    await (await opening).close().catch(error => console.error("[subapp] 关闭存储失败", error))
   }
 
   async #audit(input: { installation: SubappInstallation; source: "ui" | "service"; request: SubappSdkRequest }, outcome: "allowed" | "denied" | "failed", code?: string): Promise<void> {
@@ -627,17 +489,97 @@ export class SubappSdkBrokerDispatcher implements SubappSdkDispatcher {
     return actualTarget
   }
 
-  async storageFor(installationId: string): Promise<StorageBroker> {
+  async #workspaceWriteTarget(requestedPath: string, roots: readonly string[]): Promise<string> {
+    return await resolveScopedWorkspaceFile(this.#workspace.root, requestedPath, roots, true)
+  }
+
+  async #workspaceExistingFile(requestedPath: string, roots: readonly string[]): Promise<string> {
+    const target = await resolveScopedWorkspaceFile(this.#workspace.root, requestedPath, roots, false)
+    const info = await lstat(target)
+    if (!info.isFile() || info.isSymbolicLink()) throw new SubappPackageError("workspace 文件操作只支持普通文件。")
+    return target
+  }
+
+  async storageFor(installationId: string): Promise<AsyncStorageBroker> {
     const existing = this.#storage.get(installationId)
     if (existing !== undefined) return await existing
     // 开始打开时即缓存 Promise，避免并发请求各自建立连接和独立配额账本。
-    const opening = StorageBroker.open({ dataRoot: `${this.#dataRoot}/subapps`, installationId })
+    const opening = this.#storageProvider.open(installationId)
     this.#storage.set(installationId, opening)
     try { return await opening }
     catch (error) {
       if (this.#storage.get(installationId) === opening) this.#storage.delete(installationId)
       throw error
     }
+  }
+}
+
+// eslint-disable-next-line no-control-regex -- Reject control and bidi characters in workspace-relative paths.
+const unsafeWorkspaceChars = /[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/
+const workspaceContains = (root: string, candidate: string): boolean => candidate === root || candidate.startsWith(`${root}${path.sep}`)
+
+const parseWorkspaceRelative = (value: unknown, message: string): string[] => {
+  if (typeof value !== "string" || value.length === 0 || value.length > 1_024 || path.isAbsolute(value) || value.includes("\\") || unsafeWorkspaceChars.test(value))
+    throw new SubappPackageError(message)
+  const parts = value.split("/")
+  if (parts.some(part => part === "" || part === "." || part === "..")) throw new SubappPackageError(message)
+  return parts
+}
+
+/** 只允许在 manifest 声明的相对根目录内操作；创建目录时逐级检查符号链接。 */
+const resolveScopedWorkspaceFile = async (workspaceRoot: string, requestedPath: string, roots: readonly string[], create: boolean): Promise<string> => {
+  const pathParts = parseWorkspaceRelative(requestedPath, "workspace path 必须是获授权目录内的相对路径。")
+  if (pathParts.length < 2) throw new SubappPackageError("workspace path 必须包含目录与文件名。")
+  const root = await realpath(workspaceRoot)
+  const lexicalTarget = path.resolve(workspaceRoot, ...pathParts)
+  let matched: { rootParts: string[]; rootLexical: string } | undefined
+  for (const scope of roots) {
+    const rootParts = parseWorkspaceRelative(scope, "workspace.files scope 必须是安全的相对目录。")
+    const rootLexical = path.resolve(workspaceRoot, ...rootParts)
+    if (workspaceContains(rootLexical, lexicalTarget) && lexicalTarget !== rootLexical) {
+      matched = { rootParts, rootLexical }
+      break
+    }
+  }
+  if (matched === undefined) throw new SubappPackageError("workspace path 不在获授权目录 scope 内。")
+  const rootParts = matched.rootParts
+  const relativeParts = path.relative(matched.rootLexical, lexicalTarget).split(path.sep)
+  const fileName = relativeParts[relativeParts.length - 1]!
+  const directoryParts = relativeParts.slice(0, -1)
+  let current = root
+  for (const part of [...rootParts, ...directoryParts]) {
+    const next = path.join(current, part)
+    let info: Awaited<ReturnType<typeof lstat>> | undefined
+    try { info = await lstat(next) } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error
+    }
+    if (info === undefined) {
+      if (!create) throw new SubappPackageError("目标目录不存在。")
+      await mkdir(next)
+      info = await lstat(next)
+    }
+    if (info.isSymbolicLink() || !info.isDirectory()) throw new SubappPackageError("workspace 路径包含非目录或符号链接。")
+    const actual = await realpath(next)
+    if (!workspaceContains(root, actual)) throw new SubappPackageError("workspace 路径越过工作区。")
+    current = actual
+  }
+  return path.join(current, fileName)
+}
+
+const writeWorkspaceFile = async (target: string, content: string): Promise<void> => {
+  const parent = path.dirname(target)
+  const existing = await lstat(target).catch(error => {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined
+    throw error
+  })
+  if (existing !== undefined && (existing.isSymbolicLink() || !existing.isFile())) throw new SubappPackageError("workspace 写入目标必须是普通文件。")
+  const temporary = path.join(parent, `.pi-subapp-${randomUUID()}.tmp`)
+  try {
+    await writeFile(temporary, content, { encoding: "utf8", mode: 0o600, flag: "wx" })
+    await rename(temporary, target)
+  } catch (error) {
+    await rm(temporary, { force: true }).catch(() => undefined)
+    throw error
   }
 }
 
@@ -649,21 +591,21 @@ const readWorkspaceFile = async (target: string, signal?: AbortSignal): Promise<
   try {
     const opened = await file.stat()
     if (!opened.isFile() || opened.dev !== before.dev || opened.ino !== before.ino) throw new SubappPackageError("工作区文件在读取时发生变化。")
-    if (opened.size > maxWorkspaceFileBytes) throw new SubappPackageError("工作区文件超过 1 MiB 限制。")
-    const contents = Buffer.alloc(Math.min(opened.size + 1, maxWorkspaceFileBytes + 1))
+    const chunks: Buffer[] = []
     let offset = 0
-    while (offset < contents.length) {
+    for (;;) {
       signal?.throwIfAborted()
-      const { bytesRead } = await file.read(contents, offset, contents.length - offset, offset)
+      const chunk = Buffer.allocUnsafe(RESOURCE_LIMITS.transport.fileChunkBytes)
+      const { bytesRead } = await file.read(chunk, 0, chunk.length, offset)
       if (bytesRead === 0) break
+      chunks.push(chunk.subarray(0, bytesRead))
       offset += bytesRead
     }
     signal?.throwIfAborted()
-    if (offset > maxWorkspaceFileBytes) throw new SubappPackageError("工作区文件超过 1 MiB 限制。")
     const after = await file.stat()
     if (after.size !== opened.size || after.mtimeMs !== opened.mtimeMs || after.ctimeMs !== opened.ctimeMs || offset !== opened.size)
       throw new SubappPackageError("工作区文件在读取时发生变化。")
-    return contents.toString("utf8", 0, offset)
+    return Buffer.concat(chunks, offset).toString("utf8")
   } finally { await file.close() }
 }
 
@@ -673,7 +615,6 @@ const listWorkspaceDirectory = async (target: string, signal?: AbortSignal): Pro
   const entries: string[] = []
   for await (const entry of directory) {
     signal?.throwIfAborted()
-    if (entries.length >= maxWorkspaceEntries) throw new SubappPackageError("工作区目录超过 5000 项限制。")
     entries.push(entry.name)
   }
   signal?.throwIfAborted()
@@ -689,7 +630,7 @@ const jobStatus = (job: SubappJob): SubappJobStatus => ({
   ...(job.error === undefined ? {} : { error: { code: job.error.code } }),
 })
 
-const readNetworkBody = async (response: Response, charge: (amount: number) => void): Promise<Uint8Array> => {
+const readNetworkBody = async (response: Response, charge: (amount: number) => void | Promise<void>): Promise<Uint8Array> => {
   if (response.body === null) return new Uint8Array()
   const reader = response.body.getReader()
   const chunks: Uint8Array[] = []
@@ -700,8 +641,8 @@ const readNetworkBody = async (response: Response, charge: (amount: number) => v
       const part = await reader.read()
       if (part.done) { done = true; break }
       size += part.value.byteLength
-      if (size > 1_048_576) throw new SubappPackageError("网络响应超过 1 MiB 限制。")
-      charge(part.value.byteLength)
+      if (size > RESOURCE_LIMITS.subapp.networkResponseBytes) throw new SubappPackageError("网络响应超过 1 MiB 限制。")
+      await charge(part.value.byteLength)
       chunks.push(part.value)
     }
     return Buffer.concat(chunks, size)
@@ -721,7 +662,7 @@ const isJsonValue = (value: unknown): value is JsonValue => {
 
 const legacyWeeklyDraftFields = ["work", "results", "next", "risks"] as const
 const weeklyDraftSections = ["completed", "plan", "userThinking", "experience", "reflection", "notes"] as const
-const maxWeeklyDraftBytes = 48 * 1024
+const maxWeeklyDraftBytes = RESOURCE_LIMITS.subapp.weeklyDraftBytes
 
 function readWeeklyDraftContent<Key extends string>(value: unknown, keys: readonly Key[]): Record<Key, string> {
   if (typeof value !== "object" || value === null || Array.isArray(value))
@@ -742,15 +683,15 @@ function checkWeeklyDraftSize(content: readonly string[], hasAttachments = false
 }
 
 function readWeeklyDraftAttachments(value: unknown): SubappWeeklyDraftAttachment[] {
-  if (!Array.isArray(value) || value.length > 10) throw new SubappPackageError("周报最多可添加 10 个附件。")
+  if (!Array.isArray(value) || value.length > RESOURCE_LIMITS.subapp.weeklyMaxAttachments) throw new SubappPackageError("周报最多可添加 10 个附件。")
   return value.map(item => {
     if (typeof item !== "object" || item === null || Array.isArray(item)) throw new SubappPackageError("周报附件格式无效。")
     const { name, url } = item as Record<string, unknown>
-    if (typeof name !== "string" || name.trim() === "" || name.length > 255 || [...name].some(character => character.charCodeAt(0) < 32))
+    if (typeof name !== "string" || name.trim() === "" || name.length > RESOURCE_LIMITS.subapp.weeklyAttachmentNameChars || [...name].some(character => character.charCodeAt(0) < 32))
       throw new SubappPackageError("周报附件名称无效。")
-    if (typeof url !== "string" || url.length > 2048) throw new SubappPackageError("周报附件链接无效。")
+    if (typeof url !== "string" || url.length > RESOURCE_LIMITS.subapp.weeklyAttachmentUrlChars) throw new SubappPackageError("周报附件链接无效。")
     const address = URL.parse(url)
-    if (address === null || !["http:", "https:"].includes(address.protocol) || address.username || address.password || address.href.length > 2048)
+    if (address === null || !["http:", "https:"].includes(address.protocol) || address.username || address.password || address.href.length > RESOURCE_LIMITS.subapp.weeklyAttachmentUrlChars)
       throw new SubappPackageError("周报附件须使用有效的 HTTP 或 HTTPS 链接。")
     return { name: name.trim(), url: address.href }
   })

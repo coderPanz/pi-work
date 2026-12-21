@@ -14,18 +14,15 @@ import { fileURLToPath } from "node:url"
 import { app, BrowserWindow, dialog, type IpcMainInvokeEvent } from "electron"
 // 推送通信（通信的一种）
 import type { PushChannel, PushMap } from "@pi/shared-types"
+import type { SubappPlatform } from "./subapps/platform.ts"
 
 /** 主窗口命令通道：发送方校验 + 通道白名单 */
 import { registerIpc } from "./ipc.ts"
 /** 纯 Node 的运行时装配（存储 → Harness → 会话/帧/审批/路由）； */
 import { DesktopRuntime } from "./runtime.ts"
 import { loadDesktopEnv } from "./config.ts"
-import { registerSubappScheme } from "./subapps/electron-runtime-adapter.ts"
+import { registerSubappScheme } from "./subapps/scheme.ts"
 import { registerSubappInstallIpc } from "./subapps/ipc.ts"
-import { SubappPlatform } from "./subapps/platform.ts"
-import { SubappPublisherRegistry } from "./subapps/publisher-registry.ts"
-import { SubappLocalSigning } from "./subapps/local-signing.ts"
-import { createSubappAuthoringExtension } from "./subapps/authoring-tool.ts"
 import { registerBrowser } from "./browser.ts"
 import { installFatalErrorHandlers } from "./fatal-errors.ts"
 import { registerHostOverlay, rendererFileUrl, type HostOverlayController } from "./host-overlay.ts"
@@ -53,9 +50,13 @@ if (!gotLock) {
   let runtime: DesktopRuntime | undefined // 桌面端 harness 运行时
   let unregisterIpc: (() => void) | undefined // 注销 IPC 回调
   let subappPlatform: SubappPlatform | undefined
+  let subappInit: Promise<SubappPlatform | undefined> | undefined
+  let subappInitError: unknown
   let unregisterSubappIpc: (() => void) | undefined
   let browserController: ReturnType<typeof registerBrowser> | undefined
   let hostOverlay: HostOverlayController | undefined
+  const startupAt = Date.now()
+  let readyAt = 0
   //  停流程：「停推送 → 结算审批 → 停帧 → 关 Harness」
   let stopping: Promise<void> | undefined
 
@@ -138,6 +139,7 @@ if (!gotLock) {
       console.log(
         "[main] 渲染进程已加载",
         devServerUrl ?? "file://…/dist/renderer/index.html",
+        { elapsedMs: Date.now() - startupAt, sinceReadyMs: readyAt === 0 ? undefined : Date.now() - readyAt },
       )
     })
     created.webContents.on(
@@ -150,12 +152,97 @@ if (!gotLock) {
       console.error("[main] 渲染进程退出", details)
     })
 
-    // 页面加载前先把 Subapp IPC 和恢复流程准备好，避免 renderer 抢先请求未注册的 handler。
+    // 页面加载前只注册轻量 IPC；SubApp 平台初始化移到首屏之后，避免拖慢打开窗口。
     await prepare?.()
     if (devServerUrl !== undefined) await created.loadURL(devServerUrl)
     else await created.loadFile(path.join(mainDir, "../renderer/index.html"))
 
     return created
+  }
+
+  /** 首屏完成后再初始化 SubApp 平台；失败只影响子应用，不阻断 Agent 主对话。 */
+  const ensureSubappPlatform = async (): Promise<SubappPlatform> => {
+    if (subappPlatform !== undefined) return subappPlatform
+    if (subappInit === undefined) subappInit = initializeSubappPlatform()
+    const platform = await subappInit
+    if (platform === undefined) {
+      throw subappInitError instanceof Error ? subappInitError : new Error("SubApp 平台不可用。")
+    }
+    return platform
+  }
+
+  const initializeSubappPlatform = async (): Promise<SubappPlatform | undefined> => {
+    const activeRuntime = runtime
+    const activeWindow = mainWindow
+    if (activeRuntime === undefined || activeWindow === undefined || activeWindow.isDestroyed()) return undefined
+    const startedAt = Date.now()
+    try {
+      // 重模块按需加载：不打开子应用时，SubApp 运行时不会进入主进程首屏加载图。
+      const [{ SubappPlatform }, { SubappPublisherRegistry }, { SubappLocalSigning }, { createSubappAuthoringExtension }] = await Promise.all([
+        import("./subapps/platform.ts"),
+        import("./subapps/publisher-registry.ts"),
+        import("./subapps/local-signing.ts"),
+        import("./subapps/authoring-tool.ts"),
+      ])
+      // 生产环境默认拒绝 unsigned package；受信任 key 仅从 Host data dir 读取。
+      const publishers = new SubappPublisherRegistry(activeRuntime.info.dataDir)
+      const packageTrust = await publishers.activeTrust(app.isPackaged)
+      const localSigning = app.isPackaged ? new SubappLocalSigning(activeRuntime.info.dataDir, publishers) : undefined
+      const platform = await SubappPlatform.open({
+        dataRoot: activeRuntime.info.dataDir,
+        host: activeWindow,
+        saveWeeklyDraft: (draft, signal) => activeRuntime.saveSubappWeeklyDraft(draft, signal),
+        ...(activeRuntime.subappKnowledge === undefined ? {} : { knowledge: activeRuntime.subappKnowledge }),
+        closeSubappBrowser: installationId => browserController?.closeForInstallation(installationId),
+        preload: path.join(mainDir, "../preload/subapp.cjs"),
+        buildWorker: path.join(mainDir, "../build/subapp-build-worker.mjs"),
+        storageWorker: path.join(mainDir, "subapp-storage-worker.mjs"),
+        resourceWorker: path.join(mainDir, "subapp-resource-ledger-worker.mjs"),
+        jobWorker: path.join(mainDir, "subapp-job-scheduler-worker.mjs"),
+        packageWorker: path.join(mainDir, "subapp-package-builder-worker.mjs"),
+        aiWorker: path.join(mainDir, "subapp-ai-session-worker.mjs"),
+        eventWorker: path.join(mainDir, "subapp-event-bus-worker.mjs"),
+        modelConfig: () => activeRuntime.subappModelConfig(),
+        workspaceRoot: activeRuntime.paths.workspace,
+        model: activeRuntime.info.model,
+        defaultModel: activeRuntime.subappDefaultModel,
+        models: activeRuntime.subappModels,
+        registry: activeRuntime.registry,
+        hostVersion: activeRuntime.info.appVersion,
+        packageTrust,
+        loadPackageTrust: async () => await publishers.activeTrust(app.isPackaged),
+        prepareLocalBuild: localSigning === undefined ? undefined : async () => {
+          const signer = await localSigning.signer()
+          return { sign: hash => signer.sign(hash), trust: await publishers.activeTrust(true) }
+        },
+        rotateLocalSigning: localSigning === undefined ? undefined : async () => await localSigning.rotate(),
+      })
+      if (stopping !== undefined) {
+        await platform.close()
+        return undefined
+      }
+      subappPlatform = platform
+      // 主 Agent 只能生成 installation candidate；安装 / grant 永远保留在主窗口的用户确认流程。
+      activeRuntime.registry.install(createSubappAuthoringExtension({
+        taskBoardTemplateRoot: path.join(mainDir, "../build/templates/task-board"),
+        platform,
+        workspaceRoot: activeRuntime.paths.workspace,
+        trustedSenderId: () => mainWindow?.webContents.id ?? -1,
+        onCandidate: candidateId => {
+          // 权限审核是主窗口 DOM 弹窗；关闭其上方的原生设置覆盖层后再展示。
+          hostOverlay?.close()
+          platform.closeActiveUi()
+          mainWindow?.webContents.send("pi:subapps:install-candidate", candidateId)
+        },
+      }))
+      await platform.restore()
+      console.log("[main] SubApp 平台就绪", { elapsedMs: Date.now() - startedAt, sinceReadyMs: readyAt === 0 ? undefined : Date.now() - readyAt })
+      return platform
+    } catch (error) {
+      subappInitError = error
+      console.error("[main] SubApp 平台初始化失败（主对话继续可用）", error)
+      return undefined
+    }
   }
 
   /** 收尾：停推送 → 结算审批 → 停帧 → 关 Harness（连存储一起收）。顺序在 `DesktopRuntime.close()` 里。 */
@@ -170,6 +257,7 @@ if (!gotLock) {
       hostOverlay = undefined
       browserController?.dispose()
       browserController = undefined
+      if (subappInit !== undefined) await subappInit.catch(() => undefined)
       await subappPlatform?.close()
       subappPlatform = undefined
       await runtime?.close()
@@ -184,6 +272,7 @@ if (!gotLock) {
   app
     .whenReady()
     .then(async () => {
+      readyAt = Date.now()
       console.log("[main] 启动", {
         electron: process.versions.electron,
         node: process.versions.node,
@@ -216,56 +305,38 @@ if (!gotLock) {
         runtime,
         isTrustedSender,
         isTrustedOverlaySender: event => hostOverlay?.isSender(event) === true,
+        onPerfMark: mark => console.log("[main] perf", {
+          ...mark,
+          sinceReadyMs: readyAt === 0 ? undefined : Math.round(mark.at - readyAt),
+        }),
       })
       console.log("[main] 运行时就绪", { dataDir: runtime.info.dataDir })
 
       await createWindow(async () => {
-        const activeRuntime = runtime!
         const activeWindow = mainWindow!
         browserController = registerBrowser({ host: activeWindow, isTrustedSender, isSubappVisible: installationId => subappPlatform?.isUiVisible(installationId) === true })
-        // 生产环境默认拒绝 unsigned package；受信任 key 仅从 Host data dir 读取。
-        const publishers = new SubappPublisherRegistry(activeRuntime.info.dataDir)
-        const packageTrust = await publishers.activeTrust(app.isPackaged)
-        const localSigning = app.isPackaged ? new SubappLocalSigning(activeRuntime.info.dataDir, publishers) : undefined
-        subappPlatform = await SubappPlatform.open({
-          dataRoot: activeRuntime.info.dataDir,
-          host: activeWindow,
-          saveWeeklyDraft: (draft, signal) => activeRuntime.saveSubappWeeklyDraft(draft, signal),
-          ...(activeRuntime.subappKnowledge === undefined ? {} : { knowledge: activeRuntime.subappKnowledge }),
-          closeSubappBrowser: installationId => browserController?.closeForInstallation(installationId),
-          preload: path.join(mainDir, "../preload/subapp.cjs"),
-          buildWorker: path.join(mainDir, "../build/subapp-build-worker.mjs"),
-          workspaceRoot: activeRuntime.paths.workspace,
-          model: activeRuntime.info.model,
-          defaultModel: activeRuntime.subappDefaultModel,
-          models: activeRuntime.subappModels,
-          registry: activeRuntime.registry,
-          hostVersion: activeRuntime.info.appVersion,
-          packageTrust,
-          loadPackageTrust: async () => await publishers.activeTrust(app.isPackaged),
-          prepareLocalBuild: localSigning === undefined ? undefined : async () => {
-            const signer = await localSigning.signer()
-            return { sign: hash => signer.sign(hash), trust: await publishers.activeTrust(true) }
-          },
-          rotateLocalSigning: localSigning === undefined ? undefined : async () => await localSigning.rotate(),
+        // 先注册 SubApp IPC：handler 内部按需等待平台初始化，页面不会抢在注册前发请求。
+        unregisterSubappIpc = registerSubappInstallIpc({
+          getPlatform: ensureSubappPlatform,
+          isTrustedSender,
+          hostDocumentUrl: devServerUrl ?? rendererFileUrl(path.join(mainDir, "../renderer/index.html")),
         })
-        // 主 Agent 只能生成 installation candidate；安装 / grant 永远保留在主窗口的用户确认流程。
-        activeRuntime.registry.install(createSubappAuthoringExtension({
-          taskBoardTemplateRoot: path.join(mainDir, "../build/templates/task-board"),
-          platform: subappPlatform,
-          workspaceRoot: activeRuntime.paths.workspace,
-          trustedSenderId: () => mainWindow?.webContents.id ?? -1,
-          onCandidate: candidateId => {
-            // 权限审核是主窗口 DOM 弹窗；关闭其上方的原生设置覆盖层后再展示。
-            hostOverlay?.close()
-            subappPlatform?.closeActiveUi()
-            mainWindow?.webContents.send("pi:subapps:install-candidate", candidateId)
-          },
-        }))
-        // 先注册全部 handler，再恢复运行时；页面不会赶在 handler 注册完成前发请求。
-        unregisterSubappIpc = registerSubappInstallIpc({ platform: subappPlatform, isTrustedSender, hostDocumentUrl: devServerUrl ?? rendererFileUrl(path.join(mainDir, "../renderer/index.html")) })
-        await subappPlatform.restore()
       })
+      // 首屏加载完成后再预热 SubApp 平台；不占用首屏渲染关键路径。
+      setTimeout(() => {
+        if (stopping === undefined) void ensureSubappPlatform().catch(() => undefined)
+      }, 300)
+      // 空闲后记录一次常驻内存基线，便于比较优化前后资源占用。
+      setTimeout(() => {
+        if (stopping !== undefined) return
+        const memory = process.memoryUsage()
+        console.log("[main] perf memory", {
+          rssMB: Math.round(memory.rss / 1024 / 1024),
+          heapUsedMB: Math.round(memory.heapUsed / 1024 / 1024),
+          sinceReadyMs: readyAt === 0 ? undefined : Date.now() - readyAt,
+          subappReady: subappPlatform !== undefined,
+        })
+      }, 2500)
     })
     .catch((error: unknown) => {
       console.error("启动失败：", error)

@@ -57,9 +57,10 @@ export type {
   ToolStatus,
 } from "./domain.ts"
 
+export { RESOURCE_LIMITS } from "./limits.ts"
 export type { ChatImage, ImageMimeType } from "./images.ts"
 export { contentImages, entryImages, imageDataUrl, isImageMimeType, MAX_CHAT_IMAGES, MAX_CHAT_IMAGE_BYTES, MAX_CHAT_IMAGES_BYTES } from "./images.ts"
-export { knowledgeImagePath, knowledgeImageReference } from "./knowledge.ts"
+export { isKnowledgeHash, isKnowledgeId, KNOWLEDGE_LIMITS, knowledgeImagePath, knowledgeImageReference } from "./knowledge.ts"
 
 export type { InputSubmissionView } from "./submission.ts"
 export { failedInput, failedInputText, mergeSubmissionView, submissionFailure } from "./submission.ts"

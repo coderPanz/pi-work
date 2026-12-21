@@ -15,6 +15,7 @@ import {
 } from "@earendil-works/pi-ai"
 import { anthropicMessagesApi } from "@earendil-works/pi-ai/api/anthropic-messages.lazy"
 
+import { RESOURCE_LIMITS } from "@pi/shared-types"
 import { ConfigError } from "../errors.ts"
 
 /** provider 标识 */
@@ -69,10 +70,10 @@ export function gatewayLimitsFromEnv(env: NodeJS.ProcessEnv): Pick<GatewayConfig
   const read = (name: string, min: number): number | undefined => {
     const value = env[name]?.trim()
     if (!value) return undefined
-    if (!/^\d+$/.test(value) || !Number.isSafeInteger(Number(value)) || Number(value) < min || Number(value) > 10_000_000) throw new ConfigError(`${name} 必须是 ${min}–10000000 之间的整数。`)
+    if (!/^\d+$/.test(value) || !Number.isSafeInteger(Number(value)) || Number(value) < min || Number(value) > RESOURCE_LIMITS.model.maxContextWindow) throw new ConfigError(`${name} 必须是 ${min}–${RESOURCE_LIMITS.model.maxContextWindow} 之间的整数。`)
     return Number(value)
   }
-  const contextWindow = read("PI_MODEL_CONTEXT_WINDOW", 65_536)
+  const contextWindow = read("PI_MODEL_CONTEXT_WINDOW", RESOURCE_LIMITS.model.minContextWindow)
   const maxTokens = read("PI_MODEL_MAX_TOKENS", 1)
   return { ...(contextWindow === undefined ? {} : { contextWindow }), ...(maxTokens === undefined ? {} : { maxTokens }) }
 }
@@ -93,9 +94,9 @@ export function gatewayConfigFromEnv(env: NodeJS.ProcessEnv = process.env): Gate
 /** 建一个网关模型描述。改字段等于改成本/上限，谨慎。 */
 export function createGatewayModel(config: GatewayConfig): GatewayModel {
   const entry = config.catalog === "tokenplan" ? TOKENPLAN_MODELS.find(model => model.id === config.modelId) : undefined
-  const contextWindow = config.contextWindow ?? entry?.contextWindow ?? 128_000
-  const maxTokens = config.maxTokens ?? Math.min(entry?.maxTokens ?? 32_000, contextWindow)
-  if (!Number.isSafeInteger(contextWindow) || contextWindow < 65_536 || contextWindow > 10_000_000 || !Number.isSafeInteger(maxTokens) || maxTokens < 1 || maxTokens > contextWindow) throw new ConfigError("模型上下文窗口或输出上限无效：输出上限不能超过上下文窗口。")
+  const contextWindow = config.contextWindow ?? entry?.contextWindow ?? RESOURCE_LIMITS.model.defaultContextWindow
+  const maxTokens = config.maxTokens ?? Math.min(entry?.maxTokens ?? RESOURCE_LIMITS.model.defaultMaxTokens, contextWindow)
+  if (!Number.isSafeInteger(contextWindow) || contextWindow < RESOURCE_LIMITS.model.minContextWindow || contextWindow > RESOURCE_LIMITS.model.maxContextWindow || !Number.isSafeInteger(maxTokens) || maxTokens < 1 || maxTokens > contextWindow) throw new ConfigError("模型上下文窗口或输出上限无效：输出上限不能超过上下文窗口。")
   return {
     id: config.modelId,
     name: entry?.name ?? (config.modelId === "deepseek-v4.1-flash" ? "DeepSeek V4.1 Flash" : config.modelId),
@@ -114,6 +115,26 @@ export function createGatewayModel(config: GatewayConfig): GatewayModel {
       thinkingLevelMap: { minimal: null, low: null, medium: "medium", high: null, xhigh: null, max: null },
     } : {}),
   }
+}
+
+export type GatewayRuntimeConfig = GatewayConfig & { readonly apiKey?: string }
+
+/** 供独立 utilityProcess 重建与主进程一致的网关模型目录；apiKey 只在内存中使用。 */
+export function createRuntimeModels(config: GatewayRuntimeConfig | undefined): MutableModels {
+  const models = createModels()
+  if (config === undefined) return models
+  const auth = config.apiKey === undefined
+    ? envApiKeyAuth("Gateway API key", ["ANTHROPIC_API_KEY"])
+    : { name: "Gateway API key", resolve: async () => ({ auth: { apiKey: config.apiKey! }, source: "应用配置" }) }
+  models.setProvider(createProvider({
+    id: PROVIDER_ID,
+    name: "Coding Gateway",
+    baseUrl: config.baseUrl,
+    auth: { apiKey: auth },
+    models: createGatewayModels(config),
+    api: anthropicMessagesApi(),
+  }))
+  return models
 }
 
 export function createGatewayModels(config: GatewayConfig): GatewayModel[] {

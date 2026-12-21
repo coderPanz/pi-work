@@ -15,6 +15,7 @@ import { defineTool } from "@earendil-works/pi-durable"
 import type { ExecutionEnv } from "@earendil-works/pi-durable/env"
 import type { Context } from "@earendil-works/chord"
 import { Type } from "typebox"
+import { RESOURCE_LIMITS } from "@pi/shared-types"
 
 import type { PathGuard } from "../guard.ts"
 import { toolError } from "../results.ts"
@@ -26,16 +27,16 @@ const SKIP_DIRS: ReadonlySet<string> = new Set([
 ])
 
 /** 单次遍历的文件上限：monorepo 也能覆盖大半，同时给内存与时间兜底。 */
-const MAX_FILES = 20_000
+const MAX_FILES = RESOURCE_LIMITS.tool.grepMaxFiles
 /** 遍历的最长时间：到点就带着 truncated 返回，不把主进程拖住。 */
-const MAX_SCAN_MS = 5_000
-const MAX_FILE_BYTES = 512 * 1024
-const MAX_RESULTS = 200
-const MAX_DEPTH = 12
-const PREVIEW_CHARS = 200
-const MAX_IGNORE_RULES = 500
+const MAX_SCAN_MS = RESOURCE_LIMITS.tool.grepMaxScanMs
+const MAX_FILE_BYTES = RESOURCE_LIMITS.tool.grepMaxFileBytes
+const MAX_RESULTS = RESOURCE_LIMITS.tool.grepMaxResults
+const MAX_DEPTH = RESOURCE_LIMITS.tool.grepMaxDepth
+const PREVIEW_CHARS = RESOURCE_LIMITS.tool.grepPreviewChars
+const MAX_IGNORE_RULES = RESOURCE_LIMITS.tool.grepMaxIgnoreRules
 /** 同时读多少个文件：读是 I/O，串行等待占了大头；并发太多又会把文件句柄与内存打满。 */
-const READ_CONCURRENCY = 16
+const READ_CONCURRENCY = RESOURCE_LIMITS.tool.grepReadConcurrency
 
 type FileEntry = { readonly absolute: string; readonly relative: string; readonly size: number }
 

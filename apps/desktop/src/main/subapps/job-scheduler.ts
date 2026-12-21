@@ -3,11 +3,12 @@ import { appendFile, mkdir, opendir, readFile, rename, rm, writeFile } from "nod
 import path from "node:path"
 import { isDeepStrictEqual } from "node:util"
 
+import { RESOURCE_LIMITS } from "@pi/shared-types"
 import type { SubappJob, SubappJobTrigger, SubappServiceResult } from "@pi/shared-types"
 
 const installationIdPattern = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/
 const jobIdPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
-const maxInputBytes = 64 * 1024
+const maxInputBytes = RESOURCE_LIMITS.subapp.jobInputBytes
 const maxWakeDelayMs = 60_000
 const minRecurrenceMs = 60_000
 const maxRecurrenceMs = 30 * 24 * 60 * 60 * 1_000
@@ -53,12 +54,12 @@ export class SubappJobScheduler {
     this.#root = path.join(path.resolve(input.dataRoot), "subapps", "jobs")
     this.#auditFile = path.join(path.resolve(input.dataRoot), "subapps", "audit", "jobs.jsonl")
     this.#executor = input.executor
-    this.#concurrency = input.concurrency ?? 2
-    this.#perInstallationConcurrency = input.perInstallationConcurrency ?? 1
-    this.#maxQueuedPerInstallation = input.maxQueuedPerInstallation ?? 32
-    this.#maxStoredSubappJobsPerInstallation = input.maxStoredSubappJobsPerInstallation ?? 1_000
-    this.#maxRuntimeMs = input.maxRuntimeMs ?? 5 * 60_000
-    this.#maxAttempts = input.maxAttempts ?? 2
+    this.#concurrency = input.concurrency ?? RESOURCE_LIMITS.subapp.jobConcurrency
+    this.#perInstallationConcurrency = input.perInstallationConcurrency ?? RESOURCE_LIMITS.subapp.jobPerInstallationConcurrency
+    this.#maxQueuedPerInstallation = input.maxQueuedPerInstallation ?? RESOURCE_LIMITS.subapp.jobMaxQueued
+    this.#maxStoredSubappJobsPerInstallation = input.maxStoredSubappJobsPerInstallation ?? RESOURCE_LIMITS.subapp.jobMaxStored
+    this.#maxRuntimeMs = input.maxRuntimeMs ?? RESOURCE_LIMITS.subapp.jobMaxRuntimeMs
+    this.#maxAttempts = input.maxAttempts ?? RESOURCE_LIMITS.subapp.jobMaxAttempts
     this.#onEvent = input.onEvent
     this.#onOccurrenceFinished = input.onOccurrenceFinished
     this.#canExecute = input.canExecute
@@ -148,6 +149,13 @@ export class SubappJobScheduler {
     return jobs
   }
 
+  /** 供远程调度/审批方读取全部任务快照；调用方自行过滤。 */
+  async allJobs(): Promise<readonly SubappJob[]> {
+    const jobs: SubappJob[] = []
+    for await (const job of this.#jobs()) jobs.push(job)
+    return jobs
+  }
+
   /** 仅删除本实例由应用提交的终态记录；与状态更新共享同一个串行队列。 */
   async deleteCompleted(input: { jobId: string; installationId: string; allowHost?: boolean }): Promise<void> {
     if (!installationIdPattern.test(input.installationId)) throw new Error("Subapp Job installationId 无效。")
@@ -204,6 +212,18 @@ export class SubappJobScheduler {
     await this.#cancelJobs(job => job.eventDelivery !== undefined && matches(job.eventDelivery))
   }
 
+  /** 事件总线使用的可序列化匹配条件。 */
+  async cancelEventJobsBy(match: { installationIds?: readonly string[]; grantIds?: readonly string[] }): Promise<void> {
+    const installations = new Set(match.installationIds ?? [])
+    const grants = new Set(match.grantIds ?? [])
+    await this.#cancelJobs(job => job.eventDelivery !== undefined && (
+      installations.has(job.eventDelivery.source.publisher.installationId) ||
+      installations.has(job.eventDelivery.subscriber.installationId) ||
+      grants.has(job.eventDelivery.publishGrantId) ||
+      grants.has(job.eventDelivery.subscribeGrantId)
+    ))
+  }
+
   async #cancelJobs(matches: (job: SubappJob) => boolean): Promise<void> {
     const affected: string[] = []
     for await (const job of this.#jobs())
@@ -232,22 +252,24 @@ export class SubappJobScheduler {
     await Promise.all(running.map(async jobId => await this.cancel(jobId)))
   }
 
-  pauseInstallation(installationId: string): void {
+  async pauseInstallation(installationId: string): Promise<void> {
     if (!installationIdPattern.test(installationId)) throw new Error("Subapp Job installationId 无效。")
     this.#suspendedInstallations.add(installationId)
   }
 
-  resumeInstallation(installationId: string): void {
+  async resumeInstallation(installationId: string): Promise<void> {
     this.#suspendedInstallations.delete(installationId)
   }
 
   /** 正常关闭时保存未完成的任务，供下一次启动恢复。 */
-  beginShutdown(): void {
+  async beginShutdown(): Promise<void> {
     this.#shuttingDown = true
     if (this.#wakeTimer !== undefined) clearTimeout(this.#wakeTimer)
     this.#wakeTimer = undefined
   }
   async waitForRunning(): Promise<void> { await Promise.allSettled([...this.#runningTasks.values()]) }
+  /** 供远程调度器在平台退出时收尾并释放 worker。 */
+  async terminate(): Promise<void> { this.beginShutdown(); await this.waitForRunning() }
 
   /** 重启恢复：原来 running 的任务收敛为 queued；Host 决定何时 drain。 */
   async recover(): Promise<void> {
@@ -424,6 +446,14 @@ export class SubappJobScheduler {
     return path.join(this.#root, `${jobId}.json`)
   }
 }
+
+
+/** 本地调度器与远程（utilityProcess）调度器共享的公开接口。 */
+export type SubappJobSchedulerApi = Pick<SubappJobScheduler,
+  "enqueue" | "get" | "list" | "allJobs" | "deleteCompleted" | "reportProgress" | "cancel" |
+  "cancelRpcJobs" | "cancelEventJobs" | "cancelEventJobsBy" | "removeInstallation" | "suspendInstallation" |
+  "pauseInstallation" | "resumeInstallation" | "beginShutdown" | "waitForRunning" |
+  "recover" | "drain" | "terminate">
 
 const isMissing = (error: unknown): boolean => (error as NodeJS.ErrnoException | undefined)?.code === "ENOENT"
 const isActive = (job: SubappJob): boolean => job.state === "queued" || job.state === "running"

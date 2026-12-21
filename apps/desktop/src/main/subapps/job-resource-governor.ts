@@ -1,11 +1,11 @@
-import { SubappResourceLedger } from "./resource-ledger.ts"
+import { RESOURCE_LIMITS } from "@pi/shared-types"
 import type { SubappJob } from "@pi/shared-types"
 
-export type SubappJobResource = "aiTokens" | "networkBytes" | "blobBytes"
+import { SubappResourceQuotaError } from "./resource-errors.ts"
+import { createSubappResourceLedger, type AsyncResourceLedger } from "./resource-ledger-service.ts"
+export { SubappResourceQuotaError } from "./resource-errors.ts"
 
-export class SubappResourceQuotaError extends Error {
-  readonly code = "resource_quota_exceeded"
-}
+export type SubappJobResource = "aiTokens" | "networkBytes" | "blobBytes"
 
 /** 持久账本按 UTC 日累计 installation 用量，并按 Job 周期累计任务用量。 */
 export class SubappJobResourceGovernor {
@@ -17,18 +17,18 @@ export class SubappJobResourceGovernor {
   readonly #releasePending = new Map<string, { jobId: string; occurrenceId: string }>()
   readonly #completed = new Map<string, { installationId: string; values: Map<SubappJobResource, number> }>()
   readonly #limits: Record<SubappJobResource, { installation: number; job: number }>
-  readonly #ledger?: SubappResourceLedger
+  readonly #ledger?: AsyncResourceLedger
 
-  constructor(limits: Partial<Record<SubappJobResource, Partial<{ installation: number; job: number }>>> = {}, options: { dataRoot?: string } = {}) {
+  constructor(limits: Partial<Record<SubappJobResource, Partial<{ installation: number; job: number }>>> = {}, options: { dataRoot?: string; ledger?: AsyncResourceLedger } = {}) {
     this.#limits = {
-      aiTokens: { installation: limits.aiTokens?.installation ?? 200_000, job: limits.aiTokens?.job ?? 40_000 },
-      networkBytes: { installation: limits.networkBytes?.installation ?? 20 * 1024 * 1024, job: limits.networkBytes?.job ?? 2 * 1024 * 1024 },
-      blobBytes: { installation: limits.blobBytes?.installation ?? 50 * 1024 * 1024, job: limits.blobBytes?.job ?? 5 * 1024 * 1024 },
+      aiTokens: { installation: limits.aiTokens?.installation ?? RESOURCE_LIMITS.subapp.dailyAiTokens, job: limits.aiTokens?.job ?? RESOURCE_LIMITS.subapp.jobAiTokens },
+      networkBytes: { installation: limits.networkBytes?.installation ?? RESOURCE_LIMITS.subapp.dailyNetworkBytes, job: limits.networkBytes?.job ?? RESOURCE_LIMITS.subapp.jobNetworkBytes },
+      blobBytes: { installation: limits.blobBytes?.installation ?? RESOURCE_LIMITS.subapp.dailyBlobBytes, job: limits.blobBytes?.job ?? RESOURCE_LIMITS.subapp.jobBlobBytes },
     }
-    if (options.dataRoot !== undefined) this.#ledger = new SubappResourceLedger(options.dataRoot)
+    this.#ledger = options.ledger ?? (options.dataRoot === undefined ? undefined : createSubappResourceLedger({ dataRoot: options.dataRoot }))
   }
 
-  charge(input: { installationId: string; jobId?: string; occurrenceId?: string; resource: SubappJobResource; amount: number; consumed?: boolean }): void {
+  async charge(input: { installationId: string; jobId?: string; occurrenceId?: string; resource: SubappJobResource; amount: number; consumed?: boolean }): Promise<void> {
     if (!Number.isSafeInteger(input.amount) || input.amount < 0) throw new Error("Subapp Job 资源用量无效。")
     const limit = this.#limits[input.resource]
     const exceeded = (current: number): boolean => input.amount === 0 ? current >= limit.installation : current + input.amount > limit.installation
@@ -37,12 +37,13 @@ export class SubappJobResourceGovernor {
       if (!input.consumed && exceeded(installation)) throw new SubappResourceQuotaError(`Subapp installation ${input.resource} 配额不足。`)
       if (!input.consumed && jobExceeded(job)) throw new SubappResourceQuotaError(`Subapp Job ${input.resource} 配额不足。`)
     }
-    const current = this.#ledger === undefined
-      ? { installation: this.#usage(this.#installation, input.installationId, input.resource), job: input.jobId === undefined ? 0 : this.#usage(this.#job, input.jobId, input.resource) }
-      : this.#ledger.charge(input, check)
+    let current: { installation: number; job: number }
     if (this.#ledger === undefined) {
+      current = { installation: this.#usage(this.#installation, input.installationId, input.resource), job: input.jobId === undefined ? 0 : this.#usage(this.#job, input.jobId, input.resource) }
       check(current.installation, current.job)
       this.#set(this.#installation, input.installationId, input.resource, current.installation + input.amount)
+    } else {
+      current = await this.#ledger.charge(input, limit)
     }
     if (input.jobId !== undefined) {
       this.#set(this.#job, input.jobId, input.resource, current.job + input.amount)
@@ -53,16 +54,16 @@ export class SubappJobResourceGovernor {
     if (jobExceeded(current.job)) throw new SubappResourceQuotaError(`Subapp Job ${input.resource} 配额不足。`)
   }
 
-  installationUsage(installationId: string): Readonly<Record<SubappJobResource, number>> {
-    if (this.#ledger !== undefined) return this.#ledger.usage(installationId)
+  async installationUsage(installationId: string): Promise<Readonly<Record<SubappJobResource, number>>> {
+    if (this.#ledger !== undefined) return await this.#ledger.usage(installationId)
     const values = this.#installation.get(installationId)
     return { aiTokens: values?.get("aiTokens") ?? 0, networkBytes: values?.get("networkBytes") ?? 0, blobBytes: values?.get("blobBytes") ?? 0 }
   }
 
-  usage(jobId: string): Readonly<Record<SubappJobResource, number>> {
+  async usage(jobId: string): Promise<Readonly<Record<SubappJobResource, number>>> {
     const occurrence = this.#jobOccurrences.get(jobId)
     if (this.#ledger !== undefined && occurrence !== undefined) {
-      const row = this.#ledger.jobUsage(jobId, occurrence)
+      const row = await this.#ledger.jobUsage(jobId, occurrence)
       if (row !== undefined) return { aiTokens: row.aiTokens, networkBytes: row.networkBytes, blobBytes: row.blobBytes }
     }
     const values = this.#job.get(jobId) ?? this.#completed.get(jobId)?.values
@@ -74,7 +75,7 @@ export class SubappJobResourceGovernor {
     if (this.#ledger === undefined) return
     let after: { jobId: string; occurrenceId: string } | undefined
     for (;;) {
-      const rows = this.#ledger.jobKeys(after)
+      const rows = await this.#ledger.jobKeys(after)
       if (rows.length === 0) return
       for (const row of rows) {
         const job = await getJob(row.jobId)
@@ -84,7 +85,7 @@ export class SubappJobResourceGovernor {
           const current = job.recurrence === undefined ? job.jobId : `${job.jobId}:${job.scheduledAt}`
           if (row.occurrenceId === current) continue
         }
-        this.#ledger.releaseJob(row.jobId, row.occurrenceId)
+        await this.#ledger.releaseJob(row.jobId, row.occurrenceId)
       }
       after = rows[rows.length - 1]
     }
@@ -99,21 +100,24 @@ export class SubappJobResourceGovernor {
       if (remaining > 0) { this.#jobRequests.set(key, remaining); return }
       this.#jobRequests.delete(key)
       const pending = this.#releasePending.get(key)
-      if (pending !== undefined) { this.#releasePending.delete(key); this.#releaseJob(pending.jobId, pending.occurrenceId) }
+      if (pending !== undefined) {
+        this.#releasePending.delete(key)
+        void this.#releaseJob(pending.jobId, pending.occurrenceId).catch(error => console.error("[subapp] 释放资源账本失败", error))
+      }
     }
   }
 
-  releaseJob(jobId: string, occurrenceId: string = jobId): void {
+  async releaseJob(jobId: string, occurrenceId: string = jobId): Promise<void> {
     const key = JSON.stringify([jobId, occurrenceId])
     if ((this.#jobRequests.get(key) ?? 0) > 0) { this.#releasePending.set(key, { jobId, occurrenceId }); return }
-    this.#releaseJob(jobId, occurrenceId)
+    await this.#releaseJob(jobId, occurrenceId)
   }
 
-  #releaseJob(jobId: string, occurrenceId: string): void {
-    const row = this.#ledger?.jobUsage(jobId, occurrenceId)
+  async #releaseJob(jobId: string, occurrenceId: string): Promise<void> {
+    const row = this.#ledger === undefined ? undefined : await this.#ledger.jobUsage(jobId, occurrenceId)
     const currentOccurrence = this.#jobOccurrences.get(jobId)
-    const usage = row === undefined ? this.usage(jobId) : { aiTokens: row.aiTokens, networkBytes: row.networkBytes, blobBytes: row.blobBytes }
-    this.#ledger?.releaseJob(jobId, occurrenceId)
+    const usage = row === undefined ? await this.usage(jobId) : { aiTokens: row.aiTokens, networkBytes: row.networkBytes, blobBytes: row.blobBytes }
+    await this.#ledger?.releaseJob(jobId, occurrenceId)
     const values = this.#job.get(jobId)
     const installationId = row?.installationId ?? (currentOccurrence === occurrenceId ? this.#jobInstallation.get(jobId) : undefined)
     if (currentOccurrence === occurrenceId) {
@@ -127,14 +131,14 @@ export class SubappJobResourceGovernor {
     while (this.#completed.size > 256) this.#completed.delete(this.#completed.keys().next().value!)
   }
 
-  removeInstallation(installationId: string): void {
-    this.#ledger?.removeInstallation(installationId)
+  async removeInstallation(installationId: string): Promise<void> {
+    await this.#ledger?.removeInstallation(installationId)
     this.#installation.delete(installationId)
     for (const [jobId, owner] of this.#jobInstallation) if (owner === installationId) { this.#jobInstallation.delete(jobId); this.#jobOccurrences.delete(jobId); this.#job.delete(jobId) }
     for (const [jobId, record] of this.#completed) if (record.installationId === installationId) this.#completed.delete(jobId)
   }
 
-  close(): void { this.#ledger?.close() }
+  async close(): Promise<void> { await this.#ledger?.close() }
 
   #usage(source: Map<string, Map<SubappJobResource, number>>, key: string, resource: SubappJobResource): number { return source.get(key)?.get(resource) ?? 0 }
   #set(source: Map<string, Map<SubappJobResource, number>>, key: string, resource: SubappJobResource, value: number): void { const values = source.get(key) ?? new Map<SubappJobResource, number>(); values.set(resource, value); source.set(key, values) }

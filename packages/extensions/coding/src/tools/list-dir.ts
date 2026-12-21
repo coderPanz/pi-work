@@ -5,6 +5,7 @@ import { defineTool } from "@earendil-works/pi-durable"
 import type { ExecutionEnv } from "@earendil-works/pi-durable/env"
 import type { Context } from "@earendil-works/chord"
 import { Type } from "typebox"
+import { RESOURCE_LIMITS } from "@pi/shared-types"
 
 import type { PathGuard } from "../guard.ts"
 import { toolError } from "../results.ts"
@@ -13,7 +14,7 @@ import { toolError } from "../results.ts"
 const IGNORED_NAMES: ReadonlySet<string> = new Set(["node_modules", ".git"])
 
 // 一次性列出的最大行
-const MAX_ENTRIES = 400
+const MAX_ENTRIES = RESOURCE_LIMITS.tool.listDirMaxEntries
 
 // 生成 json-schema
 const listDirSchema = Type.Object({
@@ -21,7 +22,7 @@ const listDirSchema = Type.Object({
     Type.String({ description: "要列的目录，相对工作区根；缺省为工作区根。" }),
   ),
   depth: Type.Optional(
-    Type.Integer({ minimum: 1, maximum: 3, description: "往下展开几层目录，默认 1。" }),
+    Type.Integer({ minimum: 1, maximum: RESOURCE_LIMITS.tool.listDirMaxDepth, description: "往下展开几层目录，默认 1。" }),
   ),
 })
 

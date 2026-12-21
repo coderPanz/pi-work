@@ -2,6 +2,7 @@ import { createHash, randomUUID } from "node:crypto"
 import { cp, lstat, mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises"
 import path from "node:path"
 
+import { RESOURCE_LIMITS } from "@pi/shared-types"
 import type { SubappInstallCandidate, SubappPackageManifest, SubappPackageSignature } from "@pi/shared-types"
 
 import { validateSubappExtensionManifest } from "./extension-manifest.ts"
@@ -15,7 +16,7 @@ import { resolveSharedCapabilities } from "../../capabilities/registry.ts"
 
 const idPattern = /^[a-z][a-z0-9-]{0,63}$/
 const versionPattern = /^[0-9]+\.[0-9]+\.[0-9]+(?:-[a-z0-9.-]+)?$/
-const maxPackageBytes = 20 * 1024 * 1024
+const maxPackageBytes = RESOURCE_LIMITS.subapp.packageBytes
 const secureOriginPattern = /^https:\/\/[a-z0-9.-]+(?::[0-9]{1,5})?$/
 const localTestOriginPattern = /^http:\/\/(?:127\.0\.0\.1|localhost):[0-9]{1,5}$/
 const metadataFiles = new Set(["manifest.json", ".package-hash", ".package-hash-version", ".package-signature.json"])
@@ -44,13 +45,13 @@ export class SubappPackageStore {
     this.#trust = options.trust ?? new SubappPackageTrustStore()
   }
 
-  async publish(manifest: SubappPackageManifest, sourceDirectory: string, signatureOrSigner?: SubappPackageSignature | ((packageHash: string) => SubappPackageSignature)): Promise<{ packageHash: string; directory: string; trust: SubappInstallCandidate["trust"] }> {
+  async publish(manifest: SubappPackageManifest, sourceDirectory: string, signatureOrSigner?: SubappPackageSignature | ((packageHash: string) => SubappPackageSignature | Promise<SubappPackageSignature>)): Promise<{ packageHash: string; directory: string; trust: SubappInstallCandidate["trust"] }> {
     validateManifest(manifest)
     const source = path.resolve(sourceDirectory)
     await assertSubappBundle(source)
     for (const name of await readdir(source)) if (metadataFiles.has(name)) throw new SubappPackageError("package bundle 包含保留的元数据文件。")
     const packageHash = await hashSubappPackage(manifest, source)
-    const signature = typeof signatureOrSigner === "function" ? signatureOrSigner(packageHash) : signatureOrSigner
+    const signature = typeof signatureOrSigner === "function" ? await signatureOrSigner(packageHash) : signatureOrSigner
     const status = this.#trust.verify(packageHash, signature)
     const directory = path.join(this.#root, manifest.packageId, "versions", manifest.packageVersion)
     const existing = await readExistingHash(directory)

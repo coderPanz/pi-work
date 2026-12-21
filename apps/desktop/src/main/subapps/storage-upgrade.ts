@@ -5,6 +5,7 @@ import { appendFile, cp, lstat, mkdir, readFile, readdir, rename, rm, writeFile 
 import path from "node:path"
 import { DatabaseSync } from "node:sqlite"
 
+import { RESOURCE_LIMITS } from "@pi/shared-types"
 import type { SubappRecordModel, SubappStorageMigration } from "@pi/shared-types"
 
 import { isServiceJson } from "./service-schema.ts"
@@ -220,7 +221,7 @@ const applySteps = (db: DatabaseSync, steps: readonly SubappStorageMigration[], 
           seen.add(id)
           if (!previousBlobBytes.has(row.scope)) previousBlobBytes.set(row.scope, Number((blobBytes.get(row.scope) as { used: number | bigint }).used))
           const originalBytes = Number(blob.bytes)
-          const maxBytes = operation.type === "spliceBlobBytes" ? 10 * 1024 * 1024 : 64 * 1024
+          const maxBytes = operation.type === "spliceBlobBytes" ? RESOURCE_LIMITS.storage.blobBytesPerScope : RESOURCE_LIMITS.storage.jsonBlobBytes
           if (!Number.isSafeInteger(originalBytes) || originalBytes < 1 || originalBytes > maxBytes) throw new Error("Blob 迁移文件大小无效或超过上限。")
           processedBlobBytes += originalBytes
           if (processedBlobBytes > 16 * 1024 * 1024) throw new Error("Blob 迁移内容超过 16 MiB 上限。")
@@ -278,15 +279,15 @@ const applySteps = (db: DatabaseSync, steps: readonly SubappStorageMigration[], 
         update.run(JSON.stringify(record), row.scope, operation.collection, row.key)
       }
     }
-    const oversized = db.prepare("SELECT 1 FROM records GROUP BY scope HAVING SUM(length(CAST(value AS BLOB))) > ? LIMIT 1").get(10 * 1024 * 1024)
+    const oversized = db.prepare("SELECT 1 FROM records GROUP BY scope HAVING SUM(length(CAST(value AS BLOB))) > ? LIMIT 1").get(RESOURCE_LIMITS.storage.recordBytesPerScope)
     if (oversized !== undefined) throw new Error("迁移后的记录超出 scope 配额。")
     for (const [namespace, previous] of previousKvBytes) {
       const next = Number((kvBytes.get(namespace) as { used: number | bigint }).used)
-      if (next > 256 * 1024 && next > previous) throw new Error("迁移后的 KV 数据超出 scope 配额。")
+      if (next > RESOURCE_LIMITS.storage.kvBytesPerScope && next > previous) throw new Error("迁移后的 KV 数据超出 scope 配额。")
     }
     for (const [namespace, previous] of previousBlobBytes) {
       const next = Number((blobBytes.get(namespace) as { used: number | bigint }).used)
-      if (next > 10 * 1024 * 1024 && next > previous) throw new Error("迁移后的 Blob 数据超出 scope 配额。")
+      if (next > RESOURCE_LIMITS.storage.blobBytesPerScope && next > previous) throw new Error("迁移后的 Blob 数据超出 scope 配额。")
     }
     db.exec("COMMIT")
   } catch (error) { db.exec("ROLLBACK"); throw error }
