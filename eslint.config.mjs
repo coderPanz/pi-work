@@ -6,7 +6,7 @@ import tseslint from "typescript-eslint"
 
 export default tseslint.config(
   {
-    ignores: ["**/dist/**", "**/node_modules/**", "docs/**", "**/electron-builder.yml"],
+    ignores: ["**/dist/**", "**/node_modules/**", "docs/**", "**/electron-builder.yml", "subapps/workpi-hub/ui/src/vendor/**"],
   },
   js.configs.recommended,
   ...tseslint.configs.recommended,

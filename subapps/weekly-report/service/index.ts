@@ -1,4 +1,4 @@
-import type { SubappRecordCondition, SubappRecordMutation, SubappConditionalBatchResult, SubappEventTransactionResult, SubappWeeklyDraftSections } from "../../../packages/shared-types/src/subapps.ts"
+import type { SubappRecordCondition, SubappRecordMutation, SubappConditionalBatchResult, SubappEventTransactionResult, SubappWeeklyDraft, SubappWeeklyDraftSections } from "../../../packages/shared-types/src/subapps.ts"
 
 declare const piSubapp: {
   supports(feature: string): boolean
@@ -12,7 +12,10 @@ declare const piSubapp: {
   } }
 }
 
-type Draft = { draftId: string; weekStart: string; sections: SubappWeeklyDraftSections }
+type WeeklyReportSections = Pick<Extract<SubappWeeklyDraft, { work: string }>, "work" | "results" | "next" | "risks">
+type StoredSections = WeeklyReportSections | SubappWeeklyDraftSections
+type Draft = { draftId: string; weekStart: string; sections: WeeklyReportSections }
+type StoredDraft = Omit<Draft, "sections"> & { sections: StoredSections }
 type Receipt = Omit<Draft, "sections">
 const collection = "managed_drafts"
 const draftKey = (draftId: string): string => `draft:${draftId}`
@@ -31,7 +34,22 @@ async function readDraft({ weekStart }: { weekStart: string }): Promise<{ item?:
   const { draftId } = current.value as Receipt
   const draft = await piSubapp.storage.records.get(collection, draftKey(draftId))
   if (draft == null) throw new Error("托管草稿版本不存在。")
-  return { item: draft.value as Draft }
+  const stored = draft.value as StoredDraft
+  return { item: { draftId: stored.draftId, weekStart: stored.weekStart, sections: normalizeSections(stored.sections) } }
+}
+
+function normalizeSections(sections: StoredSections): WeeklyReportSections {
+  if ("work" in sections) return { work: sections.work, results: sections.results, next: sections.next, risks: sections.risks }
+  const supplemental = [
+    ["用户心声", sections.userThinking],
+    ["心得", sections.experience],
+    ["反思", sections.reflection],
+  ] as const
+  const work = [
+    sections.completed,
+    ...supplemental.flatMap(([title, text]) => text.trim() ? [`### ${title}\n\n${text}`] : []),
+  ].filter(text => text.trim()).join("\n\n")
+  return { work, results: "", next: sections.plan, risks: sections.notes }
 }
 
 piSubapp.service.handle("read_managed_draft", readDraft)
@@ -53,9 +71,10 @@ const saveDraft = async ({ draftId, weekStart, sections }: Draft) => {
     : await piSubapp.storage.records.conditionalBatch(conditions, actions)
   if (result.ok) return { ...receipt, status: "saved" }
 
-  const existing = (await piSubapp.storage.records.get(collection, key))?.value as Draft | undefined
+  const existing = (await piSubapp.storage.records.get(collection, key))?.value as StoredDraft | undefined
+  const existingSections = existing === undefined ? undefined : normalizeSections(existing.sections)
   const sameDraft = existing?.weekStart === weekStart &&
-    Object.entries(sections).every(([section, text]) => existing.sections?.[section as keyof SubappWeeklyDraftSections] === text)
+    existingSections !== undefined && Object.entries(sections).every(([section, text]) => existingSections[section as keyof WeeklyReportSections] === text)
   return { ...receipt, status: sameDraft ? "saved" : "conflict" }
 }
 

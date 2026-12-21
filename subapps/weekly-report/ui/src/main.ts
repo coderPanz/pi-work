@@ -1,7 +1,7 @@
 import type { EditorDocument, RichTextEditor } from "@workpi/capability-editor/v1"
-import type { SubappWeeklyDraft, SubappWeeklyDraftResult, SubappWeeklyDraftSections } from "../../../../packages/shared-types/src/subapps.ts"
+import type { SubappWeeklyDraft, SubappWeeklyDraftResult } from "../../../../packages/shared-types/src/subapps.ts"
 import { mountAttachments } from "./attachments.ts"
-import { keepDraft, reportPeriod, restoreDraft, sections, type SectionId } from "./draft.ts"
+import { keepDraft, reportPeriod, restoreDraft, sections, type SectionId, type WeeklyReportSections } from "./draft.ts"
 import { mountSection } from "./editor-section.ts"
 import { mountToolbar } from "./editor-toolbar.ts"
 import { icon, type Icon } from "./icons.ts"
@@ -145,7 +145,7 @@ async function readManagedDraft(): Promise<void> {
   managedSections.replaceChildren()
   try {
     const { item } = await piSubapp.service.call("read_managed_draft", { weekStart: period.key }, { signal: controller.signal }) as {
-      item?: { sections: SubappWeeklyDraftSections }
+      item?: { sections: WeeklyReportSections }
     }
     if (controller.signal.aborted) return
     managedStatus.textContent = item === undefined ? "本周暂无托管草稿。" : ""
@@ -240,13 +240,11 @@ save.addEventListener("click", async () => {
   const sentRevision = revision
   let result: SubappWeeklyDraftResult
   try {
-    const contents: SubappWeeklyDraftSections = { completed: "", plan: "", userThinking: "", experience: "", reflection: "", notes: "" }
+    const contents: WeeklyReportSections = { work: "", results: "", next: "", risks: "" }
     for (const { id, editor } of editors) contents[id] = editor.getMarkdown()
-    const draft: SubappWeeklyDraft = {
-      weekStart: period.key,
-      sections: contents,
-      attachments: attachments.items(),
-    }
+    const attachmentLinks = attachments.items().map(({ name, url }) => `- ${name}: ${url}`).join("\n")
+    if (attachmentLinks) contents.results = [contents.results, `相关链接：\n${attachmentLinks}`].filter(Boolean).join("\n\n")
+    const draft: SubappWeeklyDraft = { weekStart: period.key, ...contents }
     result = await piSubapp.yach.saveWeeklyDraft(draft)
   } catch { result = { ok: false, message: "保存草稿失败，请检查应用授权和草稿大小后重试。" } }
   saving = false

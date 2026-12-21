@@ -2,9 +2,9 @@
   "formatVersion": 5,
   "apiVersion": 1,
   "packageId": "weekly-report",
-  "packageVersion": "1.3.0",
+  "packageVersion": "1.4.0",
   "name": "研发周报",
-  "description": "编写个人研发周报、查看本机托管草稿，并将编辑稿保存到知音楼当周的 OKR 周报草稿。",
+  "description": "编写个人研发周报、查看本机托管草稿，并将编辑稿保存到知音楼当周的普通周报草稿。",
   "ui": {
     "entry": "ui/index.html"
   },
@@ -52,38 +52,28 @@
                 "sections": {
                   "type": "object",
                   "properties": {
-                    "completed": {
+                    "work": {
                       "type": "string",
                       "maxLength": 2048
                     },
-                    "plan": {
+                    "results": {
                       "type": "string",
                       "maxLength": 2048
                     },
-                    "userThinking": {
+                    "next": {
                       "type": "string",
                       "maxLength": 2048
                     },
-                    "experience": {
-                      "type": "string",
-                      "maxLength": 2048
-                    },
-                    "reflection": {
-                      "type": "string",
-                      "maxLength": 2048
-                    },
-                    "notes": {
+                    "risks": {
                       "type": "string",
                       "maxLength": 2048
                     }
                   },
                   "required": [
-                    "completed",
-                    "plan",
-                    "userThinking",
-                    "experience",
-                    "reflection",
-                    "notes"
+                    "work",
+                    "results",
+                    "next",
+                    "risks"
                   ],
                   "additionalProperties": false
                 }
@@ -129,38 +119,28 @@
             "sections": {
               "type": "object",
               "properties": {
-                "completed": {
+                "work": {
                   "type": "string",
                   "maxLength": 2048
                 },
-                "plan": {
+                "results": {
                   "type": "string",
                   "maxLength": 2048
                 },
-                "userThinking": {
+                "next": {
                   "type": "string",
                   "maxLength": 2048
                 },
-                "experience": {
-                  "type": "string",
-                  "maxLength": 2048
-                },
-                "reflection": {
-                  "type": "string",
-                  "maxLength": 2048
-                },
-                "notes": {
+                "risks": {
                   "type": "string",
                   "maxLength": 2048
                 }
               },
               "required": [
-                "completed",
-                "plan",
-                "userThinking",
-                "experience",
-                "reflection",
-                "notes"
+                "work",
+                "results",
+                "next",
+                "risks"
               ],
               "additionalProperties": false
             }
@@ -213,7 +193,7 @@
     {
       "name": "yach.weeklyDraft.save",
       "required": true,
-      "reason": "按保存按钮时，以个人身份保存当周的知音楼 OKR 周报草稿。"
+      "reason": "按保存按钮时，以个人身份保存当周的知音楼普通周报草稿。"
     },
     {
       "name": "storage.records",
@@ -279,38 +259,28 @@
                     "sections": {
                       "type": "object",
                       "properties": {
-                        "completed": {
+                        "work": {
                           "type": "string",
                           "maxLength": 2048
                         },
-                        "plan": {
+                        "results": {
                           "type": "string",
                           "maxLength": 2048
                         },
-                        "userThinking": {
+                        "next": {
                           "type": "string",
                           "maxLength": 2048
                         },
-                        "experience": {
-                          "type": "string",
-                          "maxLength": 2048
-                        },
-                        "reflection": {
-                          "type": "string",
-                          "maxLength": 2048
-                        },
-                        "notes": {
+                        "risks": {
                           "type": "string",
                           "maxLength": 2048
                         }
                       },
                       "required": [
-                        "completed",
-                        "plan",
-                        "userThinking",
-                        "experience",
-                        "reflection",
-                        "notes"
+                        "work",
+                        "results",
+                        "next",
+                        "risks"
                       ],
                       "additionalProperties": false
                     }
@@ -354,38 +324,28 @@
                 "sections": {
                   "type": "object",
                   "properties": {
-                    "completed": {
+                    "work": {
                       "type": "string",
                       "maxLength": 2048
                     },
-                    "plan": {
+                    "results": {
                       "type": "string",
                       "maxLength": 2048
                     },
-                    "userThinking": {
+                    "next": {
                       "type": "string",
                       "maxLength": 2048
                     },
-                    "experience": {
-                      "type": "string",
-                      "maxLength": 2048
-                    },
-                    "reflection": {
-                      "type": "string",
-                      "maxLength": 2048
-                    },
-                    "notes": {
+                    "risks": {
                       "type": "string",
                       "maxLength": 2048
                     }
                   },
                   "required": [
-                    "completed",
-                    "plan",
-                    "userThinking",
-                    "experience",
-                    "reflection",
-                    "notes"
+                    "work",
+                    "results",
+                    "next",
+                    "risks"
                   ],
                   "additionalProperties": false
                 }
@@ -477,6 +437,22 @@
           "sections": {
             "type": "object",
             "properties": {
+              "work": {
+                "type": "string",
+                "maxLength": 2048
+              },
+              "results": {
+                "type": "string",
+                "maxLength": 2048
+              },
+              "next": {
+                "type": "string",
+                "maxLength": 2048
+              },
+              "risks": {
+                "type": "string",
+                "maxLength": 2048
+              },
               "completed": {
                 "type": "string",
                 "maxLength": 2048
@@ -502,14 +478,6 @@
                 "maxLength": 2048
               }
             },
-            "required": [
-              "completed",
-              "plan",
-              "userThinking",
-              "experience",
-              "reflection",
-              "notes"
-            ],
             "additionalProperties": false
           }
         },
