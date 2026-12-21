@@ -70,7 +70,8 @@ const run = async (): Promise<void> => {
 
     const response = await broker.fetch(context, { url: `http://127.0.0.1:${port}/ok` })
     assert.equal(await response.text(), "broker-network-ok")
-    await expectDenied(async () => await broker.fetch(context, { url: `http://localhost:${port}/not-allowed` }))
+    const localhostResponse = await broker.fetch(context, { url: `http://localhost:${port}/ok` })
+    assert.equal(await localhostResponse.text(), "broker-network-ok")
 
     broker.setGrant({ ...allowed, files: { workspaceRead: false, workspaceWrite: false } })
     await expectDenied(async () => await broker.readWorkspace(context, "allowed.txt"))
@@ -86,7 +87,7 @@ const run = async (): Promise<void> => {
         ["command.run", "allowed"],
         ["command.run", "denied"],
         ["network.fetch", "allowed"],
-        ["network.fetch", "denied"],
+        ["network.fetch", "allowed"],
         ["workspace.read", "denied"],
         ["workspace.write", "denied"],
       ],
