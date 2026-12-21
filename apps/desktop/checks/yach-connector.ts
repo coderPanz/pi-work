@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
+import { chmod, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
 import { createElement } from "react"
@@ -11,8 +11,7 @@ import { createYachExtension, YachConnector } from "../src/main/yach-connector.t
 const root = await mkdtemp(path.join(os.tmpdir(), "workpi-yach-check-"))
 try {
   const home = path.join(root, "home")
-  await mkdir(path.join(home, ".yach-cli"), { recursive: true })
-  await writeFile(path.join(home, ".yach-cli/cli-login-user.json"), "{}")
+  await mkdir(home, { recursive: true })
   const executable = path.join(home, "yach-cli")
   await writeFile(executable, `#!${process.execPath}\n` + `
 const fs = require('node:fs');
@@ -37,7 +36,7 @@ else console.log(JSON.stringify({ok:true,data:{args, body:'内容😀'.repeat(90
   assert.equal((timeline.match(/aria-expanded="false"/g) ?? []).length, 3, "工具详情应默认折叠")
   assert.ok(!timeline.includes("调用参数与结果") && !timeline.includes("出错"), "失败工具详情不应默认展示")
   const status = await connector.status()
-  assert.deepEqual(status, { enabled: false, mode: "user", installed: true, configured: true, userLoginPresent: true })
+  assert.deepEqual(status, { enabled: false, mode: "user", installed: true, configured: true, executablePath: await realpath(executable) })
   assert.doesNotMatch(JSON.stringify(status), /secret-token/)
   await assert.rejects(connector.query("search", { query: "test" }), /未开启/)
   const registry = createPiRegistry()
@@ -79,8 +78,23 @@ else console.log(JSON.stringify({ok:true,data:{args, body:'内容😀'.repeat(90
   await restored.start()
   assert.equal((await restored.status()).enabled, false)
   assert.equal((await restored.status()).mode, "app")
+
+  await connector.configure(true, "user")
+  const monday = new Date()
+  monday.setDate(monday.getDate() - (monday.getDay() + 6) % 7)
+  const weekStart = [monday.getFullYear(), String(monday.getMonth() + 1).padStart(2, "0"), String(monday.getDate()).padStart(2, "0")].join("-")
+  await connector.saveWeeklyDraft({ weekStart, work: "本周工作", results: "工作成果", next: "下周计划", risks: "风险" })
+  argumentsUsed = JSON.parse(await readFile(path.join(home, "last-command.json"), "utf8"))
+  assert.deepEqual(argumentsUsed.slice(0, 7), ["--format", "json", "--for-user", "okr", "weekly-draft-save", "--weekly-type", "1"])
+  const contentArgument = argumentsUsed.find(argument => argument.startsWith("--content="))
+  assert.ok(contentArgument)
+  assert.deepEqual(JSON.parse(contentArgument.slice("--content=".length)), [
+    { type: "weekly", cycle: 1, content: "## 本周工作内容\n\n本周工作\n\n## 工作成果\n\n工作成果" },
+    { type: "weekly", cycle: 2, content: "下周计划" },
+    { type: "remark", content: "风险" },
+  ])
   connector.close(); restored.close()
-  console.log("✓ 知音楼连接器：默认关闭、身份、固定只读命令、分页、校验、失败脱敏、取消和设置持久化")
+  console.log("✓ 知音楼连接器：只读命令与普通周报草稿类型、分页、校验、失败脱敏、取消和设置持久化")
 } finally {
   await rm(root, { recursive: true, force: true })
 }

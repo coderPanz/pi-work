@@ -146,7 +146,7 @@ async function run(): Promise<void> {
   assert.equal(await evaluate(`document.getElementById(${JSON.stringify(keyField)}).type`), "text")
   await click('[aria-label="隐藏 API Key"]')
   assert.equal(await evaluate(`document.getElementById(${JSON.stringify(keyField)}).type`), "password")
-  await waitFor(async () => await evaluate<boolean>(`document.querySelector('[aria-label="知音楼连接"]')?.textContent.includes("已找到个人登录记录") ?? false`), "知音楼连接状态未显示")
+  await waitFor(async () => await evaluate<boolean>(`document.querySelector('[aria-label="知音楼连接"]')?.textContent.includes("个人登录状态和资料权限会在实际调用时验证") ?? false`), "知音楼连接状态未显示")
   assert.equal(await evaluate<boolean>(`document.querySelector('[aria-label="知音楼连接"]').textContent.includes("fixture-secret")`), false)
   await clickText('[aria-label="知音楼连接"]', "开启连接")
   await waitFor(async () => await evaluate<boolean>(`document.querySelector('[aria-label="知音楼连接"]').textContent.includes("关闭连接")`), "连接未开启")

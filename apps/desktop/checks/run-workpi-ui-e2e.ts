@@ -12,8 +12,6 @@ async function run(): Promise<void> {
     await mkdir(screenshots, { recursive: true })
     const home = path.join(root, "home")
     await mkdir(path.join(home, ".local/bin"), { recursive: true })
-    await mkdir(path.join(home, ".yach-cli"), { recursive: true })
-    await writeFile(path.join(home, ".yach-cli/cli-login-user.json"), "{}")
     const mockCli = path.join(home, ".local/bin/yach-cli")
     await writeFile(mockCli, `#!/bin/sh\nprintf '%s\n' '{"ok":true,"data":{"app_token_prefix":"fixture-secret"}}'\n`)
     await chmod(mockCli, 0o700)

@@ -1,19 +1,19 @@
-import { spawn } from "node:child_process"
-import { constants } from "node:fs"
-import { access, mkdir, readFile, rename, unlink, writeFile } from "node:fs/promises"
+import { mkdir, readFile, rename, unlink, writeFile } from "node:fs/promises"
 import { homedir } from "node:os"
 import path from "node:path"
 import { randomUUID } from "node:crypto"
 import { defineExtension, defineTool, type Extension, type ToolRegistration } from "@earendil-works/pi-durable"
 import { Type } from "typebox"
+import { RESOURCE_LIMITS } from "@pi/shared-types"
 import type { SubappWeeklyDraft } from "@pi/shared-types"
+import { LocalProcessError, resolveLocalExecutable, runLocalProcess } from "./local-cli.ts"
 
 type Mode = "user" | "app"
-type Settings = { enabled: boolean; mode: Mode }
-export type YachStatus = Settings & { installed: boolean; configured: boolean; userLoginPresent: boolean }
+type Settings = { enabled: boolean; mode: Mode; executablePath?: string }
+export type YachStatus = Omit<Settings, "executablePath"> & { installed: boolean; configured: boolean; executablePath?: string; configuredExecutablePath?: string }
 type Result = { ok?: unknown; data?: unknown }
-const MAX_OUTPUT = 2 * 1024 * 1024
-const EXCERPT = 20_000
+const MAX_OUTPUT = RESOURCE_LIMITS.subapp.yachOutputBytes
+const EXCERPT = RESOURCE_LIMITS.subapp.yachExcerptChars
 // JSON escaping can expand a character to six ASCII bytes after the CLI byte limit.
 const MAX_OFFSET = MAX_OUTPUT * 6
 
@@ -41,11 +41,18 @@ function weeklyDraftArguments(draft: SubappWeeklyDraft): string[] {
   return ["--weekly-type", "1", `--content=${JSON.stringify(content)}`]
 }
 
+function normalizeExecutablePath(value: string): string | undefined {
+  const candidate = value.trim()
+  if (candidate === "") return undefined
+  if (candidate.length > 4096 || candidate.includes("\0") || !path.isAbsolute(candidate)) throw new Error("yach-cli 路径必须是有效的绝对路径。")
+  return path.normalize(candidate)
+}
+
 /** Fixed commands only; never accept a program, command or flags from the model. */
 export class YachConnector {
   readonly #file: string
   readonly #home: string
-  readonly #candidates: readonly string[]
+  readonly #candidatePaths: readonly string[] | undefined
   #settings: Settings = { enabled: false, mode: "user" }
   #writes: Promise<void> = Promise.resolve()
   #active = new Set<AbortController>()
@@ -53,19 +60,23 @@ export class YachConnector {
   constructor(root: string, options: { home?: string; executables?: readonly string[] } = {}) {
     this.#file = path.join(root, "yach-connector.json")
     this.#home = options.home ?? homedir()
-    this.#candidates = options.executables ?? [path.join(this.#home, ".local/bin/yach-cli"), "/opt/homebrew/bin/yach-cli", "/usr/local/bin/yach-cli"]
+    this.#candidatePaths = options.executables
   }
   async start(): Promise<void> {
     try {
       const data: unknown = JSON.parse(await readFile(this.#file, "utf8"))
       if (typeof data !== "object" || data === null || typeof (data as Settings).enabled !== "boolean" || !["user", "app"].includes((data as Settings).mode)) throw new Error("知音楼连接设置损坏。")
-      this.#settings = data as Settings
+      const value = data as Settings
+      if (value.executablePath !== undefined && (typeof value.executablePath !== "string" || !path.isAbsolute(value.executablePath) || value.executablePath.length > 4096 || value.executablePath.includes("\0"))) throw new Error("知音楼连接设置损坏。")
+      this.#settings = { enabled: value.enabled, mode: value.mode, ...(value.executablePath === undefined ? {} : { executablePath: value.executablePath }) }
     } catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error }
   }
-  async configure(enabled: boolean, mode: Mode): Promise<void> {
+  isEnabled(): boolean { return this.#settings.enabled }
+  async configure(enabled: boolean, mode: Mode, executablePath?: string): Promise<void> {
     const run = async (): Promise<void> => {
-      if (!enabled || mode !== this.#settings.mode) for (const controller of this.#active) controller.abort()
-      const next = { enabled, mode }
+      const nextPath = executablePath === undefined ? this.#settings.executablePath : normalizeExecutablePath(executablePath)
+      if (!enabled || mode !== this.#settings.mode || nextPath !== this.#settings.executablePath) for (const controller of this.#active) controller.abort()
+      const next: Settings = { enabled, mode, ...(nextPath === undefined ? {} : { executablePath: nextPath }) }
       await mkdir(path.dirname(this.#file), { recursive: true, mode: 0o700 })
       const temporary = `${this.#file}.${randomUUID()}.tmp`
       try { await writeFile(temporary, JSON.stringify(next), { flag: "wx", mode: 0o600 }); await rename(temporary, this.#file); this.#settings = next }
@@ -76,58 +87,78 @@ export class YachConnector {
     await next
   }
   async #executable(): Promise<string | undefined> {
-    for (const candidate of this.#candidates) {
-      try { await access(candidate, constants.X_OK); return candidate } catch { /* try next known path */ }
-    }
-    return undefined
+    return await resolveLocalExecutable("yach-cli", {
+      ...(this.#settings.executablePath === undefined ? {} : { executablePath: this.#settings.executablePath }),
+      ...(this.#candidatePaths === undefined ? {} : { candidatePaths: this.#candidatePaths }),
+      ...(process.env["PATH"] === undefined ? {} : { pathValue: process.env["PATH"] }),
+      fallbackDirectories: [
+        path.join(this.#home, ".local/bin"),
+        ...(process.platform === "darwin" ? ["/opt/homebrew/bin"] : []),
+        "/usr/local/bin",
+        "/usr/bin",
+      ],
+    })
   }
   async status(): Promise<YachStatus> {
+    await this.#writes
     const file = await this.#executable()
-    let userLoginPresent = false
-    try { await access(path.join(this.#home, ".yach-cli/cli-login-user.json")); userLoginPresent = true } catch { /* not logged in */ }
     let configured = false
     if (file !== undefined) {
       try { const result = await this.#run(file, ["auth", "status"], undefined); configured = result.ok === true }
       catch { /* status contains no credentials or raw CLI errors */ }
     }
-    return { ...this.#settings, installed: file !== undefined, configured, userLoginPresent }
+    return {
+      enabled: this.#settings.enabled,
+      mode: this.#settings.mode,
+      installed: file !== undefined,
+      configured,
+      ...(file === undefined ? {} : { executablePath: file }),
+      ...(this.#settings.executablePath === undefined ? {} : { configuredExecutablePath: this.#settings.executablePath }),
+    }
   }
   async #run(file: string, args: string[], signal?: AbortSignal, action = "查询"): Promise<Result> {
     if (signal?.aborted) throw new Error(`${action}已取消。`)
-    return await new Promise<Result>((resolve, reject) => {
-      const child = spawn(file, ["--format", "json", ...args], {
-        shell: false, cwd: this.#home,
-        env: { HOME: this.#home, PATH: "/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin", ...(process.env["TMPDIR"] === undefined ? {} : { TMPDIR: process.env["TMPDIR"] }) },
-        stdio: ["ignore", "pipe", "ignore"],
+    let processResult
+    try {
+      processResult = await runLocalProcess(file, ["--format", "json", ...args], {
+        cwd: this.#home,
+        env: this.#processEnvironment(file),
+        ...(signal === undefined ? {} : { signal }),
+        timeoutMs: 20_000,
+        maxOutputBytes: MAX_OUTPUT,
       })
-      let chunks: Buffer[] = []
-      let size = 0
-      let reason: string | undefined
-      let forceKill: ReturnType<typeof setTimeout> | undefined
-      const stop = (message: string): void => {
-        if (reason !== undefined) return
-        reason = message
-        child.kill("SIGTERM")
-        forceKill = setTimeout(() => child.kill("SIGKILL"), 1_000)
+    } catch (error) {
+      if (error instanceof LocalProcessError) {
+        if (error.kind === "aborted") throw new Error(`${action}已取消。`)
+        if (error.kind === "timeout") throw new Error(`知音楼${action}超时，请检查网络后重试。`)
+        if (error.kind === "output-limit") throw new Error("知音楼返回内容超过大小限制。")
       }
-      const cleanup = (): void => { clearTimeout(timer); if (forceKill !== undefined) clearTimeout(forceKill); signal?.removeEventListener("abort", cancel) }
-      const cancel = (): void => stop(`${action}已取消。`)
-      const timer = setTimeout(() => stop(`知音楼${action}超时，请检查网络后重试。`), 20_000)
-      signal?.addEventListener("abort", cancel, { once: true })
-      if (signal?.aborted) cancel()
-      child.stdout.on("data", (chunk: Buffer) => { size += chunk.length; if (size > MAX_OUTPUT) { chunks = []; stop("知音楼返回内容超过大小限制。") } else chunks.push(chunk) })
-      child.once("error", () => { cleanup(); reject(new Error("无法启动知音楼连接器。")) })
-      child.once("close", code => {
-        cleanup()
-        if (reason !== undefined) { reject(new Error(reason)); return }
-        if (code !== 0) { reject(new Error(`知音楼${action}失败，请检查登录、权限和网络。`)); return }
-        try {
-          const result: unknown = JSON.parse(Buffer.concat(chunks).toString("utf8"))
-          if (typeof result !== "object" || result === null || Array.isArray(result)) throw new Error()
-          resolve(result as Result)
-        } catch { reject(new Error("知音楼返回的数据格式无效。")) }
-      })
-    })
+      throw new Error("无法启动知音楼连接器。")
+    }
+    if (processResult.exitCode !== 0) throw new Error(`知音楼${action}失败，请检查登录、权限和网络。`)
+    try {
+      const result: unknown = JSON.parse(processResult.stdout.toString("utf8"))
+      if (typeof result !== "object" || result === null || Array.isArray(result)) throw new Error()
+      return result as Result
+    } catch { throw new Error("知音楼返回的数据格式无效。") }
+  }
+  #processEnvironment(executable: string): NodeJS.ProcessEnv {
+    const directories = [
+      path.dirname(executable),
+      ...(process.env["PATH"] ?? "").split(path.delimiter).filter(directory => directory !== "" && path.isAbsolute(directory)),
+      path.join(this.#home, ".local/bin"),
+      "/opt/homebrew/bin",
+      "/usr/local/bin",
+      "/usr/bin",
+      "/bin",
+      "/usr/sbin",
+      "/sbin",
+    ]
+    return {
+      HOME: this.#home,
+      PATH: [...new Set(directories)].join(path.delimiter),
+      ...(process.env["TMPDIR"] === undefined ? {} : { TMPDIR: process.env["TMPDIR"] }),
+    }
   }
   async saveWeeklyDraft(draft: SubappWeeklyDraft, signal?: AbortSignal): Promise<void> {
     if (this.#savingWeeklyDraft) throw new Error("已有周报草稿正在保存，请稍后重试。")
@@ -137,9 +168,9 @@ export class YachConnector {
     signal?.addEventListener("abort", cancel, { once: true })
     if (signal?.aborted) cancel()
     try {
-      const file = await this.#executable()
       await this.#writes
       if (!this.#settings.enabled || this.#settings.mode !== "user") throw new Error("请在 WorkPi 设置中启用知音楼连接并选择个人身份。")
+      const file = await this.#executable()
       if (file === undefined) throw new Error("未找到 yach-cli，请先安装并登录。")
       const monday = new Date()
       monday.setDate(monday.getDate() - (monday.getDay() + 6) % 7)
