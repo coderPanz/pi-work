@@ -2,7 +2,7 @@
   "formatVersion": 5,
   "apiVersion": 1,
   "packageId": "knowledge-base",
-  "packageVersion": "1.0.0",
+  "packageVersion": "1.0.2",
   "name": "知识库",
   "description": "通过明确授权管理本机知识文档、Wiki、来源和图片，并查看知识整理任务。知识整理可能向所选模型发送文档内容并产生费用。卸载应用不会删除知识资料，也不会关闭 Agent 的知识检索。",
   "ui": {

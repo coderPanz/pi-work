@@ -31,6 +31,16 @@ type EditingDocument = {
   version: number
 }
 
+// SubApp UI 源码快照不能引用宿主 @pi/shared-types 运行时值；与 KNOWLEDGE_LIMITS 保持同值。
+const KNOWLEDGE_UI_LIMITS = {
+  documentBytes: 128 * 1024,
+  maxImageBytes: 5 * 1024 * 1024,
+  maxPastedImagesBytes: 10 * 1024 * 1024,
+  maxTitleChars: 200,
+  maxFolderNameChars: 100,
+  maxOrganizerDailyTokens: 100_000_000,
+} as const
+
 type PageMode = "home" | "document" | "cards" | "organizer" | "editor"
 type ImageReference = { path: string; width?: number }
 
@@ -180,6 +190,30 @@ function renderItem(item: KnowledgeItem, nested = false): HTMLButtonElement {
   return row
 }
 
+function knowledgeKindLabel(kind: KnowledgeItem["kind"]): string {
+  if (kind === "wiki") return "文档 Wiki"
+  if (kind === "source") return "原始资料"
+  return "文档"
+}
+
+function renderHomeItem(item: KnowledgeItem): HTMLButtonElement {
+  const row = make("button", "kb-home-item")
+  row.type = "button"
+  row.setAttribute("aria-label", `打开${knowledgeKindLabel(item.kind)}：${itemName(item)}`)
+  const icon = make("span", `kb-home-item-icon is-${item.kind}`, item.kind === "wiki" ? "✦" : item.kind === "source" ? "▧" : "▤")
+  icon.setAttribute("aria-hidden", "true")
+  const copy = make("span", "kb-home-item-copy")
+  copy.append(
+    make("strong", "kb-home-item-title", itemName(item)),
+    make("span", "kb-home-item-meta", item.stale ? `${knowledgeKindLabel(item.kind)} · 来源已过期` : knowledgeKindLabel(item.kind)),
+  )
+  const arrow = make("span", "kb-home-item-arrow", "↗")
+  arrow.setAttribute("aria-hidden", "true")
+  row.append(icon, copy, arrow)
+  row.addEventListener("click", () => { void openItem(item) })
+  return row
+}
+
 function renderSection(title: string, key: string, parent: HTMLElement, rows: readonly HTMLElement[], emptyText?: string, onAdd?: () => void): void {
   const section = make("section", "kb-tree-section")
   const header = make("div", "kb-tree-section-header")
@@ -256,6 +290,7 @@ async function refreshList(): Promise<void> {
     folders = folderResult.folders
     nextOffset = page.nextOffset
     renderTree()
+    if (pageMode === "home") renderHome()
     setSidebarStatus(`${items.length}${nextOffset === null ? "" : "+"} 条本机资料`)
     if (searchInput.value.trim() !== "") await runSearch(searchInput.value)
   } catch (error) {
@@ -426,14 +461,83 @@ function renderHome(): void {
   pageActions.replaceChildren()
   pageContent.replaceChildren()
   setStatus("本机资料")
-  const welcome = make("section", "kb-welcome")
-  welcome.append(make("span", "kb-welcome-mark", "知"), make("p", "kb-eyebrow", "你的知识，从这里开始"), make("h1", "", "欢迎使用知识库"))
-  welcome.append(make("p", "kb-welcome-copy", "记录想法、保存资料，把文档整理成方便查阅的知识。资料与 Agent 共用同一本地知识库；卸载此应用不会删除资料。"))
-  const actions = make("div", "kb-welcome-actions")
-  actions.append(button("＋ 新建文档", () => { void newDocument() }, "kb-button kb-button-primary"))
-  actions.append(button("↑ 导入 Markdown / HTML / 文本", () => importInput.click(), "kb-button kb-button-secondary"))
-  welcome.append(actions)
-  pageContent.append(welcome)
+  const home = make("div", "kb-home")
+  const hero = make("section", "kb-home-hero")
+  const copy = make("div", "kb-home-copy")
+  copy.append(make("p", "kb-home-kicker", "你的本地知识空间"))
+  const title = make("h1", "kb-home-title")
+  title.append(make("span", "", "把值得记住的，"), make("span", "kb-home-title-accent", "留在自己的知识空间。"))
+  copy.append(title, make("p", "kb-home-description", "笔记、资料与整理出的知识都收在这里。存放于本机，也能在授权范围内与 Agent 一起检索。"))
+  const actions = make("div", "kb-home-actions")
+  actions.append(
+    button("＋ 写一则笔记", () => { void newDocument() }, "kb-button kb-button-primary"),
+    button("↑ 导入已有资料", () => importInput.click(), "kb-button kb-button-secondary"),
+  )
+  const reassurance = make("div", "kb-home-reassurance")
+  reassurance.append(make("span", "kb-home-reassurance-dot"), make("span", "", "资料保存在本机"), make("span", "kb-home-reassurance-separator"), make("span", "", "卸载应用也不会删除资料"))
+  copy.append(actions, reassurance)
+
+  const art = make("div", "kb-home-art")
+  art.setAttribute("aria-hidden", "true")
+  art.append(make("span", "kb-home-art-orbit"))
+  const backPaper = make("div", "kb-home-paper kb-home-paper-back")
+  const paper = make("div", "kb-home-paper")
+  const paperTop = make("div", "kb-home-paper-top")
+  paperTop.append(make("span", "", "知识摘录"), make("span", "kb-home-paper-index", "01"))
+  const paperTitle = make("strong", "kb-home-paper-title", items[0] === undefined ? "一则值得保存的想法" : itemName(items[0]))
+  const paperLines = make("div", "kb-home-paper-lines")
+  paperLines.append(make("span"), make("span"), make("span"))
+  const paperFoot = make("div", "kb-home-paper-foot")
+  paperFoot.append(make("span", "kb-home-paper-dot"), make("span", "", "已收进知识库"))
+  paper.append(paperTop, paperTitle, paperLines, paperFoot)
+  const artTag = make("div", "kb-home-art-tag")
+  artTag.append(make("span", "", "✦"), make("span", "", "记录 · 连接 · 回想"))
+  art.append(backPaper, paper, artTag)
+  hero.append(copy, art)
+  home.append(hero)
+
+  const counts = [
+    { kind: "document" as const, label: "文档", detail: "想法与笔记", icon: "▤" },
+    { kind: "wiki" as const, label: "知识 Wiki", detail: "整理后的知识", icon: "✦" },
+    { kind: "source" as const, label: "原始资料", detail: "导入与引用来源", icon: "▧" },
+  ]
+  const overview = make("section", "kb-home-overview")
+  const overviewHeader = make("div", "kb-home-section-heading")
+  overviewHeader.append(make("h2", "", "知识概览"), make("p", "", "不同来源的内容，在同一处沉淀与查找。"))
+  overview.append(overviewHeader)
+  const statGrid = make("div", "kb-home-stats")
+  for (const entry of counts) {
+    const loadedCount = items.filter(item => item.kind === entry.kind).length
+    const count = `${loadedCount}${nextOffset === null ? "" : "+"}`
+    const stat = make("article", "kb-home-stat")
+    const icon = make("span", `kb-home-stat-icon is-${entry.kind}`, entry.icon)
+    const detail = make("span", "kb-home-stat-copy")
+    detail.append(make("span", "kb-home-stat-label", entry.label), make("span", "kb-home-stat-detail", entry.detail))
+    stat.append(icon, detail, make("strong", "kb-home-stat-count", count))
+    statGrid.append(stat)
+  }
+  overview.append(statGrid)
+  home.append(overview)
+
+  const library = make("section", "kb-home-library")
+  const libraryHeader = make("div", "kb-home-section-heading kb-home-library-heading")
+  const libraryTitle = make("div")
+  libraryTitle.append(make("h2", "", "资料架"), make("p", "", "选择一份内容继续阅读或整理。"))
+  const itemCount = `${items.length}${nextOffset === null ? "" : "+"} 项资料`
+  libraryHeader.append(libraryTitle, make("span", "kb-home-library-count", itemCount))
+  library.append(libraryHeader)
+  if (items.length === 0) {
+    const empty = make("div", "kb-home-empty")
+    empty.append(make("span", "kb-home-empty-mark", "知"), make("strong", "", "你的资料架还空着"), make("span", "", "从一条笔记或一份现有文件开始，慢慢搭起自己的知识脉络。"))
+    library.append(empty)
+  } else {
+    const list = make("div", "kb-home-items")
+    list.append(...items.slice(0, 6).map(renderHomeItem))
+    library.append(list)
+    if (nextOffset !== null) library.append(make("p", "kb-home-more", "更多资料可在左侧目录中加载。"))
+  }
+  home.append(library)
+  pageContent.append(home)
 }
 
 function beginEdit(documentValue?: KnowledgeDocument, folderId?: string): void {
@@ -475,7 +579,7 @@ function renderEditor(): void {
   const label = make("label", "kb-title-label", "文档标题")
   const title = make("input", "kb-title-input")
   title.type = "text"
-  title.maxLength = 200
+  title.maxLength = KNOWLEDGE_UI_LIMITS.maxTitleChars
   title.placeholder = "未命名文档"
   title.value = editing.title
   title.addEventListener("input", () => {
@@ -582,7 +686,7 @@ async function saveEditor(): Promise<boolean> {
   const version = state.version
   const title = state.title.trim() || "未命名文档"
   const content = state.content
-  if (new TextEncoder().encode(content).byteLength > 128 * 1024) {
+  if (new TextEncoder().encode(content).byteLength > KNOWLEDGE_UI_LIMITS.documentBytes) {
     setStatus("文档正文超过 128 KiB，无法保存。", "error")
     return false
   }
@@ -652,8 +756,8 @@ async function newDocument(folderId?: string): Promise<void> {
 function validateImageFiles(files: readonly File[]): string | undefined {
   if (files.length > 4) return "一次最多粘贴 4 张图片。"
   if (files.some(file => !supportedImageTypes.has(file.type as ImageMimeType))) return "仅支持 PNG、JPEG、GIF 和 WebP 图片。"
-  if (files.some(file => file.size === 0 || file.size > 5 * 1024 * 1024)) return "图片不能为空，单张不能超过 5 MiB。"
-  if (files.reduce((total, file) => total + file.size, 0) > 10 * 1024 * 1024) return "一次粘贴的图片总大小不能超过 10 MiB。"
+  if (files.some(file => file.size === 0 || file.size > KNOWLEDGE_UI_LIMITS.maxImageBytes)) return "图片不能为空，单张不能超过 5 MiB。"
+  if (files.reduce((total, file) => total + file.size, 0) > KNOWLEDGE_UI_LIMITS.maxPastedImagesBytes) return "一次粘贴的图片总大小不能超过 10 MiB。"
   return undefined
 }
 
@@ -725,7 +829,7 @@ async function showDocumentActions(documentValue: KnowledgeDocument): Promise<vo
 
 async function copyDocument(documentValue: KnowledgeDocument): Promise<void> {
   const copy = await piSubapp.knowledge.saveDocument({
-    title: `${documentValue.title} 副本`.slice(0, 200),
+    title: `${documentValue.title} 副本`.slice(0, KNOWLEDGE_UI_LIMITS.maxTitleChars),
     content: documentValue.content,
     ...(documentValue.folderId === undefined ? {} : { folderId: documentValue.folderId }),
   })
@@ -940,7 +1044,7 @@ async function updateOrganizerSetting(key: "enabled" | "onDemand", value: boolea
 
 async function saveOrganizerLimit(value: string): Promise<void> {
   const limit = Number(value)
-  if (!/^\d+$/.test(value) || !Number.isSafeInteger(limit) || limit < 0 || limit > 100_000_000) {
+  if (!/^\d+$/.test(value) || !Number.isSafeInteger(limit) || limit < 0 || limit > KNOWLEDGE_UI_LIMITS.maxOrganizerDailyTokens) {
     setStatus("每日 Token 限额必须是 0–100,000,000 的整数。", "error")
     return
   }
@@ -969,12 +1073,12 @@ async function dismissOrganizerJob(id: string): Promise<void> {
 
 async function importLocalFile(file: File): Promise<void> {
   try {
-    if (file.size > 128 * 1024) throw new Error("文件超过 128 KiB，无法通过知识库应用导入。")
+    if (file.size > KNOWLEDGE_UI_LIMITS.documentBytes) throw new Error("文件超过 128 KiB，无法通过知识库应用导入；可拆分文件，或放入工作区后让 Agent 用 kb_ingest 导入（单文件不超过 1 MiB）并整理为 Wiki。")
     const source = await file.text()
     const content = /\.html?$/i.test(file.name) ? htmlToMarkdown(source) : source
-    if (new TextEncoder().encode(content).byteLength > 128 * 1024) throw new Error("转换后的正文超过 128 KiB，无法导入。")
+    if (new TextEncoder().encode(content).byteLength > KNOWLEDGE_UI_LIMITS.documentBytes) throw new Error("转换后的正文超过 128 KiB，无法导入；请精简内容或拆分为多篇文档。")
     const title = file.name.replace(/\.(?:md|markdown|txt|html?)$/i, "").trim() || "导入文档"
-    const saved = await piSubapp.knowledge.saveDocument({ title: title.slice(0, 200), content })
+    const saved = await piSubapp.knowledge.saveDocument({ title: title.slice(0, KNOWLEDGE_UI_LIMITS.maxTitleChars), content })
     await refreshList()
     const generation = ++renderGeneration
     current = saved
@@ -1008,7 +1112,7 @@ async function showTextDialog(title: string, label: string, initial: string): Pr
   const field = make("label", "kb-dialog-label", label)
   const input = make("input", "kb-dialog-input")
   input.value = initial
-  input.maxLength = 200
+  input.maxLength = KNOWLEDGE_UI_LIMITS.maxTitleChars
   field.append(input)
   form.append(field)
   const actions = make("div", "kb-dialog-actions")
