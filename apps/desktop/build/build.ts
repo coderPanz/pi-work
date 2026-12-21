@@ -17,6 +17,7 @@ import { build as viteBuild, createServer } from "vite"
 import tailwindcss from "@tailwindcss/vite"
 import react from "@vitejs/plugin-react"
 import { richTextCapability } from "../src/capabilities/registry.ts"
+import { manualChunks } from "./manual-chunks.ts"
 
 // 桌面应用根目录：/apps/desktop
 const appRoot = fileURLToPath(new URL("..", import.meta.url)) 
@@ -195,7 +196,7 @@ async function buildSharedChat(): Promise<void> {
       outDir: path.join(outDir, "build/shared-chat"),
       emptyOutDir: true,
       lib: { entry: path.join(appRoot, "src/renderer/src/shared-chat/index.tsx"), formats: ["es"], fileName: () => "chat.js", cssFileName: "chat" },
-      rollupOptions: { output: { inlineDynamicImports: true } },
+      rollupOptions: { output: { manualChunks, chunkFileNames: "chat-[name]-[hash].js", assetFileNames: "chat.[ext]" } },
     },
   })
 }

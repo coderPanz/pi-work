@@ -1,6 +1,6 @@
 # SubApp 共享聊天组件
 
-宿主提供 `/__pi_host/chat/v1/chat.js` 和 `chat.css`。这两个地址由宿主协议处理，不能由应用包覆盖；组件运行在 SubApp 的沙箱内，不获得主会话或额外 IPC 权限。应用更新宿主后重新加载页面即可使用新版本的组件，不必把聊天组件复制到应用包中。
+宿主在 `/__pi_host/chat/v1/` 下提供入口 `chat.js`、样式 `chat.css` 以及入口静态引用的拆分 chunk（仅允许该目录内普通 `.js` / `.css` 文件名）。这些地址由宿主协议处理，不能由应用包覆盖；组件运行在 SubApp 的沙箱内，不获得主会话或额外 IPC 权限。应用更新宿主后重新加载页面即可使用新版本的组件，不必把聊天组件复制到应用包中。
 
 `pi-shared-chat` 使用与主窗口相同的 `MessageList`、`Composer`、Markdown 和工具时间线。它通过 `state` 属性接收应用提供的消息、模型、模式及 `onSend` 等回调；应用业务与持久化仍由自身 Service 负责。组件使用 Shadow DOM 隔离样式，并按 `conversationKey` 保存页面生命周期内的输入草稿。
 

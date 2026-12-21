@@ -251,12 +251,16 @@ const installPackageProtocol = (targetProtocol: Pick<typeof protocol, "handle">,
           } })
         } catch { return new Response("not found", { status: 404 }) }
       }
-      const file = relative === "__pi_host/chat/v1/chat.js" ? "chat.js" : relative === "__pi_host/chat/v1/chat.css" ? "chat.css" : undefined
-      if (file === undefined || sharedChatDirectory === undefined) return new Response("not found", { status: 404 })
-      try {
-        const bytes = await readFile(path.join(sharedChatDirectory, file))
-        return new Response(bytes, { headers: { "content-type": file.endsWith(".js") ? "text/javascript; charset=utf-8" : "text/css; charset=utf-8", "cache-control": "no-store" } })
-      } catch { return new Response("not found", { status: 404 }) }
+      const chatPrefix = "__pi_host/chat/v1/"
+      if (relative.startsWith(chatPrefix)) {
+        const asset = relative.slice(chatPrefix.length)
+        if (sharedChatDirectory === undefined || request.method !== "GET" ||
+            !/^[A-Za-z0-9][A-Za-z0-9._-]*\.(?:js|css)$/.test(asset) || path.basename(asset) !== asset) return new Response("not found", { status: 404 })
+        try {
+          const bytes = await readFile(path.join(sharedChatDirectory, asset))
+          return new Response(bytes, { headers: { "content-type": asset.endsWith(".js") ? "text/javascript; charset=utf-8" : "text/css; charset=utf-8", "cache-control": "no-store", "x-content-type-options": "nosniff" } })
+        } catch { return new Response("not found", { status: 404 }) }
+      }
     }
     if (relative === "service/index.html") {
       const policy = access?.readOnlyInstallationId === undefined
