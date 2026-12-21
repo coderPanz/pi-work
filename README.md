@@ -170,9 +170,9 @@ PATH 会在系统目录后补常见安装位置（Homebrew、`~/.local/bin`、nv
 
 ## 知音楼只读连接
 
-桌面主对话可选用本机 `yach-cli` 搜索知识库文档、读取文档 Markdown 和查询日程；连接默认关闭，不会后台同步或主动扫描。当前实现查找 `~/.local/bin/yach-cli`、`/opt/homebrew/bin/yach-cli` 和 `/usr/local/bin/yach-cli`，尚未适配 Windows 的安装路径。
+桌面主对话可选用本机 `yach-cli` 搜索知识库文档、读取文档 Markdown 和查询日程；连接默认关闭，不会后台同步或主动扫描。桌面端先按图形界面进程的 `PATH` 查找，并兼容 `~/.local/bin`、`/opt/homebrew/bin`、`/usr/local/bin` 和 `/usr/bin`；也可在设置中填写绝对路径。Windows 端 CLI 支持尚未验收。
 
-先按本机 CLI 的方式安装和配置应用（参见 `yach-cli config init --help`）；使用个人身份需另运行 `yach-cli login`。在 WorkPi「设置」的「知音楼连接」中选择个人或应用身份并开启。界面显示找到个人登录记录并不代表身份仍有效或拥有资料权限，实际查询时才会验证。应用身份的访问范围取决于知音楼配置；日程能力是否可用也取决于身份和权限。
+先按本机 CLI 的方式安装和配置应用（参见 `yach-cli config init --help`）；使用个人身份需另运行 `yach-cli login`。在 WorkPi「设置」的「知音楼连接」中选择个人或应用身份并开启。界面通过 `yach-cli auth status` 检查 CLI 配置；WorkPi 不读取 CLI 私有认证文件，个人登录状态和资料权限在实际调用时验证。应用身份的访问范围取决于知音楼配置；日程能力是否可用也取决于身份和权限。
 
 例如发送「在知音楼搜索项目交付规范，总结相关文档并标注来源」或「查询我今天的知音楼日程」。工具调用显示在聊天执行过程中；模型按需决定是否调用，查询内容会发送给当前模型并存入会话。CLI 管理凭证，WorkPi 不展示或保存 CLI 返回的凭证。搜索仅返回首页最多 10 条；过长的响应按字符分段，每次读取下一段会重新查询，若源数据变化可能产生不一致。单次返回超过 2 MiB 会失败。遇到错误请检查 CLI 安装、登录、授权和网络。关闭连接或切换身份会取消正在进行的查询。
 
@@ -230,9 +230,9 @@ v5 本地应用可在 `interop.events` 中声明 `publishes` 和 `subscriptions`
 
 Service 可通过 `piSubapp.events.transactionRecords(actions, topic, payload, conditions, options)` 在同一存储事务中写入 records 并登记事件。`whenAuthorized: true` 表示尚无发布授权时仅提交 records 并返回 `{ ok: true }`，不产生事件，授权后再写入时会同时登记事件。条件冲突时不写 records，也不登记事件。研发周报 `1.2.0` 在 `save_draft` 中发布 `managed_draft_saved` v1，任务清单 `1.14.0` 后台订阅该事件并写入 `draft_events`，同时在页面可见时在线订阅以展示最近事件。
 
-Service 获得 `ai.run` 授权后可以调用独立 AI 会话；非 `analysis` profile 可在获得 `workspace.read` 授权时使用 `read_workspace`，`coding-networked` 和 `automation` 可在获得 `network.fetch` 的 host 与 GET 授权时使用 `fetch_network`。工具输出最多 64 KiB，网络不自动跟随重定向；经 UI–Service RPC 调用时，方法还须声明相关能力。读取的内容会进入会话和模型上下文，会话历史不会随撤权自动删除。
+Service 获得 `ai.run` 授权后可以调用独立 AI 会话；非 `analysis` profile 可在获得 `workspace.read` 授权时使用 `read_workspace`，`coding-networked` 和 `automation` 可在获得 `network.fetch` 的 host 与 GET 授权时使用 `fetch_network`。部分具体路径有 64 KiB 结果上限（如 `fetch_network`、`ai.run` 的 `outputSchema` 输出、UI–Service RPC 单次结果）；`workspace.read` 读取工作区文件本身不设 64 KiB 总量上限。网络不自动跟随重定向；经 UI–Service RPC 调用时，方法还须声明相关能力。读取的内容会进入会话和模型上下文，会话历史不会随撤权自动删除。
 
-在 macOS 上，`coding-workspace`、`coding-git`、`coding-networked` 和 `automation` 可在 `workspace.write` 授权范围内请求创建最多 4 KiB 的新文本文件；同时获得读写授权时，可比较完整旧内容后请求替换现有普通文本文件。`coding-git`、`coding-networked` 和 `automation` 可在 `command.run` 授权下请求读取 Git 已跟踪文件状态，或同时获得 `workspace.read` 后请求执行有限的只读系统工具。操作需工作区 scope、对应命令 scope 和逐次确认；不支持任意程序或 shell。替换仅支持受限文件，中断可能留下临时文件，且不保证防止同一系统用户并发更换路径。这些代理、沙箱及确认流程尚未行为验证；具体 scope 和限制见 [对话式构建指南](docs/Subapp-对话式构建指南.md)。
+在 macOS 上，`coding-workspace`、`coding-git`、`coding-networked` 和 `automation` 可在 `workspace.write` 授权范围内请求创建新文本文件（应用层没有 4 KiB 总量上限，读写按 64 KiB 分块）；同时获得读写授权时，可比较完整旧内容后请求替换现有普通文本文件。`coding-git`、`coding-networked` 和 `automation` 可在 `command.run` 授权下请求读取 Git 已跟踪文件状态，或同时获得 `workspace.read` 后请求执行有限的只读系统工具。操作需工作区 scope、对应命令 scope 和逐次确认；不支持任意程序或 shell。替换仅支持受限文件，中断可能留下临时文件，且不保证防止同一系统用户并发更换路径。这些代理、沙箱及确认流程尚未行为验证；具体 scope 和限制见 [对话式构建指南](docs/Subapp-对话式构建指南.md)。
 
 通过 SDK 发起除 GET、HEAD 以外的网络请求时，除现有 host/method 授权外，还需要在主窗口逐次确认；地址可能包含敏感参数，确认结果会审计但不会记录地址。取消、超时、撤权或无法写入确认审计时请求会被拒绝，后台任务也需要确认。GET 仍可能产生服务端副作用，应用必须自行控制。此确认流程尚未进行行为验证。
 
@@ -272,7 +272,7 @@ v3 应用可在 `jobEvents` 中声明事件名和 `inputSchema`。获 `jobs.mana
 
 每个安装实例最多并发 64 个 SDK 请求，其中 Network Broker 最多并发 8 个；超限请求会立即失败。UI、Service 和后台任务共享持久化的 installation 账本，每个 UTC 日限制网络响应内容 20 MiB、Blob 写入 50 MiB、AI 报告用量 200,000 tokens；Job 另有单次任务或周期的持久用量限制，同一周期的重试和重启恢复累计用量。宿主启动时清理已结束任务及旧周期残留的任务用量，保留待执行任务当前周期的累计用量；此恢复清理尚未行为验证。网络响应按接收块记账，超限会停止读取，但已经接收的数据和外部副作用无法撤回；Blob 写入前计入请求量，失败也不退款。AI 可能在运行结束后才得知实际用量，失败或取消的消耗可能无法统计。账本保存在 `subapps/resource-usage.sqlite`，卸载时删除该实例的记录；installation 配额跨 UTC 日重置，系统时钟回拨时沿用已记录日期。账本不是物理磁盘、带宽或 AI 费用硬配额，账本故障或突然断电时已发生的外部消耗可能未计入；工坊审计中可查看当日用量和部分配额拒绝原因。
 
-托管 records 默认每个安装实例最多 1,000 条、JSON 值合计 10 MiB，超限写入会被拒绝；该限制不包括键名和数据库文件开销。已有数据超过新限制时仍可读取，仅允许逐步缩小记录的写入。
+托管 records 默认每个 scope 最多 100,000 条、JSON 值合计 100 MiB，超限写入会被拒绝；该限制不包括键名和数据库文件开销。已有数据超过限制时仍可读取，仅允许逐步缩小记录的写入。
 
 可通过 `supports("storage.records.query")` 检查查询支持，并使用 `piSubapp.storage.records.query(collection, { limit, after, filters })` 分页读取。`limit` 默认为 50，范围为 1–100；`filters` 最多 8 条，格式为 `{ field, equals }`，按顶层字段的字符串、数字、布尔值或 null 等值匹配，多个条件同时成立。返回的 `nextCursor` 可作为下一页的 `after`，按记录键升序读取；分页不是快照，期间数据变化可能影响后续结果。v3 声明的索引可用于对应字段的查询，其他过滤可能扫描集合；原有 `list` 行为不变。
 

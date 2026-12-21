@@ -21,9 +21,13 @@ local-docs/
 *.tgz
 docs/
 
-# 将本次明确交付的 SubApp 分发方案纳入版本控制；其余 docs 内容仍默认忽略。
+# 将明确交付的设计文档纳入版本控制；其余 docs 内容仍默认忽略。
 !docs/
 docs/*
 !docs/知识中心/
 docs/知识中心/*
 !docs/知识中心/WorkPi-原生SubApp创作与GitHub分发技术方案.md
+!docs/核心架构设计/
+docs/核心架构设计/*
+!docs/核心架构设计/本地 CLI 工具接入架构设计.md
+!docs/核心架构设计/SubApp-utilityProcess边界与RPC协议.md
