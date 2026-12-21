@@ -229,21 +229,6 @@ export class SubappPlatform {
     })
   }
 
-  async prepareWeeklyReport(trustedSenderId: number): Promise<string> {
-    const source = path.join(path.dirname(this.#buildWorker), "templates/weekly-report").replace(/\.asar\//, ".asar.unpacked/")
-    const candidate = await this.buildInstallCandidate({ source, trustedSenderId })
-    this.closeActiveUi()
-    return candidate.candidateId
-  }
-
-  async prepareKnowledgeBase(trustedSenderId: number): Promise<string> {
-    if (this.#closing) throw new SubappPackageError("Host 正在关闭，无法准备知识库应用。")
-    const source = path.join(path.dirname(this.#buildWorker), "templates/knowledge-base").replace(/\.asar\//, ".asar.unpacked/")
-    const candidate = await this.buildInstallCandidate({ source, trustedSenderId })
-    this.closeActiveUi()
-    return candidate.candidateId
-  }
-
   async buildInstallCandidate(input: { manifest?: SubappPackageManifest; source: string; sourceBoundary?: string; trustedSenderId: number; ttlMs?: number }): Promise<SubappInstallCandidate> {
     const local = await this.#prepareLocalBuild?.()
     const ownBuilder = local !== undefined
@@ -686,10 +671,9 @@ export class SubappPlatform {
     this.#restoring = false
     this.eventBus.kick()
     await this.#extensions.refreshAgentTools().catch(error => console.error("[subapp] 刷新 Agent 工具失败", error))
-    // 首方知识库优先恢复，其余保持列表顺序；每个应用独立失败，不互相阻断。
-    const ordered = [...ready].sort((left, right) => Number(right.packageId === "knowledge-base") - Number(left.packageId === "knowledge-base"))
+    // 每个应用独立恢复，单个失败不互相阻断。
     this.#restoreTask = (async () => {
-      for (const installation of ordered) {
+      for (const installation of ready) {
         if (this.#closing) break
         try {
           await this.#withInstallationOperation(installation.installationId, async () => await this.#startRestoredInstallation(installation.installationId))

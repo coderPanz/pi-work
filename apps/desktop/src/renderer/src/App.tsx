@@ -453,10 +453,6 @@ export function App() {
           {subapps.workshopOpen ? (
             <Suspense fallback={<div className="flex flex-1 items-center justify-center text-[13px] text-tertiary">正在加载子应用工坊…</div>}>
               <SubappWorkshop
-                preparingWeeklyReport={subapps.preparingWeeklyReport}
-                onPrepareWeeklyReport={subapps.prepareWeeklyReport}
-                preparingKnowledgeBase={subapps.preparingKnowledgeBase}
-                onPrepareKnowledgeBase={subapps.prepareKnowledgeBase}
                 installations={subapps.installations}
                 jobs={subapps.jobs}
                 clearingJobsId={subapps.clearingJobsId}

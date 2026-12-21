@@ -6,8 +6,6 @@ import { isDataOperationTarget, isEventAccess, isEventSource, readDataCall } fro
 import type { SubappPlatform } from "./platform.ts"
 import { isAppCall, isAppCallerIdentity, isAppInstallationId, isAppJobId, isAppMethodTarget } from "./service-schema.ts"
 
-const weeklyReportChannel = "pi:subapps:prepare-weekly-report"
-const knowledgeBaseChannel = "pi:subapps:prepare-knowledge-base"
 const reviewChannel = "pi:subapps:get-install-review"
 const channel = "pi:subapps:confirm-install"
 const upgradeChannel = "pi:subapps:confirm-upgrade"
@@ -51,8 +49,6 @@ export const registerSubappInstallIpc = (input: {
 }): (() => void) => {
   const platform = async (): Promise<SubappPlatform> => await input.getPlatform()
   let rotating = false
-  let preparingWeeklyReport = false
-  let preparingKnowledgeBase = false
   let approvingAppMethod = false
   let approvingEvent = false
   const hostDocument = input.hostDocumentUrl === undefined ? undefined : new URL(input.hostDocumentUrl)
@@ -83,18 +79,6 @@ export const registerSubappInstallIpc = (input: {
     appDocument = { senderId: sender.id, signal: controller.signal, close }
     return controller.signal
   }
-  ipcMain.handle(weeklyReportChannel, async event => {
-    if (!input.isTrustedSender(event) || preparingWeeklyReport) throw new Error("当前无法准备研发周报应用。")
-    preparingWeeklyReport = true
-    try { return await (await platform()).prepareWeeklyReport(event.sender.id) }
-    finally { preparingWeeklyReport = false }
-  })
-  ipcMain.handle(knowledgeBaseChannel, async event => {
-    if (!input.isTrustedSender(event) || preparingKnowledgeBase) throw new Error("当前无法准备知识库应用。")
-    preparingKnowledgeBase = true
-    try { return await (await platform()).prepareKnowledgeBase(event.sender.id) }
-    finally { preparingKnowledgeBase = false }
-  })
   ipcMain.handle(reviewChannel, async (event, candidateId: unknown) => {
     if (!input.isTrustedSender(event)) throw new Error("不受信任的安装候选读取调用方。")
     if (typeof candidateId !== "string") throw new Error("安装候选 ID 无效。")
@@ -345,8 +329,6 @@ export const registerSubappInstallIpc = (input: {
     return await (await platform()).clearCompletedJobs(installationId)
   })
   return () => {
-    ipcMain.removeHandler(weeklyReportChannel)
-    ipcMain.removeHandler(knowledgeBaseChannel)
     ipcMain.removeHandler(reviewChannel)
     ipcMain.removeHandler(channel)
     ipcMain.removeHandler(upgradeChannel)

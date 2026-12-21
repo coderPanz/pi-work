@@ -27,7 +27,6 @@ const templateSchema = Type.Object({
   packageId: Type.String({ pattern: "^[a-z][a-z0-9-]{0,63}$", description: "新的 Subapp packageId；必须尚不存在。" }),
   name: Type.String({ minLength: 1, maxLength: 80, description: "面向用户的应用名称。" }),
   framework: Type.Union([Type.Literal("web"), Type.Literal("react"), Type.Literal("vue")]),
-  starter: Type.Optional(Type.Union([Type.Literal("basic"), Type.Literal("task-board")], { description: "默认 basic；仅需求涉及任务、托管记录和后台统计时选择 task-board，该起点只支持 web，并声明 storage.records 和 jobs.manage。" })),
 })
 
 const declarativeSchema = Type.Object({
@@ -112,7 +111,7 @@ const diagnosticText = (runtime: SubappRuntimeDiagnosticResult, options: { faile
 }
 
 /** 主对话唯一可用的 authoring 入口：只能制作安装候选，最终安装仍由用户在主窗口确认。 */
-export const createSubappAuthoringExtension = (input: { platform: SubappPlatform; workspaceRoot: string; taskBoardTemplateRoot?: string; trustedSenderId: () => number; onCandidate: (candidateId: string) => void }): Extension<ToolRegistration> => {
+export const createSubappAuthoringExtension = (input: { platform: SubappPlatform; workspaceRoot: string; trustedSenderId: () => number; onCandidate: (candidateId: string) => void }): Extension<ToolRegistration> => {
   const inspections = new Map<string, { attempts: number; expiresAt: number }>()
   const runtimeInspections = new Map<string, { attempts: number; expiresAt: number }>()
   const workspaceScope = `workspace:${createHash("sha256").update(path.resolve(input.workspaceRoot)).digest("hex").slice(0, 24)}`
@@ -125,7 +124,7 @@ export const createSubappAuthoringExtension = (input: { platform: SubappPlatform
       key: "subapp_creation_runtime",
       render: () => [
         "需要保存知音楼周报草稿时，使用 v4 本地 UI 并声明 yach.weeklyDraft.save。由用户操作触发 window.piSubapp.yach.saveWeeklyDraft。weekStart 是当地周一 YYYY-MM-DD，正文使用 Markdown。保存 OKR 周报传入 { weekStart, sections: { completed, plan, userThinking, experience, reflection, notes }, attachments: [{ name, url }] }，无附件传空数组；普通周报使用 { weekStart, work, results, next, risks }。该 API 以个人身份写入当前周草稿，返回 { ok: true } 或 { ok: false, message }。请处理宿主授权、连接器配置和失败重试。",
-        "SubApp 使用隔离的本地 Web UI 和按需 Service，不要假设可以启动 Node、Python、HTTP 服务器或访问 Node/Electron API。新应用优先使用 formatVersion: 2、apiVersion: 1，manifest 固定入口为 ui/index.html 和 service/index.js；源码中的 Service 入口是 service/index.ts。静态 UI 直接复制；ui/src/main.ts、main.tsx、main.js 或 main.jsx 启用固定 esbuild 构建，入口必须唯一，index.html 加载 ./app.js。内置固定 React、react-dom/client、react/jsx-runtime 和 Vue runtime；Vue 使用 JS/TS 渲染函数，不支持单文件组件。构建禁网且不安装依赖，其他源码依赖必须位于源码快照内。新模板包含 pi-controls.css 表单样式；React 模板还包含 ui/src/pi-select.tsx，可按需导入 Select，用 label、value、options、onChange 和 searchable 构建键盘可操作的自定义下拉框。无需的控件不要凭空添加。需求确实涉及任务清单、托管记录和后台统计时，可选择 create_subapp_template 的 starter: task-board 和 framework: web；它预先声明 storage.records 与 jobs.manage，按需求删减功能和权限。其他场景使用默认 basic，避免添加不必要的权限。",
+        "SubApp 使用隔离的本地 Web UI 和按需 Service，不要假设可以启动 Node、Python、HTTP 服务器或访问 Node/Electron API。新应用优先使用 formatVersion: 2、apiVersion: 1，manifest 固定入口为 ui/index.html 和 service/index.js；源码中的 Service 入口是 service/index.ts。静态 UI 直接复制；ui/src/main.ts、main.tsx、main.js 或 main.jsx 启用固定 esbuild 构建，入口必须唯一，index.html 加载 ./app.js。内置固定 React、react-dom/client、react/jsx-runtime 和 Vue runtime；Vue 使用 JS/TS 渲染函数，不支持单文件组件。构建禁网且不安装依赖，其他源码依赖必须位于源码快照内。新模板包含 pi-controls.css 表单样式；React 模板还包含 ui/src/pi-select.tsx，可按需导入 Select，用 label、value、options、onChange 和 searchable 构建键盘可操作的自定义下拉框。无需的控件不要凭空添加。模板默认使用基础 Web / React / Vue 起点；需要结构化记录时可使用声明式生成或按需声明 storage.records 等最小权限，避免添加不必要的权限。",
         "模板还提供离线图标：React 可从 ui/src/pi-icon.tsx 导入 PiIcon，Web 可加载 ui/pi-icons.js 并使用 PiIcons.svg(name) 或 data-pi-icon 加 PiIcons.mount()；保留 ui/pi-icons-license.txt。图标按钮必须提供可访问名称。不要引入额外图标库或远程资源。",
         "普通 UI 和 Service 默认可使用浏览器 fetch、WebSocket（受目标服务 CORS 和应用自身 CSP 约束）；piSubapp.network.fetch(url, method) 是只接收地址和方法的宿主代理，支持重定向，不能传请求体或自定义请求头。临时诊断仅可用 networkFixtures，App RPC 的只读 Service 仅可加载本安装的包资源与内存资源。外部 iframe 和顶层外部 UI 仍需 external.embed 授权。",
         "如需用户浏览网页，可在当前可见的本地 UI 通过 supports(\"browser.open\") 检测并调用 window.piSubapp.browser.open(完整 HTTP 或 HTTPS 网址)。宿主在子应用旁打开独立浏览器，不暴露网页 DOM 或登录数据；Service 和后台任务不能调用。调用成功仅表示请求已接受，运行诊断只模拟调用，不能证明真实网页加载成功。旧宿主不可用时应提示用户。",
@@ -172,14 +171,14 @@ export const createSubappAuthoringExtension = (input: { platform: SubappPlatform
       },
     }), defineTool({
       name: "create_subapp_template",
-      description: "在工作区创建不覆盖已有源码的 Web、React 或 Vue 基础模板；可选择仅适用于 Web 的任务清单起点，包含记录模型和后台任务。不会安装应用。",
+      description: "在工作区创建不覆盖已有源码的 Web、React 或 Vue 基础模板。不会安装应用。",
       parameters: templateSchema,
       replay: "unsafe",
       executionMode: "sequential",
       async execute(args) {
         try {
-          const sourceDirectory = await createSubappTemplate(input.workspaceRoot, args, input.taskBoardTemplateRoot)
-          return { output: [{ type: "text" as const, text: `已创建 ${args.framework} ${args.starter ?? "basic"} 模板：${sourceDirectory}。请按需求修改代码和 manifest。` }], details: { sourceDirectory, framework: args.framework, starter: args.starter ?? "basic" } }
+          const sourceDirectory = await createSubappTemplate(input.workspaceRoot, args)
+          return { output: [{ type: "text" as const, text: `已创建 ${args.framework} 模板：${sourceDirectory}。请按需求修改代码和 manifest。` }], details: { sourceDirectory, framework: args.framework } }
         } catch (error) {
           const message = error instanceof SubappPackageError ? error.message : "无法创建模板，请检查工作区目录和权限；已有文件不会被覆盖。"
           return { isError: true, output: [{ type: "text" as const, text: message }] }

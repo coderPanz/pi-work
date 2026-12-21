@@ -10,7 +10,7 @@ WorkPi 的工作区包含 Agent 对话与执行、子应用。知识库是独立
 | 设计变量 | `src/renderer/src/styles/globals.css` | 唯一的色彩、材质、字体、圆角与动效变量 |
 | 共用组件 | `src/renderer/src/components/ui` | Button、Input、Select、Dialog、Feedback |
 | 会话工作区 | ConversationTree、MessageList、Composer | 会话操作、内容与任务执行、输入与附件 |
-| 知识库应用 | `subapps/knowledge-base/` | 独立 UI，通过获授权的知识库 SDK 读写资料 |
+| 知识库应用 | 工作区 `subapps/knowledge-base/` | 独立 UI，通过获授权的知识库 SDK 读写资料 |
 | 应用管理 | SubappWorkshop、SubappSidebarMenu | 安装应用、后台任务和能力管理 |
 | 嵌入聊天 | `src/renderer/src/shared-chat` | 子应用复用宿主聊天组件 |
 

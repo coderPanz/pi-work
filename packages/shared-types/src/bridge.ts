@@ -38,8 +38,6 @@ export const PUSH_CHANNELS: readonly PushChannel[] = ["view", "host.status", "ap
 
 export type SubappHostBridge = {
   /** 安装确认使用固定 IPC；不暴露通用的 Subapp IPC channel。 */
-  readonly prepareWeeklyReport: () => Promise<string>
-  readonly prepareKnowledgeBase: () => Promise<string>
   readonly getInstallReview: (candidateId: string) => Promise<SubappInstallReview>
   readonly confirmInstall: (request: SubappInstallConfirmation) => Promise<SubappInstallation>
   readonly confirmUpgrade: (request: SubappUpgradeConfirmation) => Promise<SubappInstallation>

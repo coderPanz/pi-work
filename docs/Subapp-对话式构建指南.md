@@ -90,7 +90,7 @@ Service 也运行在 sandbox 中。没有 Service 逻辑时可以不提供源码
 
 Service 的模块和依赖必须包含在源码目录内；构建时只加载源码快照中的文件，不联网安装依赖，也不自动加载 `tsconfig.json`。源码快照和生成的 UI/Service bundle 分别有 20 MiB 上限，超过限制会拒绝构建。
 
-有业务逻辑或持久化需求时，可参照仓库中的 `subapps/task-board/`：在 manifest 的 `service.methods` 声明方法、输入和输出 Schema、UI 调用来源及所需权限；UI 通过 `piSubapp.service.call` 调用，Service 通过 `piSubapp.service.handle` 注册处理。新应用可使用 `formatVersion: 2`，将托管存储写入放在 Service 中。每次调用使用独立执行环境，跨调用状态应保存在托管存储中。
+有业务逻辑或持久化需求时，可在工作区 `subapps/<packageId>/` 中创建应用：在 manifest 的 `service.methods` 声明方法、输入和输出 Schema、UI 调用来源及所需权限；UI 通过 `piSubapp.service.call` 调用，Service 通过 `piSubapp.service.handle` 注册处理。新应用可使用 `formatVersion: 2`，将托管存储写入放在 Service 中。每次调用使用独立执行环境，跨调用状态应保存在托管存储中。
 
 后台任务按需启用：声明 `jobs.manage`，Service 注册 `jobs.handle`，由 UI 提交任务。可用 `supports("jobs.scheduleRecurring")` 检查周期任务支持，间隔为 1 分钟至 30 天；恢复时仅补跑一个到期周期并跳过其余错过的周期。可用 `supports("jobs.idempotency")` 检查提交去重支持。宿主关闭期间不执行，恢复时任务可能重复，周期任务的每次执行可使用 `job.occurrenceId` 处理业务幂等。
 
@@ -170,7 +170,7 @@ diagnose_subapp({
 
 ```text
 diagnose_subapp({
-  sourceDirectory: "subapps/task-board",
+  sourceDirectory: "subapps/example-app",
   temporaryStorage: true,
   cases: [{ method: "list_tasks", input: {}, expected: [] }]
 })
@@ -188,7 +188,7 @@ diagnose_subapp({
 
 ```text
 diagnose_subapp({
-  sourceDirectory: "subapps/task-board",
+  sourceDirectory: "subapps/example-app",
   temporaryStorage: true,
   expectedEventJobs: 2,
   setupCases: [{ method: "create_task", input: { title: "整理资料" }, expectedSubset: { title: "整理资料" }, saveAs: "created" }],
@@ -289,10 +289,4 @@ const result = await window.piSubapp.ai.run("default", "analysis", "请分析需
 
 如果外部页面不需要自定义本地界面和 Service，源码目录只需 `manifest.json`；构建器会生成兼容现有安装包格式的空入口。
 
-已提供 TeacherDesk 示例：
-
-```text
-subapps/teacherdesk
-```
-
-重启主进程后，可在对话中让 Agent 执行 `prepare_subapp_install({ sourceDirectory: "subapps/teacherdesk" })`，再在主窗口确认 `external.embed` 权限并安装。第一次打开会在独立会话中进入 SSO 登录，登录态会保留到该子应用自己的持久 session。
+外部嵌入应用由 Agent 在工作区 `subapps/<packageId>/` 中创建后，可在对话中调用 `prepare_subapp_install`，再在主窗口确认 `external.embed` 权限并安装。第一次打开会在独立会话中进入登录流程，登录态会保留到该子应用自己的持久 session。

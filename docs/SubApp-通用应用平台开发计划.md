@@ -109,7 +109,7 @@ flowchart TB
 - 外部页面安装、升级及启动要求获授权的 origin，普通页面与登录重定向 scope 分类严格校验；使用本地 HTTPS 和真实 Electron 验证授权跳转、cookie、外部页无 SDK、未授权跳转及弹窗拒绝。2026-12-04 运行 `pnpm m1:subapps:teacherdesk-live`，真实 TeacherDesk 页面与 SSO 二维码加载成功，用户也已测试通过；该页面和二维码加载暂不再排查。第三方账号登录功能及真实账号验收暂缓。类别写反或重复的旧 scope 会在包验证时被拒绝，须修正并重新构建。
 - 已用打包应用可执行文件、ASAR worker 和解包的 helper/esbuild 构建并验签真实示例；另用真实 Electron 的系统密钥存储、生产 preload 与 IPC、受控确认框替身验证候选审核、确认安装、轮换取消与确认以及新旧包验签。前者使用临时签名密钥，后者不是打包版原生窗口实际点击；本机没有 Developer ID，打包应用本身未做 macOS 代码签名。
 
-- 已实现任务取消与恢复、UI–Service RPC、方法级授权和 JSON Schema 子集，以及 [task-board](../subapps/task-board/) 示例。真实 Electron 手动验证了任务协作取消、忽略取消、死循环终止、停用恢复、重启后任务 ID 不变，和 RPC 的数据隔离、输入输出校验、取消、超时、崩溃、升级、撤权及卸载。已有副作用不会因取消回滚。
+- 已实现任务取消与恢复、UI–Service RPC、方法级授权和 JSON Schema 子集，以及工作区可生成的记录/任务类应用示例。真实 Electron 手动验证了任务协作取消、忽略取消、死循环终止、停用恢复、重启后任务 ID 不变，和 RPC 的数据隔离、输入输出校验、取消、超时、崩溃、升级、撤权及卸载。已有副作用不会因取消回滚。
 - 已用真实 Electron 和打包后的 ASAR 构建 worker 验证本机签名候选、确认安装、启动和撤销；现有签名检查覆盖篡改、错误签名和缺失签名。该验证通过注入生产签名配置完成，尚未覆盖打包应用中从自然语言对话到用户界面确认的完整交互。
 - 已通过 `pnpm typecheck && pnpm lint && pnpm smoke && pnpm build`、`pnpm verify:subapps`、`pnpm m1:subapps:embed-e2e`，以及现有构建、网络、签名、发布者、authoring、公开 SDK、Service Runtime 和 P0 E2E 检查。旧 Runtime E2E 关于本地 UI 网络拦截的断言已过时，不适用于当前默认联网策略。
 - Service 构建只加载源码快照内的文件依赖，不自动加载 `tsconfig.json`，并在写入编译产物前检查 UI 与 Service 的合计大小；真实 Seatbelt 构建已验证快照内依赖、直接及嵌套的系统文件导入拒绝、错误脱敏及编译膨胀超限，Electron 使用 ASAR worker 和解包的构建器验证了示例构建及系统文件导入拒绝。依赖解析可能读取沙箱白名单内的配置元数据；该大小检查不构成构建期间的内存或磁盘硬配额，源码目录并发替换的限制仍存在。

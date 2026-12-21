@@ -1,8 +1,6 @@
 import { useState } from "react"
 import type { SubappCapabilityName, SubappDiagnosticEvent, SubappInstallation, SubappInstallationState, SubappJobSummary } from "@pi/shared-types"
 
-import knowledgeBase from "../../../../../../subapps/knowledge-base/manifest.json"
-import weeklyReport from "../../../../../../subapps/weekly-report/manifest.json"
 import { Icon } from "./Icon.tsx"
 import { SubappEventPanel } from "./SubappEventPanel.tsx"
 import { SubappMethodPanel } from "./SubappMethodPanel.tsx"
@@ -252,10 +250,6 @@ function DiagnosticsPanel(props: {
 }
 
 export function SubappWorkshop(props: {
-  readonly preparingWeeklyReport: boolean
-  readonly onPrepareWeeklyReport: () => void
-  readonly preparingKnowledgeBase: boolean
-  readonly onPrepareKnowledgeBase: () => void
   readonly installations: readonly SubappInstallation[] | undefined
   readonly jobs: readonly SubappJobSummary[] | undefined
   readonly clearingJobsId: string | undefined
@@ -281,16 +275,6 @@ export function SubappWorkshop(props: {
   const installationCount = props.installations?.length ?? 0
   const readyCount = installations.filter(installation => installation.state === "ready").length
   const attentionCount = installations.filter(installation => installation.state === "failed" || installation.recovery !== undefined).length
-  const weeklyReports = installations.filter(installation => installation.packageId === weeklyReport.packageId)
-  const knowledgeBases = installations.filter(installation => installation.packageId === knowledgeBase.packageId)
-  const canInstallWeeklyReport = props.installations !== undefined && weeklyReports.length === 0
-  const canUpdateWeeklyReport = weeklyReports.some(installation => (installation.state === "ready" || installation.state === "disabled")
-    && installation.recovery === undefined)
-    && weeklyReports.every(installation => installation.packageVersion.localeCompare(weeklyReport.packageVersion, "en", { numeric: true }) < 0)
-  const canInstallKnowledgeBase = props.installations !== undefined && knowledgeBases.length === 0
-  const canUpdateKnowledgeBase = knowledgeBases.some(installation => (installation.state === "ready" || installation.state === "disabled")
-    && installation.recovery === undefined)
-    && knowledgeBases.every(installation => installation.packageVersion.localeCompare(knowledgeBase.packageVersion, "en", { numeric: true }) < 0)
 
   return (
     <>
@@ -344,18 +328,6 @@ export function SubappWorkshop(props: {
                   <Icon name="plus" className="size-3.5" />
                   创建应用
                 </Button>
-                {canInstallWeeklyReport || canUpdateWeeklyReport ? (
-                  <Button className="w-full" loading={props.preparingWeeklyReport} onClick={props.onPrepareWeeklyReport}>
-                    <Icon name="file" className="size-3.5" />
-                    {props.preparingWeeklyReport ? "准备研发周报…" : canUpdateWeeklyReport ? "更新研发周报" : "安装研发周报"}
-                  </Button>
-                ) : null}
-                {canInstallKnowledgeBase || canUpdateKnowledgeBase ? (
-                  <Button className="w-full" loading={props.preparingKnowledgeBase} onClick={props.onPrepareKnowledgeBase}>
-                    <Icon name="knowledge" className="size-3.5" />
-                    {props.preparingKnowledgeBase ? "准备知识库…" : canUpdateKnowledgeBase ? "更新知识库" : "安装知识库"}
-                  </Button>
-                ) : null}
                 <div className="grid grid-cols-3 rounded-2xl border border-divider bg-surface/80 px-5 py-4">
                   <Stat label="已安装" value={installationCount} />
                   <Stat label="当前可用" value={readyCount} />

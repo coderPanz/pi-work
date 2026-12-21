@@ -21,8 +21,6 @@ export function useSubapps(hostLoaded: boolean, onError: (message: string) => vo
   const [canRotateSigning, setCanRotateSigning] = useState(false)
   const [rotatingSigning, setRotatingSigning] = useState(false)
   const [signingNotice, setSigningNotice] = useState<string>()
-  const [preparingWeeklyReport, setPreparingWeeklyReport] = useState(false)
-  const [preparingKnowledgeBase, setPreparingKnowledgeBase] = useState(false)
   const [installCandidateId, setInstallCandidateId] = useState(candidateRef.current)
 
   const refresh = useCallback((): void => {
@@ -50,22 +48,6 @@ export function useSubapps(hostLoaded: boolean, onError: (message: string) => vo
   }, [])
   useEffect(() => window.pi?.subapps.onInstallCandidate(showInstallCandidate), [showInstallCandidate])
 
-  const prepareWeeklyReport = (): void => {
-    const bridge = window.pi?.subapps
-    if (bridge === undefined || preparingWeeklyReport) return
-    setPreparingWeeklyReport(true)
-    void bridge.prepareWeeklyReport().then(showInstallCandidate)
-      .catch(error => onError(error instanceof Error ? error.message : "无法准备研发周报应用。"))
-      .finally(() => setPreparingWeeklyReport(false))
-  }
-  const prepareKnowledgeBase = (): void => {
-    const bridge = window.pi?.subapps
-    if (bridge === undefined || preparingKnowledgeBase) return
-    setPreparingKnowledgeBase(true)
-    void bridge.prepareKnowledgeBase().then(showInstallCandidate)
-      .catch(error => onError(error instanceof Error ? error.message : "无法准备知识库应用。"))
-      .finally(() => setPreparingKnowledgeBase(false))
-  }
   useEffect(() => window.pi?.subapps.onUiClosed(id => setActiveId(current => current === id ? undefined : current)), [])
   useEffect(() => {
     try { localStorage.setItem("pi.sidebar.subappsExpanded", String(expanded)) }
@@ -210,5 +192,5 @@ export function useSubapps(hostLoaded: boolean, onError: (message: string) => vo
     setInstallCandidateId(null)
   }
 
-  return { preparingWeeklyReport, prepareWeeklyReport, preparingKnowledgeBase, prepareKnowledgeBase, installations, workshopOpen, expanded, setExpanded, activeId, uninstallingId, diagnostics, jobs, clearingJobsId, jobNotice, installCandidateId, canRotateSigning, rotatingSigning, signingNotice, refresh, openWorkshop, returnToConversation, openApp, closeApp, reloadApp, renameApp, uninstallApp, loadJobs, loadDiagnostics, toggleApp, revokeCapability, cancelJob, clearCompletedJobs, closeInstallDialog, rotateSigning }
+  return { installations, workshopOpen, expanded, setExpanded, activeId, uninstallingId, diagnostics, jobs, clearingJobsId, jobNotice, installCandidateId, canRotateSigning, rotatingSigning, signingNotice, refresh, openWorkshop, returnToConversation, openApp, closeApp, reloadApp, renameApp, uninstallApp, loadJobs, loadDiagnostics, toggleApp, revokeCapability, cancelJob, clearCompletedJobs, closeInstallDialog, rotateSigning }
 }

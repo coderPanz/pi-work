@@ -198,17 +198,17 @@ PATH 会在系统目录后补常见安装位置（Homebrew、`~/.local/bin`、nv
 └─ logs/             结构化日志
 ```
 
-子应用源码通常位于 `<root>/workspace/subapps/`；仓库里的 `subapps/` 是示例，不会自动覆盖工作区中的应用。安装记录和不可变安装包分别位于 `<root>/subapps/installations/` 与 `packages/`。
+子应用源码通常位于 `<root>/workspace/subapps/`；应用工坊首次使用为空，应用通过对话让 Agent 按需生成并由用户确认安装；安装记录和不可变安装包分别位于 `<root>/subapps/installations/` 与 `packages/`。
 
 从侧栏卸载会删除安装实例；若关联的工作区源码目录存在，会移入系统废纸篓。新安装会记录源码路径；内置包明确记录为没有工作区源码。旧安装只有在工作区中存在唯一且 `packageId` 匹配的源码目录时才会清理。不可变安装包保留在 `<root>/subapps/packages/`，以支持其他安装实例引用。
 
 在应用工坊选择「安装研发周报」或「更新研发周报」并确认授权。周报按本机时区计算周一至周日，将编辑进度保留在此设备。附件通过文件链接添加。开启「设置 → 知音楼连接」的个人身份后，可用「保存草稿」更新知音楼当周的 OKR 周报草稿。
 
-Agent 可用 `find_subapp_capabilities` 查找宿主提供的共享模块和类型声明。`subapps/weekly-report/` 与 `subapps/knowledge-base/` 均声明并按需加载宿主提供的 Tiptap 编辑器（`editor.rich-text@1.1.0`，含标题 1–3、任务列表、表格、代码块、图片和 Markdown 往返）；知识库 UI 的数据访问也经其显式授权的 SubApp SDK 完成。
+Agent 可用 `find_subapp_capabilities` 查找宿主提供的共享模块和类型声明。工作区中的应用可按需声明并加载宿主提供的 Tiptap 编辑器（`editor.rich-text@1.1.0`，含标题 1–3、任务列表、表格、代码块、图片和 Markdown 往返）；知识库 SubApp 的数据访问也经其显式授权的 SubApp SDK 完成。
 
 主对话 Agent 可在「应用工坊 → 应用互联」中被授权调用 SubApp 公开方法。勾选「授权 Agent」后，方法会以 `app.<packageId>.<安装指纹>.<方法名>` 的稳定工具名出现在主对话工具列表；写方法每次执行都会弹出确认并显示写入集合，撤权或应用停用后旧工具立即失效。应用工坊的运行与审计面板会显示每次调用的来源（主窗口、其他 SubApp 或主对话 Agent）与请求编号。
 
-`subapps/task-board/` 展示了 UI 调用 Service 并使用托管 records 保存数据：在 manifest 中声明方法、输入输出 Schema 和所需能力，UI 使用 `piSubapp.service.call` 调用，Service 使用 `piSubapp.service.handle` 注册。每次调用使用独立 Service 环境，跨调用状态应保存在获授权的存储中。调用可用 `timeoutMs` 或 `AbortSignal` 取消；失败时可读取错误的 `code`。
+工作区中生成的应用可以展示 UI 调用 Service 并使用托管 records 保存数据：在 manifest 中声明方法、输入输出 Schema 和所需能力，UI 使用 `piSubapp.service.call` 调用，Service 使用 `piSubapp.service.handle` 注册。每次调用使用独立 Service 环境，跨调用状态应保存在获授权的存储中。调用可用 `timeoutMs` 或 `AbortSignal` 取消；失败时可读取错误的 `code`。
 
 任务清单的 `query_tasks` 向主窗口和获授权的本地 SubApp 公开。可在「应用工坊 → 任务清单 → 应用互联」授权主窗口，输入 `{}` 查看分页结果。同一个面板也可按方法授权或撤销声明过该方法的调用方。授权绑定双方安装实例、当前包和方法，任一方升级后需重新授权。v5 本地应用首次打开时才创建 UI，公开方法在独立会话中执行，只能通过 SDK 读取声明过的本应用托管存储。
 

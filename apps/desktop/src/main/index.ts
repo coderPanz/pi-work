@@ -224,7 +224,6 @@ if (!gotLock) {
       subappPlatform = platform
       // 主 Agent 只能生成 installation candidate；安装 / grant 永远保留在主窗口的用户确认流程。
       activeRuntime.registry.install(createSubappAuthoringExtension({
-        taskBoardTemplateRoot: path.join(mainDir, "../build/templates/task-board"),
         platform,
         workspaceRoot: activeRuntime.paths.workspace,
         trustedSenderId: () => mainWindow?.webContents.id ?? -1,

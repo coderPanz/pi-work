@@ -57,8 +57,6 @@ ipcRenderer.on("pi:subapps:event", (_event: IpcRendererEvent, value: unknown) =>
 })
 
 const subapps: SubappHostBridge = Object.freeze({
-  prepareWeeklyReport: async () => await ipcRenderer.invoke("pi:subapps:prepare-weekly-report"),
-  prepareKnowledgeBase: async () => await ipcRenderer.invoke("pi:subapps:prepare-knowledge-base"),
   getInstallReview: async candidateId => await ipcRenderer.invoke("pi:subapps:get-install-review", candidateId),
   confirmInstall: async request => await ipcRenderer.invoke("pi:subapps:confirm-install", request),
   confirmUpgrade: async request => await ipcRenderer.invoke("pi:subapps:confirm-upgrade", request),

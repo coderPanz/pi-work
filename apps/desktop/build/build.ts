@@ -5,7 +5,7 @@
  *   tsx build/build.ts --gate    只构建 main，并用 Electron 跑存储验证
  */
 import { spawn } from "node:child_process" // 创建子进程-跑程序
-import { chmod, copyFile, cp, mkdir, rm } from "node:fs/promises"
+import { chmod, copyFile, mkdir, rm } from "node:fs/promises"
 import { createRequire } from "node:module"
 import path from "node:path"
 import { fileURLToPath } from "node:url" // 将 file URL 转为标准 path
@@ -116,14 +116,6 @@ async function buildSubappWorker(): Promise<void> {
     copyFile(path.join(appRoot, "src/capabilities/editor.css"), path.join(capabilityRoot, richTextCapability.stylesheet)),
     copyFile(path.join(appRoot, "src/capabilities/editor-v1.d.ts"), path.join(capabilityRoot, richTextCapability.types)),
   ])
-  // Ship the maintained example with the application; authoring never copies from the user's workspace.
-  const templateRoot = path.join(directory, "templates/task-board")
-  const exampleRoot = path.resolve(appRoot, "../../subapps/task-board")
-  await mkdir(path.join(templateRoot, "ui"), { recursive: true })
-  await mkdir(path.join(templateRoot, "service"), { recursive: true })
-  await Promise.all(["manifest.json", "ui/index.html", "service/index.ts"].map(file => copyFile(path.join(exampleRoot, file), path.join(templateRoot, file))))
-  await cp(path.resolve(appRoot, "../../subapps/weekly-report"), path.join(directory, "templates/weekly-report"), { recursive: true })
-  await cp(path.resolve(appRoot, "../../subapps/knowledge-base"), path.join(directory, "templates/knowledge-base"), { recursive: true })
   const kitRoot = path.join(directory, "templates/ui-kit")
   await mkdir(kitRoot, { recursive: true })
   await Promise.all(["controls.css", "controls.js", "Select.tsx", "pi-icon.tsx", "pi-icons.js", "pi-icons-license.txt"].map(file => copyFile(path.join(appRoot, "src/subapp-ui-kit", file), path.join(kitRoot, file))))
