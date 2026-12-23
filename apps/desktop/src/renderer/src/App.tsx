@@ -34,6 +34,7 @@ import { useSubapps } from "./hooks/useSubapps.ts"
 import { useBrowser } from "./hooks/useBrowser.ts"
 import { ChatDrafts } from "./lib/chatDrafts.ts"
 import { Button } from "./components/ui/Button.tsx"
+import { Dialog } from "./components/ui/Dialog.tsx"
 
 // 子应用相关界面按需加载：首屏只渲染对话工作区，不让工坊/安装/浏览器进入首屏 chunk。
 const SubappWorkshop = lazy(() => import("./components/SubappWorkshop.tsx").then(module => ({ default: module.SubappWorkshop })))
@@ -217,6 +218,13 @@ export function App() {
       await host.refresh()
     })
   }
+  const generationNotice = retryFailure === undefined && terminalFailure === undefined ? undefined : {
+    message: retryFailure?.message ?? terminalFailure ?? "",
+    ...(retryFailure === undefined && retryInput !== undefined ? { onRetry: retry } : {}),
+    retryDisabled: unavailable || busyAction !== undefined,
+    retrying: busyAction === "重试",
+    ...(retryFailure !== undefined && retryInSeconds !== undefined ? { retryInSeconds } : {}),
+  }
 
   return (
     <main
@@ -239,37 +247,21 @@ export function App() {
         void run("重启", host.restart)
       }} />
       {error === undefined ? null : (
-        <Banner tone="error" onDismiss={() => setError(undefined)}>
-          {error}
-        </Banner>
-      )}
-      {retryFailure === undefined && terminalFailure === undefined ? null : (
-        <Banner
-          tone="warn"
-          action={
-            retryFailure === undefined && retryInput !== undefined ? (
-              <button
-                className="shrink-0 rounded-lg border border-warning/25 px-2.5 py-1 font-medium hover:bg-warning/10 disabled:opacity-50"
-                disabled={unavailable || busyAction !== undefined}
-                onClick={retry}
-                data-tooltip="用同样的输入重新提交"
-              >
-                {busyAction === "重试" ? "重试中…" : "重试"}
-              </button>
-            ) : retryInSeconds === undefined ? null : (
-              <span className="shrink-0 tabular-nums text-warning/80">
-                {retryInSeconds === 0 ? "即将重试…" : `${retryInSeconds} 秒后重试`}
-              </span>
-            )
-          }
+        <Dialog
+          title="操作失败"
+          description="请查看错误信息后重试。"
+          role="alertdialog"
+          size="sm"
+          closeLabel="关闭错误提示"
+          onClose={() => setError(undefined)}
+          footer={<Button variant="primary" onClick={() => setError(undefined)}>知道了</Button>}
         >
-          生成失败：{retryFailure?.message ?? terminalFailure}
-        </Banner>
+          <p role="alert" className="flex items-start gap-2 text-[12px] leading-5 text-danger">
+            <Icon name="alert" className="mt-0.5 shrink-0" />
+            <span className="min-w-0 break-words">{error}</span>
+          </p>
+        </Dialog>
       )}
-      {compactionError === undefined ? null : (
-        <Banner tone="warn">压缩失败：{compactionError}</Banner>
-      )}
-
       <fieldset disabled={unavailable} className="contents" aria-label="会话与工具操作">
       <div className={`pi-shell grid min-h-0 flex-1 ${sidebarCollapsed ? "grid-cols-[64px_minmax(0,1fr)]" : "grid-cols-[264px_minmax(0,1fr)]"}`}>
         <aside
@@ -480,6 +472,8 @@ export function App() {
             running={running}
             tools={tools}
             queued={queued}
+            generationFailure={generationNotice}
+            compactionFailure={compactionError}
             installations={subapps.installations}
             installCandidateId={subapps.installCandidateId}
             emptyVariant={selected === subappDraftId ? "subapp" : "default"}
@@ -563,32 +557,5 @@ function SidebarCollapseButton(props: { readonly collapsed: boolean; readonly on
     >
       <Icon name="panel-left" className="size-4" />
     </button>
-  )
-}
-
-function Banner(props: {
-  readonly tone: "warn" | "error"
-  readonly children: React.ReactNode
-  readonly onDismiss?: () => void
-  /** 右侧动作/状态：重试按钮、自动重试倒计时。 */
-  readonly action?: React.ReactNode
-}) {
-  return (
-    <div
-      role="alert"
-      className={`mx-5 my-2 flex shrink-0 items-start gap-2.5 rounded-xl border px-4 py-3 text-[12px] leading-5 ${props.tone === "error" ? "border-danger/15 bg-danger-soft text-danger" : "border-warning/15 bg-warning-soft text-warning"}`}
-    >
-      <Icon name="alert" className="mt-0.5" />
-      <span className="min-w-0 flex-1 break-words">{props.children}</span>
-      {props.action === undefined ? null : props.action}
-      {props.onDismiss === undefined ? null : (
-        <button
-          className="shrink-0 rounded px-1.5 py-0.5 font-medium hover:bg-danger/5"
-          onClick={props.onDismiss}
-        >
-          知道了
-        </button>
-      )}
-    </div>
   )
 }

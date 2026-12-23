@@ -16,7 +16,7 @@ import { ChangeSummaryCard } from "./ChangeSummaryCard.tsx"
 import { ImagePreview, MessageRow } from "./MessageRow.tsx"
 import { StreamingMarkdown } from "./StreamingMarkdown.tsx"
 import { SubappCreationProgress } from "./SubappCreationProgress.tsx"
-import { ProcessDisclosure, ThinkingDisclosure } from "./ToolTimeline.tsx"
+import { CompactionFailureNotice, GenerationFailureNotice, ProcessDisclosure, ThinkingDisclosure } from "./ToolTimeline.tsx"
 import "../styles/agent-timeline.css"
 
 const SUGGESTIONS = [
@@ -36,6 +36,16 @@ export type MessageListProps = {
   readonly running: boolean
   readonly tools: readonly ToolSlot[]
   readonly queued: readonly QueuedItem[]
+  /** 生成失败展示在对话执行区，不再占据窗口顶部。 */
+  readonly generationFailure?: {
+    readonly message: string
+    readonly retryInSeconds?: number
+    readonly onRetry?: () => void
+    readonly retryDisabled?: boolean
+    readonly retrying?: boolean
+  }
+  /** 上下文压缩失败同样属于会话内反馈。 */
+  readonly compactionFailure?: string
   readonly installations: readonly SubappInstallation[] | undefined
   readonly installCandidateId: string | null
   /** 打开工作区文件（主进程校验边界后交给系统）。 */
@@ -62,7 +72,7 @@ export type MessageListProps = {
 }
 
 // 已提交历史 + 实时生成 + 实时工具状态 + 排队输入统一组织成对话区 UI 的组件
-export function MessageList({ snapshot, running, tools, queued, installations, installCandidateId, onOpenFile, onCopyPath, onEdited, onRevert, changes, touchedPaths, onPrompt, emptyVariant = "default" }: MessageListProps) {
+export function MessageList({ snapshot, running, tools, queued, generationFailure, compactionFailure, installations, installCandidateId, onOpenFile, onCopyPath, onEdited, onRevert, changes, touchedPaths, onPrompt, emptyVariant = "default" }: MessageListProps) {
   const [preview, setPreview] = useState<{ readonly id: number; readonly index: number } | null>(null)
   const emptyTitleId = useId()
   const progress = subappProgress(snapshot, tools, running, installations, installCandidateId)
@@ -70,7 +80,7 @@ export function MessageList({ snapshot, running, tools, queued, installations, i
   const entries = snapshot?.entries ?? []
   // Runtime commits the final entry and removes the live partial in the same transaction.
   const liveBlocks = running ? liveAssistantBlocks(snapshot) : []
-  const empty = timeline.length === 0 && !running && queued.length === 0
+  const empty = timeline.length === 0 && !running && queued.length === 0 && generationFailure === undefined && compactionFailure === undefined
   const subappEmpty = emptyVariant === "subapp"
   const suggestions = subappEmpty ? SUBAPP_SUGGESTIONS : SUGGESTIONS
   // 只有用户本来就在底部时才跟随流式内容；往上翻就不动，靠「回到最新」回去
@@ -124,6 +134,9 @@ export function MessageList({ snapshot, running, tools, queued, installations, i
               <StreamingMarkdown text={block.text} />
             </div>)}
           {running && liveBlocks.length === 0 && !tools.some(tool => tool.status === "running" || tool.status === "pending") ? <p role="status" className="pi-agent-message-heading"><AssistantAvatar className="size-6" /><span>WorkPi</span><span className="pi-agent-status">正在处理…</span></p> : null}
+
+          {generationFailure === undefined ? null : <GenerationFailureNotice key={generationFailure.message} {...generationFailure} />}
+          {compactionFailure === undefined ? null : <CompactionFailureNotice key={compactionFailure} message={compactionFailure} />}
 
           {empty || running || changes.summary === undefined ? null : (
             <ChangeSummaryCard

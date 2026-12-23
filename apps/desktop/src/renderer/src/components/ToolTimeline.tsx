@@ -105,6 +105,63 @@ export function ToolTimelineRow({ tool, onOpenFile, onCopyPath }: {
   )
 }
 
+function FailureNotice({ ariaLabel, title, message, children }: {
+  readonly ariaLabel: string
+  readonly title: string
+  readonly message: string
+  readonly children?: React.ReactNode
+}) {
+  const [open, setOpen] = useState(true)
+  return <details open={open} onToggle={event => setOpen(event.currentTarget.open)} className="pi-agent-disclosure pi-agent-execution min-w-0" aria-label={ariaLabel}>
+    <summary className="pi-agent-disclosure-heading">
+      <Icon name="alert" />
+      <span className="pi-agent-disclosure-title">{title}</span>
+      <span className="pi-agent-disclosure-meta min-w-0 truncate">{message}</span>
+      <span className="pi-agent-status ml-auto pi-agent-status-emphasis">失败</span>
+      <Icon name="chevron" className="pi-agent-chevron size-3.5" />
+    </summary>
+    <div className="pi-agent-tool-list">
+      <div className="pi-agent-tool-row min-w-0" role="alert">
+        <div className="pi-agent-tool-heading flex w-full min-w-0 items-center gap-2.5 text-left text-[13px] text-secondary">
+          <Icon name="alert" className="size-3.5" />
+          <span className="min-w-0 flex-1 whitespace-pre-wrap break-words">{message}</span>
+          {children}
+        </div>
+      </div>
+    </div>
+  </details>
+}
+
+export function GenerationFailureNotice({ message, retryInSeconds, onRetry, retryDisabled, retrying }: {
+  readonly message: string
+  readonly retryInSeconds?: number
+  readonly onRetry?: () => void
+  readonly retryDisabled?: boolean
+  readonly retrying?: boolean
+}) {
+  return <FailureNotice ariaLabel="生成失败" title="生成失败" message={message}>
+    {onRetry === undefined ? retryInSeconds === undefined ? null : (
+      <span className="shrink-0 tabular-nums text-[11px] text-tertiary">
+        {retryInSeconds === 0 ? "即将重试…" : `${retryInSeconds} 秒后重试`}
+      </span>
+    ) : (
+      <button
+        type="button"
+        className="pi-agent-action pi-agent-action-confirm shrink-0"
+        disabled={retryDisabled}
+        onClick={onRetry}
+        data-tooltip="用同样的输入重新提交"
+      >
+        {retrying ? "重试中…" : "重试"}
+      </button>
+    )}
+  </FailureNotice>
+}
+
+export function CompactionFailureNotice({ message }: { readonly message: string }) {
+  return <FailureNotice ariaLabel="压缩失败" title="压缩失败" message={message} />
+}
+
 export function ThinkingDisclosure({ text, live }: { readonly text: string; readonly live: boolean }) {
   return <details className="pi-agent-disclosure pi-agent-thinking min-w-0" aria-label="思考过程">
     <summary className="pi-agent-disclosure-heading">
@@ -127,9 +184,9 @@ export function ProcessDisclosure({ items, onOpenFile, onCopyPath }: {
   const commands = tools.every(tool => tool.name === "bash" || tool.name === "powershell")
   const active = tools.some(tool => tool.status === "pending" || tool.status === "running")
   const failed = tools.some(tool => tool.status === "failed")
-  const activeTool = tools.findLast(tool => tool.status === "running" || tool.status === "pending")
   const status = active ? tools.some(tool => tool.status === "running") ? "执行中" : "等待中" : failed ? "有失败" : thoughts.some(thought => thought.live) ? "正在思考" : "已完成"
-  const processTitle = activeTool === undefined ? "执行与思考" : `${activeTool.status === "running" ? "正在" : "准备"}${title(activeTool)}`
+  // 摘要只保留稳定的概括信息；具体命令与参数隐藏在展开后的列表里，避免每条新命令先外露再收起造成跳动。
+  const processTitle = tools.length === 0 ? "思考过程" : thoughts.length === 0 ? "执行过程" : "执行与思考"
   const details = [
     tools.length === 0 ? undefined : `${tools.length} ${commands ? "条命令" : "项操作"}`,
     thoughts.length === 0 ? undefined : `${thoughts.length} 次思考`,
@@ -137,7 +194,7 @@ export function ProcessDisclosure({ items, onOpenFile, onCopyPath }: {
   if (items.length === 0) return null
   return <details className="pi-agent-disclosure pi-agent-process min-w-0" aria-label="执行与思考详情">
     <summary className="pi-agent-disclosure-heading">
-      <Icon name={activeTool === undefined ? thoughts.length > 0 && tools.length === 0 ? "thinking" : "tool" : TOOL_ICONS[activeTool.name] ?? "tool"} />
+      <Icon name={tools.length === 0 ? "thinking" : "tool"} />
       <span className="pi-agent-disclosure-title min-w-0 truncate">{processTitle}</span>
       <span className="pi-agent-disclosure-meta">{details.join(" · ")}</span>
       <span className={`pi-agent-status ml-auto ${failed ? "pi-agent-status-emphasis" : ""}`}>{status}</span>
