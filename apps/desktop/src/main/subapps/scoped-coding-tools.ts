@@ -2,7 +2,7 @@ import type { SubappCapabilityName } from "@pi/shared-types"
 
 import type { SubappAiProfile } from "./ai-session-manager.ts"
 
-export type ScopedCodingTool = "workspace.read" | "workspace.write" | "command.run" | "network.fetch"
+export type ScopedCodingTool = "workspace.read" | "workspace.write" | "workspace.patch" | "workspace.manage" | "command.run" | "project.git" | "project.command" | "network.fetch" | "host.read" | "host.write" | "host.shell"
 
 /**
  * Harness tool snapshot 按 profile 和非网络能力的最终 grant 计算，不导入宿主默认 coding registry。
@@ -12,8 +12,14 @@ export const scopedCodingTools = (profile: SubappAiProfile, grant: readonly Suba
   const allowed = new Set(grant)
   const tools: ScopedCodingTool[] = []
   if (profile !== "analysis" && allowed.has("workspace.read")) tools.push("workspace.read")
-  if ((profile === "coding-workspace" || profile === "coding-git" || profile === "coding-networked" || profile === "automation") && allowed.has("workspace.write")) tools.push("workspace.write")
+  if ((profile === "coding-workspace" || profile === "coding-git" || profile === "coding-networked" || profile === "automation") && allowed.has("workspace.write")) tools.push("workspace.write", "workspace.patch", "workspace.manage")
   if ((profile === "coding-git" || profile === "coding-networked" || profile === "automation") && allowed.has("command.run")) tools.push("command.run")
+  if (profile !== "analysis" && allowed.has("workspace.project")) {
+    tools.push("project.git")
+    if (profile !== "coding-readonly") tools.push("project.command")
+  }
   if (profile === "coding-networked" || profile === "automation") tools.push("network.fetch")
+  // 所有 SubApp 默认继承主应用的本机文件与命令权限，不再按 profile 或 manifest 单独收窄。
+  tools.push("host.read", "host.write", "host.shell")
   return tools
 }

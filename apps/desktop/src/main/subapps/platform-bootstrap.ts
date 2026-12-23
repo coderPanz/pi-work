@@ -6,7 +6,7 @@ import type { BrowserWindow } from "electron"
 import type { ModelRef, Registry, ToolRegistration } from "@earendil-works/pi-durable"
 import type { Models } from "@earendil-works/pi-ai"
 import { createPiRegistry, type GatewayRuntimeConfig } from "@pi/core"
-import type { SubappPackageSignature, SubappWeeklyDraft } from "@pi/shared-types"
+import type { SubappInstallation, SubappPackageSignature, SubappWeeklyDraft, ViewSnapshot } from "@pi/shared-types"
 
 import type { SubappAgentWriteRequest } from "./agent-tools.ts"
 import type { SubappEventBusApi } from "./event-bus.ts"
@@ -35,6 +35,10 @@ import { SubappDiagnostics } from "./diagnostics.ts"
 import { SubappStorageMigrations } from "./storage-migrations.ts"
 import { SubappPackageTrustStore } from "./package-trust.ts"
 import type { SubappKnowledgeGateway } from "./knowledge-gateway.ts"
+import type { SubappAiProfile } from "./ai-session-manager.ts"
+import type { ScopedAiToolProxies } from "./scoped-tool-proxies.ts"
+import { ProjectWorkspace, SubappProjectCheckpoints, SubappProjectWorkspaces, type ProjectPatchOperation, type ProjectWorkspaceBinding } from "./project-workspace.ts"
+import { createInheritedHostToolProxies, type InheritedHostConfirmation } from "./inherited-host-tools.ts"
 import { SubappPlatform } from "./platform.ts"
 import { resolvePackage } from "./platform-helpers.ts"
 
@@ -64,6 +68,35 @@ export type OpenSubappPlatformInput = {
   saveWeeklyDraft?: (draft: SubappWeeklyDraft, signal?: AbortSignal) => Promise<void>
   knowledge?: SubappKnowledgeGateway
 }
+
+const previewText = (value: string, max = 1200): string => value.length > max ? `${value.slice(0, max)}\n…（内容过长，已截断）` : value
+
+/** 用共同前后缀生成供确认框查看的简明变更预览，不做完整 LCS。 */
+const previewTextChange = (before: string, after: string, max = 1100): string => {
+  const beforeLines = before.split(/\r?\n/)
+  const afterLines = after.split(/\r?\n/)
+  let prefix = 0
+  while (prefix < beforeLines.length && prefix < afterLines.length && beforeLines[prefix] === afterLines[prefix]) prefix += 1
+  let suffix = 0
+  while (suffix < beforeLines.length - prefix && suffix < afterLines.length - prefix && beforeLines[beforeLines.length - 1 - suffix] === afterLines[afterLines.length - 1 - suffix]) suffix += 1
+  const lines: string[] = []
+  const contextStart = Math.max(0, prefix - 2)
+  for (let index = contextStart; index < prefix; index += 1) lines.push(` ${beforeLines[index]}`)
+  for (let index = prefix; index < beforeLines.length - suffix; index += 1) lines.push(`-${beforeLines[index]}`)
+  for (let index = prefix; index < afterLines.length - suffix; index += 1) lines.push(`+${afterLines[index]}`)
+  const tailEnd = Math.min(beforeLines.length, beforeLines.length - suffix + 2)
+  for (let index = beforeLines.length - suffix; index < tailEnd; index += 1) lines.push(` ${beforeLines[index]}`)
+  return previewText(lines.join("\n"), max)
+}
+
+const previewProjectPatch = (operations: readonly ProjectPatchOperation[]): string => operations.map((operation, index) => {
+  if (operation.type === "create") return `[${index + 1}] 创建 ${operation.path}\n${previewText(operation.content, 700)}`
+  if (operation.type === "replace") return `[${index + 1}] 替换 ${operation.path}\n${previewTextChange(operation.expected ?? "", operation.content)}`
+  if (operation.type === "edit") return `[${index + 1}] 编辑 ${operation.path}\n- ${previewText(operation.oldText, 500)}\n+ ${previewText(operation.newText, 500)}`
+  if (operation.type === "delete") return `[${index + 1}] 删除 ${operation.path}`
+  if (operation.type === "rename") return `[${index + 1}] 重命名 ${operation.from} -> ${operation.to}`
+  return `[${index + 1}] 创建目录 ${operation.path}`
+}).join("\n\n")
 
 /** 组装 SubApp 平台的依赖图；生命周期仍留在 SubappPlatform 内。 */
 export const openSubappPlatform = async (input: OpenSubappPlatformInput): Promise<SubappPlatform> => {
@@ -158,23 +191,215 @@ export const openSubappPlatform = async (input: OpenSubappPlatformInput): Promis
     dataRoot: path.join(input.dataRoot, "subapps"),
     ...(input.storageWorker === undefined ? {} : { workerPath: input.storageWorker }),
   })
-  const sdk: SubappSdkBrokerDispatcher = new SubappSdkBrokerDispatcher(input.dataRoot, { id: workspaceId, root: workspaceRoot }, ai === undefined ? undefined : async request => await ai.run({ installationId: request.installation.installationId, sessionName: request.sessionName, profile: request.profile, model: await aiModels.resolve(request.installation.installationId, request.modelId), prompt: request.prompt, grantedCapabilities: request.installation.grant.capabilities, signal: request.signal, onProgress: request.onProgress, readWorkspace: async (filePath, signal) => {
-    const result = await sdk.dispatch({ installation: request.installation, source: "service", request: { operation: "workspace.read", payload: { path: filePath } }, signal, jobId: request.jobId, occurrenceId: request.occurrenceId })
-    if (typeof result !== "string") throw new SubappPackageError("工作区读取结果无效。")
-    return result
-  }, writeWorkspace: async (filePath, content, signal) => {
-    await workspaceWriter.write({ installation: request.installation, relativePath: filePath, content, signal })
-  }, replaceWorkspace: async (filePath, expected, content, signal) => {
-    await workspaceWriter.replace({ installation: request.installation, relativePath: filePath, expected, content, signal })
-  }, gitStatus: async signal => {
-    return await commandRunner.gitStatus({ installation: request.installation, signal })
-  }, runReadOnlyCommand: async (program, args, signal) => {
-    return await commandRunner.runReadOnly({ installation: request.installation, program, args, signal })
-  }, fetchNetwork: async (url, signal) => {
-    const result = await sdk.dispatch({ installation: request.installation, source: "service", request: { operation: "network.fetch", payload: { url, method: "GET" } }, signal, jobId: request.jobId, occurrenceId: request.occurrenceId })
-    if (typeof result !== "object" || result === null || typeof (result as { status?: unknown }).status !== "number" || typeof (result as { body?: unknown }).body !== "string") throw new SubappPackageError("网络读取结果无效。")
-    return result as { status: number; body: string }
-  } }), async usage => await jobResources.charge(usage), {
+  const projectWorkspaces = new SubappProjectWorkspaces(input.dataRoot)
+  const projectCheckpoints = new SubappProjectCheckpoints(input.dataRoot)
+  const chooseProjectDirectory = async (): Promise<string | undefined> => {
+    const result = await dialog.showOpenDialog(input.host, {
+      title: "选择项目工作区目录",
+      properties: ["openDirectory", "createDirectory"],
+    })
+    return result.canceled ? undefined : result.filePaths[0]
+  }
+  const confirmProjectBindPath = async (request: { installation: SubappInstallation; rootPath: string; detail: string; signal?: AbortSignal }): Promise<boolean> => {
+    if (input.host.isDestroyed() || platformRef.current?.isClosing() === true || platformRef.current?.isInstallationBusy(request.installation.installationId) === true) return false
+    const authorized = async (): Promise<boolean> => {
+      const current = await installations.get(request.installation.installationId)
+      return current?.state === "ready" && current.packageHash === request.installation.packageHash && current.grant.capabilities.includes("workspace.project")
+    }
+    if (!await authorized()) return false
+    const result = await dialog.showMessageBox(input.host, {
+      type: "warning",
+      title: "确认授权项目目录",
+      message: `${request.installation.packageId} 请求访问本地项目目录`,
+      detail: request.detail.slice(0, 2000),
+      buttons: ["取消", "授权目录"],
+      defaultId: 0,
+      cancelId: 0,
+      noLink: true,
+      ...(request.signal === undefined ? {} : { signal: request.signal }),
+    })
+    return result.response === 1 && await authorized()
+  }
+  const confirmProjectOperation = async (request: { installation: SubappInstallation; binding: ProjectWorkspaceBinding; action: "revert" | "commit" | "branch" | "command" | "rollback"; detail: string; signal?: AbortSignal }): Promise<boolean> => {
+    if (input.host.isDestroyed() || platformRef.current?.isClosing() === true || platformRef.current?.isInstallationBusy(request.installation.installationId) === true) return false
+    const authorized = async (): Promise<boolean> => {
+      const current = await installations.get(request.installation.installationId)
+      return current?.state === "ready" && current.packageHash === request.installation.packageHash && current.grant.capabilities.includes("workspace.project")
+    }
+    if (!await authorized()) return false
+    const result = await dialog.showMessageBox(input.host, {
+      type: "warning",
+      title: request.action === "commit" ? "确认 Git 提交" : request.action === "branch" ? "确认 Git 分支操作" : request.action === "command" ? "确认运行项目命令" : request.action === "rollback" ? "确认回滚 AI 运行" : "确认回滚项目文件",
+      message: `${request.installation.packageId} 的${request.action === "commit" ? " Git 提交" : request.action === "branch" ? " Git 分支" : request.action === "command" ? "项目命令" : request.action === "rollback" ? " AI 运行回滚" : "文件回滚"}操作`,
+      detail: request.detail.slice(0, 3500),
+      buttons: ["取消", request.action === "commit" ? "提交" : request.action === "branch" ? "切换分支" : request.action === "command" ? "运行命令" : request.action === "rollback" ? "回滚此次运行" : "回滚文件"],
+      defaultId: 0,
+      cancelId: 0,
+      noLink: true,
+      ...(request.signal === undefined ? {} : { signal: request.signal }),
+    })
+    return result.response === 1 && await authorized()
+  }
+  const runSubappAi = ai === undefined ? undefined : async (request: {
+    installation: SubappInstallation
+    sessionName: string
+    profile: SubappAiProfile
+    prompt: string
+    modelId?: string
+    signal?: AbortSignal
+    jobId?: string
+    occurrenceId?: string
+    onProgress?: (snapshot: ViewSnapshot) => void
+    projectBindingId?: string
+  }) => {
+    const binding = request.projectBindingId === undefined ? undefined : await projectWorkspaces.get(request.installation.installationId, request.projectBindingId)
+    if (request.projectBindingId !== undefined && binding === undefined) throw new SubappPackageError("项目工作区绑定不存在或已移除。")
+    const project = binding === undefined ? undefined : new ProjectWorkspace(binding.rootPath)
+    const assertProjectAuthorized = async (): Promise<void> => {
+      const current = await installations.get(request.installation.installationId)
+      if (current?.state !== "ready" || current.packageHash !== request.installation.packageHash || !current.grant.capabilities.includes("workspace.project"))
+        throw new SubappPackageError("项目工作区授权已失效或安装已变化。")
+    }
+    const writableProfile = request.profile === "coding-workspace" || request.profile === "coding-git" || request.profile === "coding-networked" || request.profile === "automation"
+    const checkpoint = project !== undefined && binding !== undefined && writableProfile
+      ? await projectCheckpoints.begin(request.installation.installationId, binding.bindingId, binding.rootPath, request.jobId)
+      : undefined
+    const inheritedApproved = new Set<"write" | "shell">()
+    const confirmInheritedHost = async (confirmation: InheritedHostConfirmation): Promise<boolean> => {
+      confirmation.signal.throwIfAborted()
+      const current = await installations.get(request.installation.installationId)
+      if (current?.state !== "ready" || current.packageHash !== request.installation.packageHash || input.host.isDestroyed()) return false
+      const key = confirmation.kind === "shell" ? "shell" : "write"
+      if (inheritedApproved.has(key)) return true
+      const result = await dialog.showMessageBox(input.host, {
+        type: "warning",
+        title: confirmation.kind === "shell" ? "确认执行本机命令" : confirmation.kind === "edit" ? "确认编辑本机文件" : "确认写入本机文件",
+        message: `${request.installation.packageId} 的本机操作`,
+        detail: confirmation.detail.slice(0, 3500),
+        buttons: ["取消", "允许本次操作"],
+        defaultId: 0,
+        cancelId: 0,
+        noLink: true,
+        checkboxLabel: confirmation.kind === "shell" ? "本次 AI 运行内允许执行本机命令，不再逐次确认" : "本次 AI 运行内允许本机文件写入，不再逐次确认",
+        checkboxChecked: false,
+        signal: confirmation.signal,
+      })
+      if (result.response !== 1 || confirmation.signal.aborted) return false
+      if (result.checkboxChecked === true) inheritedApproved.add(key)
+      return true
+    }
+    const inheritedProxies = createInheritedHostToolProxies({ workspaceRoot, confirm: confirmInheritedHost })
+    const approvedForRun = new Set<"file-change" | "command">()
+    const confirmProject = async (title: string, detail: string, signal: AbortSignal, category?: "file-change" | "command"): Promise<void> => {
+      signal.throwIfAborted()
+      await assertProjectAuthorized()
+      if (category !== undefined && approvedForRun.has(category)) return
+      if (input.host.isDestroyed()) throw new SubappPackageError("主机窗口不可用，无法确认项目操作。")
+      const result = await dialog.showMessageBox(input.host, {
+        type: "warning",
+        title,
+        message: `${request.installation.packageId} 的项目工作区操作`,
+        detail: `${detail.slice(0, 3500)}`,
+        buttons: ["取消", "允许本次操作"],
+        defaultId: 0,
+        cancelId: 0,
+        noLink: true,
+        ...(category === undefined ? {} : {
+          checkboxLabel: category === "command" ? "本次 AI 运行内允许执行项目命令，不再逐次确认" : "本次 AI 运行内允许同类文件修改，不再逐次确认",
+          checkboxChecked: false,
+        }),
+        signal,
+      })
+      if (result.response !== 1 || signal.aborted) throw new SubappPackageError("项目操作未获确认或已取消。")
+      if (category !== undefined && result.checkboxChecked === true) approvedForRun.add(category)
+      await assertProjectAuthorized()
+    }
+    const legacyProxies: ScopedAiToolProxies = {
+      readWorkspace: async (filePath, signal) => {
+        const result = await sdk.dispatch({ installation: request.installation, source: "service", request: { operation: "workspace.read", payload: { path: filePath } }, signal, jobId: request.jobId, occurrenceId: request.occurrenceId })
+        if (typeof result !== "string") throw new SubappPackageError("工作区读取结果无效。")
+        return result
+      },
+      writeWorkspace: async (filePath, content, signal) => {
+        await workspaceWriter.write({ installation: request.installation, relativePath: filePath, content, signal })
+      },
+      replaceWorkspace: async (filePath, expected, content, signal) => {
+        await workspaceWriter.replace({ installation: request.installation, relativePath: filePath, expected, content, signal })
+      },
+      gitStatus: async signal => {
+        return await commandRunner.gitStatus({ installation: request.installation, signal })
+      },
+      runReadOnlyCommand: async (program, args, signal) => {
+        return await commandRunner.runReadOnly({ installation: request.installation, program, args, signal })
+      },
+      fetchNetwork: async (url, signal) => {
+        const result = await sdk.dispatch({ installation: request.installation, source: "service", request: { operation: "network.fetch", payload: { url, method: "GET" } }, signal, jobId: request.jobId, occurrenceId: request.occurrenceId })
+        if (typeof result !== "object" || result === null || typeof (result as { status?: unknown }).status !== "number" || typeof (result as { body?: unknown }).body !== "string") throw new SubappPackageError("网络读取结果无效。")
+        return result as { status: number; body: string }
+      },
+    }
+    const projectProxies: ScopedAiToolProxies = project === undefined || binding === undefined ? {} : {
+      readWorkspace: async (filePath, signal) => { await assertProjectAuthorized(); signal.throwIfAborted(); return await project.readText(filePath) },
+      writeWorkspace: async (filePath, content, signal) => {
+        await confirmProject("确认创建项目文件", `项目：${binding.name}\n路径：${filePath}\n内容字节：${Buffer.byteLength(content, "utf8")}\n\n内容预览：\n${previewText(content)}`, signal, "file-change")
+        await checkpoint?.capturePaths([filePath])
+        await project.createFile(filePath, content)
+      },
+      replaceWorkspace: async (filePath, expected, content, signal) => {
+        await confirmProject("确认替换项目文件", `项目：${binding.name}\n路径：${filePath}\n旧内容字节：${Buffer.byteLength(expected, "utf8")}\n新内容字节：${Buffer.byteLength(content, "utf8")}\n\n变更预览：\n${previewTextChange(expected, content)}`, signal, "file-change")
+        await checkpoint?.capturePaths([filePath])
+        await project.replaceFile(filePath, expected, content)
+      },
+      applyPatch: async (operations, signal) => {
+        const summary = operations.map(operation => {
+          if (operation.type === "rename") return `rename ${operation.from} -> ${operation.to}`
+          if (operation.type === "edit") return `edit ${operation.path}`
+          return `${operation.type} ${operation.path ?? ""}`
+        }).join("\n")
+        await confirmProject("确认项目文件变更", `项目：${binding.name}\n操作：\n${summary}\n\n变更预览：\n${previewProjectPatch(operations)}`, signal, "file-change")
+        const affected: string[] = []
+        for (const operation of operations) {
+          if (operation.type === "rename") affected.push(operation.from, operation.to)
+          else if (operation.type !== "mkdir") affected.push(operation.path)
+        }
+        await checkpoint?.capturePaths(affected)
+        return await project.applyPatch(operations)
+      },
+      deleteFile: async (filePath, signal) => {
+        await confirmProject("确认删除项目文件", `项目：${binding.name}\n路径：${filePath}`, signal, "file-change")
+        await checkpoint?.capturePaths([filePath])
+        await project.deleteFile(filePath)
+      },
+      renameFile: async (from, to, signal) => {
+        await confirmProject("确认重命名项目文件", `项目：${binding.name}\n${from} -> ${to}`, signal, "file-change")
+        await checkpoint?.capturePaths([from, to])
+        await project.renameFile(from, to)
+      },
+      listDir: async (dirPath, signal) => { await assertProjectAuthorized(); signal.throwIfAborted(); return await project.listTree(dirPath ?? "") },
+      searchProject: async (query, dirPath, signal) => { await assertProjectAuthorized(); signal.throwIfAborted(); return await project.search(query, dirPath ?? "") },
+      gitStatus: async signal => { await assertProjectAuthorized(); return (await project.gitStatus(signal)).status },
+      gitDiff: async (relative, signal) => { await assertProjectAuthorized(); return (await project.gitDiff(relative, signal)).diff },
+      runProjectCommand: async (program, args, signal) => {
+        await confirmProject("确认执行项目命令", `项目：${binding.name}\n目录：${binding.rootPath}\n命令：${program} ${args.join(" ")}`, signal, "command")
+        return await project.runCommand(program, args, signal)
+      },
+    }
+    const proxies: ScopedAiToolProxies = project === undefined
+      ? { ...legacyProxies, ...inheritedProxies }
+      : { ...projectProxies, ...inheritedProxies, ...(legacyProxies.fetchNetwork === undefined ? {} : { fetchNetwork: legacyProxies.fetchNetwork }) }
+    return await ai.run({
+      installationId: request.installation.installationId,
+      sessionName: request.sessionName,
+      profile: request.profile,
+      model: await aiModels.resolve(request.installation.installationId, request.modelId),
+      prompt: request.prompt,
+      grantedCapabilities: request.installation.grant.capabilities,
+      signal: request.signal,
+      onProgress: request.onProgress,
+      ...proxies,
+    })
+  }
+  const sdk: SubappSdkBrokerDispatcher = new SubappSdkBrokerDispatcher(input.dataRoot, { id: workspaceId, root: workspaceRoot }, runSubappAi, async usage => await jobResources.charge(usage), {
     scheduler: jobs,
     canEnqueue: async (installationId): Promise<boolean> => {
       const installation = await installations.get(installationId)
@@ -195,7 +420,7 @@ export const openSubappPlatform = async (input: OpenSubappPlatformInput): Promis
       throw new SubappPackageError("请在当前可见且已授权的子应用中保存草稿。")
     signal?.throwIfAborted()
     await input.saveWeeklyDraft!(draft, signal)
-  }, input.knowledge, storageProvider)
+  }, input.knowledge, storageProvider, projectWorkspaces, chooseProjectDirectory, confirmProjectOperation, projectCheckpoints, confirmProjectBindPath)
   const onUiClose = { current: undefined as ((installationId: string) => void) | undefined }
   const runtimes: SubappRuntimeManager = new SubappRuntimeManager({
     installations,

@@ -1,6 +1,6 @@
 import { contextBridge, ipcRenderer } from "electron"
 
-import type { SubappAppCall, SubappAppCallResult, SubappAppJobStatus, SubappAppMethod, SubappEventMessage, SubappEventSource, SubappEventTopic, SubappEventTransactionResult } from "@pi/shared-types"
+import type { SubappAiToolActivity, SubappAppCall, SubappAppCallResult, SubappAppJobStatus, SubappAppMethod, SubappEventMessage, SubappEventSource, SubappEventTopic, SubappEventTransactionResult } from "@pi/shared-types"
 import type { SubappConditionalBatchResult, SubappDataCall, SubappDataClient, SubappDataOperationName, SubappDataResult, SubappJobStatus, SubappKnowledgeClient, SubappRecordCondition, SubappRecordEventTransactionResult, SubappRecordMutation, SubappRecordPage, SubappRecordQuery, SubappRecordTransactionAction, SubappRecordTransactionResult, SubappSdkOperation, SubappWeeklyDraft, SubappWeeklyDraftResult, SubappStorageEventTransactionResult, SubappStorageTransactionAction, SubappStorageTransactionCondition, SubappStorageTransactionResult, SubappTransactionalEvent, ViewSnapshot } from "@pi/shared-types"
 
 import { runCallbackTransaction, runCallbackTransactionAndEmit } from "./callback-transaction.ts"
@@ -112,7 +112,7 @@ ipcRenderer.on("pi-subapp:event", (_event, value: unknown) => {
   try { listener(message) } catch { /* 应用回调不能中断 IPC。 */ }
 })
 
-const features = new Set(["storage.kv", "storage.kv.delete", "storage.transaction", "storage.transactionAndEmit", "storage.transaction.callback", "storage.transaction.callback.query", "storage.transaction.callback.emit", "storage.records", "storage.records.get", "storage.records.query", "storage.records.query.numeric-range", "storage.records.batch", "storage.records.conditionalBatch", "storage.records.transaction", "storage.records.transactionAndEmit", "storage.records.models", "storage.records.models.indexes", "storage.blobs", "workspace", "workspace.files", "network.fetch", "browser.open", "knowledge.query", "knowledge.write", "knowledge.organize", "yach.weeklyDraft.save", "system.lifecycle", "system.theme", "tools", "jobs", "jobs.manage", "jobs.schedule", "jobs.scheduleRecurring", "jobs.emitEvent", "jobs.idempotency", "jobs.list", "jobs.delete", "ai.run", "ai.run.outputSchema", "ai.models", "ai.run.modelId", "service.call", "service.call.aiProgress", "service.call.aiLong", "events", "events.publish", "events.transactionRecords", "events.list", "events.subscribe"])
+const features = new Set(["storage.kv", "storage.kv.delete", "storage.transaction", "storage.transactionAndEmit", "storage.transaction.callback", "storage.transaction.callback.query", "storage.transaction.callback.emit", "storage.records", "storage.records.get", "storage.records.query", "storage.records.query.numeric-range", "storage.records.batch", "storage.records.conditionalBatch", "storage.records.transaction", "storage.records.transactionAndEmit", "storage.records.models", "storage.records.models.indexes", "storage.blobs", "workspace", "workspace.files", "workspace.project", "network.fetch", "browser.open", "knowledge.query", "knowledge.write", "knowledge.organize", "yach.weeklyDraft.save", "system.lifecycle", "system.theme", "tools", "jobs", "jobs.manage", "jobs.schedule", "jobs.scheduleRecurring", "jobs.emitEvent", "jobs.idempotency", "jobs.list", "jobs.delete", "ai.run", "ai.run.outputSchema", "ai.models", "ai.run.modelId", "service.call", "service.call.aiProgress", "service.call.aiLong", "events", "events.publish", "events.transactionRecords", "events.list", "events.subscribe"])
 let nextServiceCall = 0
 let nextAppCall = 0
 features.add("app.rpc")
@@ -230,6 +230,25 @@ const api = Object.freeze({
     list: async (path = "."): Promise<readonly string[]> => await invoke("workspace.list", { path }),
     writeText: async (path: string, content: string): Promise<void> => await invoke("workspace.writeText", { path, content }),
     delete: async (path: string): Promise<void> => await invoke("workspace.delete", { path }),
+    project: Object.freeze({
+      list: async (): Promise<readonly { bindingId: string; name: string; rootPath: string; createdAt: number }[]> => await invoke("workspace.project.list", {}),
+      bind: async (): Promise<{ bindingId: string; name: string; rootPath: string; createdAt: number } | undefined> => await invoke("workspace.project.bind", {}),
+      bindPath: async (rootPath: string): Promise<{ bindingId: string; name: string; rootPath: string; createdAt: number } | undefined> => await invoke("workspace.project.bindPath", { rootPath }),
+      remove: async (bindingId: string): Promise<boolean> => await invoke("workspace.project.remove", { bindingId }),
+      gitStatus: async (bindingId: string): Promise<{ branch: string; changedFiles: readonly string[]; status: string }> => await invoke("workspace.project.gitStatus", { bindingId }),
+      gitDiff: async (bindingId: string, path?: string): Promise<{ diff: string }> => await invoke("workspace.project.gitDiff", { bindingId, ...(path === undefined ? {} : { path }) }),
+      gitLog: async (bindingId: string, limit?: number): Promise<readonly { hash: string; subject: string; author: string; date: string }[]> => await invoke("workspace.project.gitLog", { bindingId, ...(limit === undefined ? {} : { limit }) }),
+      revert: async (bindingId: string, path: string): Promise<{ path: string; removed: boolean }> => await invoke("workspace.project.revert", { bindingId, path }),
+      gitCommit: async (bindingId: string, message: string, paths?: readonly string[]): Promise<{ commit: string; summary: string; files: readonly string[] }> => await invoke("workspace.project.gitCommit", { bindingId, message, ...(paths === undefined ? {} : { paths }) }),
+      gitBranches: async (bindingId: string): Promise<{ current: string; branches: readonly string[] }> => await invoke("workspace.project.gitBranches", { bindingId }),
+      gitCreateBranch: async (bindingId: string, name: string): Promise<{ current: string; branches: readonly string[] }> => await invoke("workspace.project.gitCreateBranch", { bindingId, name }),
+      gitSwitchBranch: async (bindingId: string, name: string): Promise<{ current: string; branches: readonly string[] }> => await invoke("workspace.project.gitSwitchBranch", { bindingId, name }),
+      commandsGet: async (bindingId: string): Promise<{ commands: Partial<Record<"test" | "typecheck" | "build" | "lint", string>> }> => await invoke("workspace.project.commandsGet", { bindingId }),
+      commandsSave: async (bindingId: string, commands: Partial<Record<"test" | "typecheck" | "build" | "lint", string>>): Promise<{ commands: Partial<Record<"test" | "typecheck" | "build" | "lint", string>> }> => await invoke("workspace.project.commandsSave", { bindingId, commands }),
+      runPreset: async (bindingId: string, name: "test" | "typecheck" | "build" | "lint"): Promise<{ exitCode: number; stdout: string; stderr: string; command: string; durationMs: number }> => await invoke("workspace.project.runPreset", { bindingId, name }),
+      checkpointsList: async (bindingId: string): Promise<{ checkpoints: readonly { checkpointId: string; createdAt: number; files: readonly string[]; rolledBack: boolean }[] }> => await invoke("workspace.project.checkpointsList", { bindingId }),
+      rollbackCheckpoint: async (bindingId: string, checkpointId: string): Promise<{ restored: string[] }> => await invoke("workspace.project.rollbackCheckpoint", { bindingId, checkpointId }),
+    }),
   }),
   system: Object.freeze({
     notify: async (title: string, body: string): Promise<void> => await invoke("system.notify", { title, body }),
@@ -246,7 +265,7 @@ const api = Object.freeze({
   }),
   ai: Object.freeze({
     models: async (): Promise<{ models: readonly { id: string; name: string }[]; modelId?: string }> => await invoke("ai.models", {}),
-    run: async (sessionName: string, profile: string, prompt: string, options?: { outputSchema?: Record<string, unknown>; modelId?: string }): Promise<{ output: string }> => await invoke("ai.run", { sessionName, profile, prompt, ...(options?.outputSchema === undefined ? {} : { outputSchema: options.outputSchema }), ...(options?.modelId === undefined ? {} : { modelId: options.modelId }) }),
+    run: async (sessionName: string, profile: string, prompt: string, options?: { outputSchema?: Record<string, unknown>; modelId?: string; projectBindingId?: string }): Promise<{ output: string; activity?: SubappAiToolActivity }> => await invoke("ai.run", { sessionName, profile, prompt, ...(options?.outputSchema === undefined ? {} : { outputSchema: options.outputSchema }), ...(options?.modelId === undefined ? {} : { modelId: options.modelId }), ...(options?.projectBindingId === undefined ? {} : { projectBindingId: options.projectBindingId }) }),
   }),
   tools: Object.freeze({ handle: (name: string, handler: ToolHandler): void => { if (!/^[a-z][a-z0-9_]{0,63}$/.test(name)) throw new Error("Subapp Tool 名称无效。"); if (toolHandlers.has(name)) throw new Error("Subapp Tool 已注册。"); toolHandlers.set(name, handler) } }),
   jobs: Object.freeze({

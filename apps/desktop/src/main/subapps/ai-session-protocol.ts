@@ -7,7 +7,7 @@ export type AiSessionRpcMessage =
   | { kind: "response"; id: string; ok: false; error: { name: string; message: string } }
   | { kind: "notify"; method: string; args: unknown[] }
 
-export type AiProxyMethod = "readWorkspace" | "writeWorkspace" | "replaceWorkspace" | "gitStatus" | "runReadOnlyCommand" | "fetchNetwork"
+export type AiProxyMethod = "readWorkspace" | "writeWorkspace" | "replaceWorkspace" | "gitStatus" | "runReadOnlyCommand" | "fetchNetwork" | "hostListDir" | "hostReadText" | "hostWriteText" | "hostEditText" | "hostRunShell"
 
 export type AiRunPromptWireInput = {
   runId: string

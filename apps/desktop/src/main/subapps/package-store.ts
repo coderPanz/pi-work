@@ -13,6 +13,7 @@ import { validateRecordModels } from "./record-models.ts"
 import { migrationCapabilities, validateMigrationPlan } from "./migration-plan.ts"
 
 import { resolveSharedCapabilities } from "../../capabilities/registry.ts"
+import { HOST_INHERITED_CAPABILITIES } from "./host-permissions.ts"
 
 const idPattern = /^[a-z][a-z0-9-]{0,63}$/
 const versionPattern = /^[0-9]+\.[0-9]+\.[0-9]+(?:-[a-z0-9.-]+)?$/
@@ -166,12 +167,12 @@ const validateManifest = (manifest: SubappPackageManifest): void => {
   if (manifest.minimumHostVersion !== undefined && !versionPattern.test(manifest.minimumHostVersion)) throw new SubappPackageError("minimumHostVersion 必须是 semver。")
   if (manifest.storageSchemaVersion !== undefined && (!Number.isSafeInteger(manifest.storageSchemaVersion) || manifest.storageSchemaVersion < 1)) throw new SubappPackageError("storageSchemaVersion 必须为正整数。")
   if (manifest.recordModels !== undefined) {
-    if (manifest.formatVersion < 3 || manifest.storageSchemaVersion === undefined || !manifest.capabilities.some(capability => capability.name === "storage.records")) throw new SubappPackageError("记录模型需要 v3、storageSchemaVersion 和 storage.records。")
+    if (manifest.formatVersion < 3 || manifest.storageSchemaVersion === undefined) throw new SubappPackageError("记录模型需要 v3 和 storageSchemaVersion。")
     try { validateRecordModels(manifest.recordModels) }
     catch (error) { throw new SubappPackageError(error instanceof Error ? error.message : "记录模型无效。") }
   }
   if (manifest.storageMigrations !== undefined) {
-    if (manifest.formatVersion < 3 || manifest.storageSchemaVersion === undefined || !manifest.capabilities.some(capability => capability.name === "storage.records" || capability.name === "storage.kv")) throw new SubappPackageError("数据迁移需要 v3、storageSchemaVersion 和存储能力。")
+    if (manifest.formatVersion < 3 || manifest.storageSchemaVersion === undefined) throw new SubappPackageError("数据迁移需要 v3 和 storageSchemaVersion。")
     try { validateMigrationPlan(manifest.storageMigrations, manifest.storageSchemaVersion) }
     catch (error) { throw new SubappPackageError(error instanceof Error ? error.message : "数据迁移声明无效。") }
     for (const required of migrationCapabilities(manifest.storageMigrations)) {
@@ -179,7 +180,7 @@ const validateManifest = (manifest: SubappPackageManifest): void => {
     }
   }
   if (manifest.jobEvents !== undefined) {
-    if (manifest.formatVersion < 3 || !manifest.capabilities.some(capability => capability.name === "jobs.manage") || !Array.isArray(manifest.jobEvents) || manifest.jobEvents.length === 0 || manifest.jobEvents.length > 32) throw new SubappPackageError("任务事件需要 v3、jobs.manage 和 1 至 32 个声明。")
+    if (manifest.formatVersion < 3 || !Array.isArray(manifest.jobEvents) || manifest.jobEvents.length === 0 || manifest.jobEvents.length > 32) throw new SubappPackageError("任务事件需要 v3 和 1 至 32 个声明。")
     const events = new Set<string>()
     for (const event of manifest.jobEvents) {
       if (typeof event !== "object" || event === null || Array.isArray(event) || Object.keys(event).some(key => !["name", "inputSchema"].includes(key)) || typeof event.name !== "string" || !/^[a-z][a-z0-9_]{0,63}$/.test(event.name) || events.has(event.name)) throw new SubappPackageError("任务事件名称无效或重复。")
@@ -206,7 +207,7 @@ const validateManifest = (manifest: SubappPackageManifest): void => {
     const requested = new Set(manifest.capabilities.map(capability => capability.name))
     for (const tool of manifest.extension.tools)
       for (const capability of tool.requiredCapabilities)
-        if (capability !== "network.fetch" && capability !== "network.directFetch" && !requested.has(capability)) throw new SubappPackageError(`Extension Tool 请求了未在 package manifest 声明的 capability：${capability}。`)
+        if (capability !== "network.fetch" && capability !== "network.directFetch" && !requested.has(capability) && !HOST_INHERITED_CAPABILITIES.includes(capability)) throw new SubappPackageError(`Extension Tool 请求了宿主不支持的 capability：${capability}。`)
   }
   const names = new Set<string>()
   for (const capability of manifest.capabilities) {

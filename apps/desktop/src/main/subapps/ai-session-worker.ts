@@ -72,6 +72,11 @@ const handleCall = async (method: string, args: unknown[]): Promise<unknown> => 
           else if (method === "gitStatus") proxies.gitStatus = async (_signal) => await proxyFor(input.runId, method, signal)() as string
           else if (method === "runReadOnlyCommand") proxies.runReadOnlyCommand = async (program, cmdArgs, _signal) => await proxyFor(input.runId, method, signal)(program, cmdArgs) as { exitCode: number; stdout: string; stderr: string }
           else if (method === "fetchNetwork") proxies.fetchNetwork = async (url, _signal) => await proxyFor(input.runId, method, signal)(url) as { status: number; body: string }
+          else if (method === "hostListDir") proxies.hostListDir = async (path, _signal) => await proxyFor(input.runId, method, signal)(path) as readonly string[]
+          else if (method === "hostReadText") proxies.hostReadText = async (path, _signal) => await proxyFor(input.runId, method, signal)(path) as string
+          else if (method === "hostWriteText") proxies.hostWriteText = async (path, content, _signal) => { await proxyFor(input.runId, method, signal)(path, content) }
+          else if (method === "hostEditText") proxies.hostEditText = async (path, oldText, newText, _signal) => { await proxyFor(input.runId, method, signal)(path, oldText, newText) }
+          else if (method === "hostRunShell") proxies.hostRunShell = async (command, _signal) => await proxyFor(input.runId, method, signal)(command) as { exitCode: number; stdout: string; stderr: string }
         }
         return await sessions.runPrompt({
           installationId: input.installationId,

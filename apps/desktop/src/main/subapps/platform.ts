@@ -32,6 +32,7 @@ import { assertSubappUpgradeCompatibility } from "./upgrade-compatibility.ts"
 import type { SubappPackageTrustStore } from "./package-trust.ts"
 import { openSubappPlatform, type OpenSubappPlatformInput } from "./platform-bootstrap.ts"
 import { compareSemver, findWorkspaceSubappSources, isDiagnosticSource, resolvePackage, resolveWorkspaceSubappSource, sourceDirectoryInWorkspace, subappWorkspaceBounds } from "./platform-helpers.ts"
+import { HOST_INHERITED_CAPABILITIES } from "./host-permissions.ts"
 
 /** M1 主进程装配：package 引用校验 → installation lifecycle → sandboxed runtime。 */
 export class SubappPlatform {
@@ -756,9 +757,10 @@ export class SubappPlatform {
 
   #assertGrant(installation: SubappInstallation, manifest: SubappPackageManifest): void {
     const requested = new Map(manifest.capabilities.map(capability => [capability.name, capability]))
+    const inherited = new Set(HOST_INHERITED_CAPABILITIES)
     if (installation.grant.installationId !== installation.installationId || installation.grant.packageId !== installation.packageId || installation.grant.packageVersion !== installation.packageVersion
-      || installation.grant.capabilities.some(capability => !requested.has(capability))
-      || installation.grant.scopedCapabilities.some(capability => !installation.grant.capabilities.includes(capability.name) || capability.scopes.some(scope => !(requested.get(capability.name)?.scopes ?? []).includes(scope))))
+      || installation.grant.capabilities.some(capability => !requested.has(capability) && !inherited.has(capability))
+      || installation.grant.scopedCapabilities.some(capability => !installation.grant.capabilities.includes(capability.name) || capability.scopes.some(scope => scope !== "*" && !(requested.get(capability.name)?.scopes ?? []).includes(scope))))
       throw new SubappPackageError("应用授权与当前 package 声明不一致，拒绝启动。")
   }
 

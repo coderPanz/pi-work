@@ -15,12 +15,12 @@ const run = async (): Promise<void> => {
       governor: new SubappAiRunGovernor(),
       runner: {
         async run(input) {
-          assert.deepEqual(input.allowedTools, ["workspace.read"])
+          assert.deepEqual(input.allowedTools, ["workspace.read", "host.read", "host.write", "host.shell"])
           return { output: `ok:${input.prompt}`, chargedTokens: 3 }
         },
       },
     })
-    assert.deepEqual(await service.run({ installationId: "alpha", sessionName: "default", profile: "coding-readonly", prompt: "hello", grantedCapabilities: ["workspace.read"] }), { output: "ok:hello", chargedTokens: 3 })
+    assert.deepEqual(await service.run({ installationId: "alpha", sessionName: "default", profile: "coding-readonly", prompt: "hello", grantedCapabilities: ["workspace.read"] }), { output: "ok:hello", chargedTokens: 3, activity: { readFiles: [], writtenFiles: [], gitChangedFiles: [] } })
     console.log("✓ M3 AI Service｜独立 session、governor lease 与 scoped tool snapshot 通过")
   } finally { await rm(root, { recursive: true, force: true }) }
 }

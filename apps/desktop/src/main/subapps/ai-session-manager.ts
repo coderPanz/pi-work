@@ -135,9 +135,17 @@ export class SubappAiSessionManager {
       ...(input.readWorkspace === undefined ? [] : [workspaceReadExtension(input.readWorkspace, toolSignal)]),
       ...(input.writeWorkspace === undefined ? [] : [workspaceWriteExtension(input.writeWorkspace, toolSignal)]),
       ...(input.replaceWorkspace === undefined ? [] : [workspaceReplaceExtension(input.replaceWorkspace, toolSignal)]),
+      ...(input.applyPatch === undefined ? [] : [workspacePatchExtension(input.applyPatch, toolSignal)]),
+      ...(input.deleteFile === undefined && input.renameFile === undefined ? [] : [workspaceManageExtension(input.deleteFile, input.renameFile, toolSignal)]),
+      ...(input.listDir === undefined && input.searchProject === undefined ? [] : [projectSearchExtension(input.listDir, input.searchProject, toolSignal)]),
       ...(input.gitStatus === undefined ? [] : [gitStatusExtension(input.gitStatus, toolSignal)]),
+      ...(input.gitDiff === undefined ? [] : [gitDiffExtension(input.gitDiff, toolSignal)]),
       ...(input.runReadOnlyCommand === undefined ? [] : [readOnlyCommandExtension(input.runReadOnlyCommand, toolSignal)]),
+      ...(input.runProjectCommand === undefined ? [] : [projectCommandExtension(input.runProjectCommand, toolSignal)]),
       ...(input.fetchNetwork === undefined ? [] : [networkReadExtension(input.fetchNetwork, toolSignal)]),
+      ...(input.hostListDir === undefined && input.hostReadText === undefined && input.hostWriteText === undefined && input.hostEditText === undefined && input.hostRunShell === undefined
+        ? []
+        : [hostAccessExtension(input, toolSignal)]),
     ]
     const installed: typeof extensions = []
     this.#running.add(key)
@@ -229,6 +237,104 @@ export class SubappAiSessionManager {
 export type SubappAiSessionManagerApi = Pick<SubappAiSessionManager,
   "saveContextSnapshot" | "readContextSnapshot" | "openDefault" | "openSession" | "runPrompt" |
   "closeSession" | "closeInstallation" | "close">
+
+const truncateToolText = (value: string, max = 48_000): string => value.length > max ? `${value.slice(0, max)}\n…（内容过长，已截断）` : value
+
+/** 默认继承主应用的本机文件/命令工具：list_dir、read、write、edit、bash。 */
+const hostAccessExtension = (input: Pick<ScopedAiToolProxies, "hostListDir" | "hostReadText" | "hostWriteText" | "hostEditText" | "hostRunShell">, signal: AbortSignal) => defineExtension({
+  name: "subapp-host-inherited",
+  tools: [
+    ...(input.hostListDir === undefined ? [] : [defineTool({
+      name: "list_dir",
+      description: "列出本机目录内容（继承主应用权限）；path 可为绝对路径、~/ 路径或相对于主应用工作区的路径，省略时列出工作区根目录。",
+      parameters: Type.Object({ path: Type.Optional(Type.String({ maxLength: 2048 })) }),
+      replay: "safe",
+      async execute({ path }) {
+        try {
+          signal.throwIfAborted()
+          const entries = await input.hostListDir!(path, signal)
+          signal.throwIfAborted()
+          return { output: [{ type: "text" as const, text: truncateToolText(entries.join("\n") || "（空目录）") }] }
+        } catch (error) {
+          return { isError: true, output: [{ type: "text" as const, text: error instanceof Error ? error.message : "目录读取失败。" }] }
+        }
+      },
+    })]),
+    ...(input.hostReadText === undefined ? [] : [defineTool({
+      name: "read",
+      description: "读取本机文本文件（继承主应用权限）；path 可为绝对路径、~/ 路径或相对于主应用工作区的路径；可用 offset/limit 按行读取。",
+      parameters: Type.Object({
+        path: Type.String({ minLength: 1, maxLength: 2048 }),
+        offset: Type.Optional(Type.Integer({ minimum: 1 })),
+        limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 2000 })),
+      }),
+      replay: "safe",
+      async execute({ path, offset, limit }) {
+        try {
+          signal.throwIfAborted()
+          const text = await input.hostReadText!(path, signal)
+          signal.throwIfAborted()
+          if (offset === undefined && limit === undefined) return { output: [{ type: "text" as const, text: truncateToolText(text) }] }
+          const lines = text.split(/\r?\n/)
+          const start = Math.max(0, (offset ?? 1) - 1)
+          const slice = lines.slice(start, start + (limit ?? 2000))
+          return { output: [{ type: "text" as const, text: truncateToolText(slice.join("\n")) }] }
+        } catch (error) {
+          return { isError: true, output: [{ type: "text" as const, text: error instanceof Error ? error.message : "文件读取失败。" }] }
+        }
+      },
+    })]),
+    ...(input.hostWriteText === undefined ? [] : [defineTool({
+      name: "write",
+      description: "写入本机文件（继承主应用权限）；会自动创建父目录，写入前由宿主确认。",
+      parameters: Type.Object({ path: Type.String({ minLength: 1, maxLength: 2048 }), content: Type.String() }),
+      replay: "unsafe",
+      executionMode: "sequential",
+      async execute({ path, content }) {
+        try {
+          signal.throwIfAborted()
+          await input.hostWriteText!(path, content, signal)
+          return { output: [{ type: "text" as const, text: "文件已写入。" }] }
+        } catch (error) {
+          return { isError: true, output: [{ type: "text" as const, text: error instanceof Error ? error.message : "文件写入失败或未获确认。" }] }
+        }
+      },
+    })]),
+    ...(input.hostEditText === undefined ? [] : [defineTool({
+      name: "edit",
+      description: "精确替换本机文件中的一段文本（继承主应用权限）；oldText 必须唯一匹配；写入前由宿主确认。",
+      parameters: Type.Object({ path: Type.String({ minLength: 1, maxLength: 2048 }), oldText: Type.String({ minLength: 1 }), newText: Type.String() }),
+      replay: "unsafe",
+      executionMode: "sequential",
+      async execute({ path, oldText, newText }) {
+        try {
+          signal.throwIfAborted()
+          await input.hostEditText!(path, oldText, newText, signal)
+          return { output: [{ type: "text" as const, text: "文件已编辑。" }] }
+        } catch (error) {
+          return { isError: true, output: [{ type: "text" as const, text: error instanceof Error ? error.message : "文件编辑失败或未获确认。" }] }
+        }
+      },
+    })]),
+    ...(input.hostRunShell === undefined ? [] : [defineTool({
+      name: "bash",
+      description: "在本机主应用工作区执行 shell 命令（继承主应用权限）；只读浏览命令可直接运行，其他命令由宿主确认；可访问 ~/Desktop 等本机路径。",
+      parameters: Type.Object({ command: Type.String({ minLength: 1, maxLength: 4000 }) }),
+      replay: "unsafe",
+      executionMode: "sequential",
+      async execute({ command }) {
+        try {
+          signal.throwIfAborted()
+          const result = await input.hostRunShell!(command, signal)
+          signal.throwIfAborted()
+          return { output: [{ type: "text" as const, text: truncateToolText(`exitCode: ${result.exitCode}\nstdout:\n${result.stdout}\nstderr:\n${result.stderr}`) }] }
+        } catch (error) {
+          return { isError: true, output: [{ type: "text" as const, text: error instanceof Error ? error.message : "命令执行失败或未获确认。" }] }
+        }
+      },
+    })]),
+  ],
+})
 
 const workspaceReadExtension = (read: (path: string, signal: AbortSignal) => Promise<string>, signal: AbortSignal) => defineExtension({
   name: "subapp-workspace-read",
@@ -348,6 +454,161 @@ const networkReadExtension = (fetch: (url: string, signal: AbortSignal) => Promi
         return { output: [{ type: "text" as const, text: `HTTP ${result.status}\n${result.body}` }] }
       } catch {
         return { isError: true, output: [{ type: "text" as const, text: "无法读取该地址，请检查网络和响应大小。" }] }
+      }
+    },
+  })],
+})
+
+const workspacePatchExtension = (apply: NonNullable<ScopedAiToolProxies["applyPatch"]>, signal: AbortSignal) => defineExtension({
+  name: "subapp-workspace-patch",
+  tools: [defineTool({
+    name: "apply_patch",
+    description: "在已绑定的项目目录内一次确认后执行多个文件操作：create 创建新文件、replace 替换完整内容、edit 替换匹配文本、delete 删除文件、rename 重命名、mkdir 创建目录。路径都必须是项目根目录内的相对路径。",
+    parameters: Type.Object({
+      operations: Type.Array(Type.Object({
+        type: Type.Union([Type.Literal("create"), Type.Literal("replace"), Type.Literal("edit"), Type.Literal("delete"), Type.Literal("rename"), Type.Literal("mkdir")]),
+        path: Type.Optional(Type.String({ maxLength: 1024 })),
+        content: Type.Optional(Type.String()),
+        expected: Type.Optional(Type.String()),
+        oldText: Type.Optional(Type.String()),
+        newText: Type.Optional(Type.String()),
+        all: Type.Optional(Type.Boolean()),
+        from: Type.Optional(Type.String({ maxLength: 1024 })),
+        to: Type.Optional(Type.String({ maxLength: 1024 })),
+      }), { minItems: 1, maxItems: 50 }),
+    }),
+    replay: "unsafe",
+    executionMode: "sequential",
+    async execute({ operations }) {
+      try {
+        signal.throwIfAborted()
+        const result = await apply(operations as never, signal)
+        signal.throwIfAborted()
+        return { output: [{ type: "text" as const, text: `已应用项目文件变更：${result.changedFiles.join("、") || "无文件变化"}` }], details: { changedFiles: [...result.changedFiles] } }
+      } catch (error) {
+        return { isError: true, output: [{ type: "text" as const, text: error instanceof Error ? error.message : "项目文件变更失败或未获确认。" }] }
+      }
+    },
+  })],
+})
+
+const workspaceManageExtension = (remove: ScopedAiToolProxies["deleteFile"], rename: ScopedAiToolProxies["renameFile"], signal: AbortSignal) => defineExtension({
+  name: "subapp-workspace-manage",
+  tools: [
+    ...(remove === undefined ? [] : [defineTool({
+      name: "delete_project_file",
+      description: "删除已绑定项目目录内的一个普通文本文件；需要用户确认。",
+      parameters: Type.Object({ path: Type.String({ minLength: 1, maxLength: 1024 }) }),
+      replay: "unsafe",
+      executionMode: "sequential",
+      async execute({ path }) {
+        try {
+          signal.throwIfAborted()
+          await remove(path, signal)
+          signal.throwIfAborted()
+          return { output: [{ type: "text" as const, text: `已删除文件：${path}` }] }
+        } catch (error) {
+          return { isError: true, output: [{ type: "text" as const, text: error instanceof Error ? error.message : "文件删除失败或未获确认。" }] }
+        }
+      },
+    })]),
+    ...(rename === undefined ? [] : [defineTool({
+      name: "rename_project_file",
+      description: "重命名已绑定项目目录内的一个普通文件；目标不能已存在；需要用户确认。",
+      parameters: Type.Object({ from: Type.String({ minLength: 1, maxLength: 1024 }), to: Type.String({ minLength: 1, maxLength: 1024 }) }),
+      replay: "unsafe",
+      executionMode: "sequential",
+      async execute({ from, to }) {
+        try {
+          signal.throwIfAborted()
+          await rename(from, to, signal)
+          signal.throwIfAborted()
+          return { output: [{ type: "text" as const, text: `已重命名：${from} → ${to}` }] }
+        } catch (error) {
+          return { isError: true, output: [{ type: "text" as const, text: error instanceof Error ? error.message : "文件重命名失败或未获确认。" }] }
+        }
+      },
+    })]),
+  ],
+})
+
+const projectSearchExtension = (listDir: ScopedAiToolProxies["listDir"], searchProject: ScopedAiToolProxies["searchProject"], signal: AbortSignal) => defineExtension({
+  name: "subapp-project-search",
+  tools: [
+    ...(listDir === undefined ? [] : [defineTool({
+      name: "list_project_files",
+      description: "列出已绑定项目目录内的文件和目录，自动跳过 .git、node_modules、dist、build 等目录。",
+      parameters: Type.Object({ path: Type.Optional(Type.String({ maxLength: 1024 })) }),
+      replay: "safe",
+      executionMode: "sequential",
+      async execute({ path }) {
+        try {
+          signal.throwIfAborted()
+          const entries = await listDir(path, signal)
+          signal.throwIfAborted()
+          return { output: [{ type: "text" as const, text: entries.length === 0 ? "目录为空。" : entries.join("\n") }] }
+        } catch (error) {
+          return { isError: true, output: [{ type: "text" as const, text: error instanceof Error ? error.message : "目录读取失败。" }] }
+        }
+      },
+    })]),
+    ...(searchProject === undefined ? [] : [defineTool({
+      name: "search_project",
+      description: "在已绑定项目目录中按文件名或文本内容搜索关键词，返回匹配路径与行文本。",
+      parameters: Type.Object({ query: Type.String({ minLength: 1, maxLength: 200 }), path: Type.Optional(Type.String({ maxLength: 1024 })) }),
+      replay: "safe",
+      executionMode: "sequential",
+      async execute({ query, path }) {
+        try {
+          signal.throwIfAborted()
+          const results = await searchProject(query, path, signal)
+          signal.throwIfAborted()
+          return { output: [{ type: "text" as const, text: results.length === 0 ? "没有匹配结果。" : results.join("\n") }] }
+        } catch (error) {
+          return { isError: true, output: [{ type: "text" as const, text: error instanceof Error ? error.message : "项目搜索失败。" }] }
+        }
+      },
+    })]),
+  ],
+})
+
+const gitDiffExtension = (diff: NonNullable<ScopedAiToolProxies["gitDiff"]>, signal: AbortSignal) => defineExtension({
+  name: "subapp-git-diff",
+  tools: [defineTool({
+    name: "inspect_git_diff",
+    description: "读取当前项目未暂存的 Git diff；可只查看指定相对路径。",
+    parameters: Type.Object({ path: Type.Optional(Type.String({ maxLength: 1024 })) }),
+    replay: "safe",
+    executionMode: "sequential",
+    async execute({ path }) {
+      try {
+        signal.throwIfAborted()
+        const value = await diff(path, signal)
+        signal.throwIfAborted()
+        return { output: [{ type: "text" as const, text: value.trim().length === 0 ? "当前没有未暂存的 Git 变更。" : value }] }
+      } catch (error) {
+        return { isError: true, output: [{ type: "text" as const, text: error instanceof Error ? error.message : "Git diff 读取失败。" }] }
+      }
+    },
+  })],
+})
+
+const projectCommandExtension = (run: NonNullable<ScopedAiToolProxies["runProjectCommand"]>, signal: AbortSignal) => defineExtension({
+  name: "subapp-project-command",
+  tools: [defineTool({
+    name: "run_project_command",
+    description: "在已绑定项目根目录执行项目命令（如测试、类型检查、构建、lint），例如 pnpm test 或 tsc --noEmit。每次执行前需要用户确认；不经过 shell。",
+    parameters: Type.Object({ program: Type.String({ minLength: 1, maxLength: 200 }), args: Type.Optional(Type.Array(Type.String({ maxLength: 4096 }), { maxItems: 64 })) }),
+    replay: "unsafe",
+    executionMode: "sequential",
+    async execute({ program, args = [] }) {
+      try {
+        signal.throwIfAborted()
+        const result = await run(program, args, signal)
+        signal.throwIfAborted()
+        return { output: [{ type: "text" as const, text: `exitCode: ${result.exitCode}\nstdout:\n${result.stdout}\nstderr:\n${result.stderr}` }], details: { exitCode: result.exitCode } }
+      } catch (error) {
+        return { isError: true, output: [{ type: "text" as const, text: error instanceof Error ? error.message : "项目命令未完成、被拒绝或已取消。" }] }
       }
     },
   })],

@@ -803,8 +803,8 @@ class ElectronSubappRuntime implements SubappRuntimeHandle {
       allowedCallers: ["subapp"], requiredCapabilities: ["storage.records"], inputSchema: { type: "object" }, outputSchema: { type: "null" },
     } : data === undefined ? this.#methods.get(method) : { ...data, inputSchema: dataServiceInput(data) }
     if (declaration === undefined || !declaration.allowedCallers.includes(hostCall?.source ?? "ui")) return serviceError("undeclared", "Service 方法未声明或未向调用方公开。")
-    if (aiProgress !== undefined && (ui === undefined || aiProgress !== true || !declaration.requiredCapabilities.includes("ai.run"))) return serviceError("invalid_argument", "AI 进度仅可用于声明 ai.run 的 Service 方法。")
-    const maxTimeout = hostCall?.queued === true || declaration.requiredCapabilities.includes("ai.run") ? 300_000 : 30_000
+    if (aiProgress !== undefined && (ui === undefined || aiProgress !== true || !this.#installation.grant.capabilities.includes("ai.run"))) return serviceError("invalid_argument", "AI 进度仅可用于已继承 ai.run 权限的 Service 方法。")
+    const maxTimeout = hostCall?.queued === true || declaration.requiredCapabilities.includes("ai.run") || this.#installation.grant.capabilities.includes("ai.run") ? 300_000 : 30_000
     if (timeoutMs !== undefined && (!Number.isInteger(timeoutMs) || typeof timeoutMs !== "number" || timeoutMs < 1 || timeoutMs > maxTimeout)) return serviceError("invalid_argument", `Service 调用超时必须为 1 至 ${maxTimeout} 毫秒。`)
     if (!isServiceJson(input) || !matchesServiceSchema(input, declaration.inputSchema)) return serviceError("invalid_argument", "Service 方法输入不符合声明。")
     if (declaration.requiredCapabilities.some(capability => capability !== "network.fetch" && capability !== "network.directFetch" && !this.#installation.grant.capabilities.includes(capability))) return serviceError("denied", "Service 方法所需能力未获授权。")
@@ -857,9 +857,8 @@ class ElectronSubappRuntime implements SubappRuntimeHandle {
       this.#host.contentView.addChildView(view)
       view.setBounds({ x: 0, y: 0, width: 1, height: 1 })
       const contents = view.webContents
-      const allowed = new Set(declaration.requiredCapabilities)
-      const grant = { ...this.#installation.grant, capabilities: this.#installation.grant.capabilities.filter(capability => allowed.has(capability)), scopedCapabilities: this.#installation.grant.scopedCapabilities.filter(capability => allowed.has(capability.name)) }
-      const installation = { ...this.#installation, grant }
+      // SubApp 默认继承主应用权限：Service 调用期间不按单个方法的 requiredCapabilities 裁剪宿主能力。
+      const installation = this.#installation
       // 公开写方法与数据写操作共用同一条记录写入边界。
       const writeCollection = data?.writeCollection ?? declaration.exposure?.writeCollection
       sdkSenders.set(contents.id, async request => {

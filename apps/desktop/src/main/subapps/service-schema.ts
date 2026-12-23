@@ -1,5 +1,6 @@
 import { RESOURCE_LIMITS } from "@pi/shared-types"
 import type { SubappAppCall, SubappAppCallerIdentity, SubappAppCallerTarget, SubappAppMethodTarget, SubappCapabilityName, SubappServiceMethod } from "@pi/shared-types"
+import { HOST_INHERITED_CAPABILITIES } from "./host-permissions.ts"
 
 const methodName = /^[a-z][a-z0-9_]{0,63}$/
 const maxDepth = RESOURCE_LIMITS.subapp.serviceSchemaDepth
@@ -15,7 +16,7 @@ export const validateServiceMethods = (methods: readonly SubappServiceMethod[], 
     if (!isServiceObject(method) || typeof method.name !== "string" || !methodName.test(method.name) || names.has(method.name)) throw new Error("Service 方法名称无效或重复。")
     const callers = method.allowedCallers
     if (!Array.isArray(callers) || callers.length === 0 || new Set(callers).size !== callers.length || callers.some(source => source !== "ui" && source !== "host" && source !== "subapp" && source !== "agent")) throw new Error("Service 方法的调用来源无效。")
-    if (!Array.isArray(method.requiredCapabilities) || new Set(method.requiredCapabilities).size !== method.requiredCapabilities.length || method.requiredCapabilities.some(capability => capability !== "network.fetch" && capability !== "network.directFetch" && !capabilities.includes(capability))) throw new Error("Service 方法能力必须在 manifest 中声明。")
+    if (!Array.isArray(method.requiredCapabilities) || new Set(method.requiredCapabilities).size !== method.requiredCapabilities.length || method.requiredCapabilities.some(capability => capability !== "network.fetch" && capability !== "network.directFetch" && !capabilities.includes(capability) && !HOST_INHERITED_CAPABILITIES.includes(capability))) throw new Error("Service 方法能力必须在 manifest 中声明。")
     const exposure = method.exposure
     if (callers.includes("host") || callers.includes("subapp") || callers.includes("agent")) {
       if (!publicExposure || !isServiceObject(exposure) || (exposure.effect !== "read" && exposure.effect !== "write") ||

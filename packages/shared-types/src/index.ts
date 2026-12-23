@@ -144,6 +144,7 @@ export type {
   SubappJob,
   SubappJobSummary,
   SubappJobStatus,
+  SubappAiToolActivity,
   SubappSdkOperation,
   SubappRecordMutation,
   SubappRecordCondition,

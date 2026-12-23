@@ -1,6 +1,6 @@
 import type { JsonValue } from "@earendil-works/chord"
 import { RESOURCE_LIMITS } from "@pi/shared-types"
-import type { SubappInstallation, SubappJob, SubappJobEvent, SubappJobStatus, SubappRecordModel, SubappSdkRequest, SubappWeeklyDraft, SubappWeeklyDraftAttachment, SubappWeeklyDraftResult, SubappTransactionalEvent, ViewSnapshot } from "@pi/shared-types"
+import type { SubappAiToolActivity, SubappInstallation, SubappJob, SubappJobEvent, SubappJobStatus, SubappRecordModel, SubappSdkRequest, SubappWeeklyDraft, SubappWeeklyDraftAttachment, SubappWeeklyDraftResult, SubappTransactionalEvent, ViewSnapshot } from "@pi/shared-types"
 import type { SubappJobResource } from "./job-resource-governor.ts"
 
 import { constants } from "node:fs"
@@ -20,6 +20,7 @@ import { SubappPackageError } from "./package-store.ts"
 import { isServiceJson, matchesServiceSchema, validateJsonSchema } from "./service-schema.ts"
 import type { SubappKnowledgeGateway } from "./knowledge-gateway.ts"
 import { dispatchSubappKnowledge, knowledgeOperations } from "./knowledge-sdk.ts"
+import { parseProjectCommandLine, ProjectWorkspace, projectCommandPresetNames, type ProjectWorkspaceBinding, type SubappProjectCheckpoints, type SubappProjectWorkspaces } from "./project-workspace.ts"
 
 const maxNetworkRequestsPerInstallation = RESOURCE_LIMITS.subapp.sdkMaxNetworkRequestsPerInstallation
 const maxRequestsPerInstallation = RESOURCE_LIMITS.subapp.sdkMaxRequestsPerInstallation
@@ -40,7 +41,7 @@ export class SubappSdkBrokerDispatcher implements SubappSdkDispatcher {
   readonly #requests = new Map<string, number>()
   readonly #workspace: { id: string; root: string }
   readonly #auditFile: string
-  readonly #aiRun?: (input: { installation: SubappInstallation; sessionName: string; profile: SubappAiProfile; prompt: string; modelId?: string; signal?: AbortSignal; jobId?: string; occurrenceId?: string; onProgress?: (snapshot: ViewSnapshot) => void }) => Promise<{ output: string; textOutput?: string; chargedTokens: number }>
+  readonly #aiRun?: (input: { installation: SubappInstallation; sessionName: string; profile: SubappAiProfile; prompt: string; modelId?: string; signal?: AbortSignal; jobId?: string; occurrenceId?: string; onProgress?: (snapshot: ViewSnapshot) => void; projectBindingId?: string }) => Promise<{ output: string; textOutput?: string; chargedTokens: number; activity?: SubappAiToolActivity }>
   readonly #aiModels?: (installation: SubappInstallation) => Promise<{ models: readonly { id: string; name: string }[]; modelId?: string }>
   readonly #saveWeeklyDraft?: (installation: SubappInstallation, draft: SubappWeeklyDraft, signal?: AbortSignal) => Promise<void>
   readonly #browserOpen?: (installation: SubappInstallation, url: string) => void
@@ -52,10 +53,15 @@ export class SubappSdkBrokerDispatcher implements SubappSdkDispatcher {
   #closing = false
   #events?: SubappEventBusApi
   readonly #knowledge?: SubappKnowledgeGateway
+  readonly #projectWorkspaces?: SubappProjectWorkspaces
+  readonly #chooseProjectDirectory?: () => Promise<string | undefined>
+  readonly #confirmProjectOperation?: (input: { installation: SubappInstallation; binding: ProjectWorkspaceBinding; action: "revert" | "commit" | "branch" | "command" | "rollback"; detail: string; signal?: AbortSignal }) => Promise<boolean>
+  readonly #projectCheckpoints?: SubappProjectCheckpoints
+  readonly #confirmProjectBindPath?: (input: { installation: SubappInstallation; rootPath: string; detail: string; signal?: AbortSignal }) => Promise<boolean>
 
   bindEvents(events: SubappEventBusApi): void { this.#events = events }
 
-  constructor(dataRoot: string, workspace: { id: string; root: string }, aiRun?: (input: { installation: SubappInstallation; sessionName: string; profile: SubappAiProfile; prompt: string; modelId?: string; signal?: AbortSignal; jobId?: string; occurrenceId?: string; onProgress?: (snapshot: ViewSnapshot) => void }) => Promise<{ output: string; textOutput?: string; chargedTokens: number }>, charge?: (input: { installationId: string; jobId?: string; occurrenceId?: string; resource: SubappJobResource; amount: number; consumed?: boolean }) => void | Promise<void>, jobs?: { scheduler: SubappJobSchedulerApi; canEnqueue: (installationId: string) => Promise<boolean>; canDeliver?: (installationId: string) => Promise<boolean> }, onJobRequest?: (jobId: string, occurrenceId: string) => () => void, aiModels?: (installation: SubappInstallation) => Promise<{ models: readonly { id: string; name: string }[]; modelId?: string }>, browserOpen?: (installation: SubappInstallation, url: string) => void, saveWeeklyDraft?: (installation: SubappInstallation, draft: SubappWeeklyDraft, signal?: AbortSignal) => Promise<void>, knowledge?: SubappKnowledgeGateway, storageProvider?: SubappStorageProvider) {
+  constructor(dataRoot: string, workspace: { id: string; root: string }, aiRun?: (input: { installation: SubappInstallation; sessionName: string; profile: SubappAiProfile; prompt: string; modelId?: string; signal?: AbortSignal; jobId?: string; occurrenceId?: string; onProgress?: (snapshot: ViewSnapshot) => void; projectBindingId?: string }) => Promise<{ output: string; textOutput?: string; chargedTokens: number; activity?: SubappAiToolActivity }>, charge?: (input: { installationId: string; jobId?: string; occurrenceId?: string; resource: SubappJobResource; amount: number; consumed?: boolean }) => void | Promise<void>, jobs?: { scheduler: SubappJobSchedulerApi; canEnqueue: (installationId: string) => Promise<boolean>; canDeliver?: (installationId: string) => Promise<boolean> }, onJobRequest?: (jobId: string, occurrenceId: string) => () => void, aiModels?: (installation: SubappInstallation) => Promise<{ models: readonly { id: string; name: string }[]; modelId?: string }>, browserOpen?: (installation: SubappInstallation, url: string) => void, saveWeeklyDraft?: (installation: SubappInstallation, draft: SubappWeeklyDraft, signal?: AbortSignal) => Promise<void>, knowledge?: SubappKnowledgeGateway, storageProvider?: SubappStorageProvider, projectWorkspaces?: SubappProjectWorkspaces, chooseProjectDirectory?: () => Promise<string | undefined>, confirmProjectOperation?: (input: { installation: SubappInstallation; binding: ProjectWorkspaceBinding; action: "revert" | "commit" | "branch" | "command" | "rollback"; detail: string; signal?: AbortSignal }) => Promise<boolean>, projectCheckpoints?: SubappProjectCheckpoints, confirmProjectBindPath?: (input: { installation: SubappInstallation; rootPath: string; detail: string; signal?: AbortSignal }) => Promise<boolean>) {
     this.#workspace = { id: workspace.id, root: path.resolve(workspace.root) }
     this.#auditFile = path.join(path.resolve(dataRoot), "subapps", "audit", "sdk.jsonl")
     this.#aiRun = aiRun
@@ -63,6 +69,11 @@ export class SubappSdkBrokerDispatcher implements SubappSdkDispatcher {
     this.#browserOpen = browserOpen
     this.#saveWeeklyDraft = saveWeeklyDraft
     this.#knowledge = knowledge
+    this.#projectWorkspaces = projectWorkspaces
+    this.#chooseProjectDirectory = chooseProjectDirectory
+    this.#confirmProjectOperation = confirmProjectOperation
+    this.#projectCheckpoints = projectCheckpoints
+    this.#confirmProjectBindPath = confirmProjectBindPath
     this.#storageProvider = storageProvider ?? createSubappStorageProvider({ dataRoot: `${path.resolve(dataRoot)}/subapps` })
     this.#charge = charge
     this.#jobs = jobs
@@ -198,8 +209,14 @@ export class SubappSdkBrokerDispatcher implements SubappSdkDispatcher {
         try { validateJsonSchema(outputSchema) } catch { throw new SubappPackageError("AI 输出 schema 无效或包含不支持的约束。") }
       }
       if (this.#aiRun === undefined) throw new SubappPackageError("Host 未配置 Subapp AI runner。")
+      const projectBindingId = request.payload["projectBindingId"]
+      if (projectBindingId !== undefined) {
+        if (typeof projectBindingId !== "string" || projectBindingId.length === 0 || projectBindingId.length > 128) throw new SubappPackageError("项目工作区绑定 ID 无效。")
+        if (!installation.grant.capabilities.includes("workspace.project")) throw new SubappPackageError("用户未授予 workspace.project capability。")
+        if (this.#projectWorkspaces === undefined || await this.#projectWorkspaces.get(installation.installationId, projectBindingId) === undefined) throw new SubappPackageError("项目工作区绑定不存在或已移除。")
+      }
       await this.#charge?.({ installationId: installation.installationId, jobId: input.jobId, occurrenceId: input.occurrenceId, resource: "aiTokens", amount: 0 })
-      const result = await this.#aiRun({ installation, sessionName, profile: profile as SubappAiProfile, prompt, ...(typeof modelId === "string" ? { modelId } : {}), signal: input.signal, jobId: input.jobId, occurrenceId: input.occurrenceId, onProgress: input.onAiProgress })
+      const result = await this.#aiRun({ installation, sessionName, profile: profile as SubappAiProfile, prompt, ...(typeof modelId === "string" ? { modelId } : {}), signal: input.signal, jobId: input.jobId, occurrenceId: input.occurrenceId, onProgress: input.onAiProgress, ...(typeof projectBindingId === "string" ? { projectBindingId } : {}) })
       await this.#charge?.({ installationId: installation.installationId, jobId: input.jobId, occurrenceId: input.occurrenceId, resource: "aiTokens", amount: result.chargedTokens, consumed: true })
       input.signal?.throwIfAborted()
       if (validateOutput) {
@@ -208,9 +225,9 @@ export class SubappSdkBrokerDispatcher implements SubappSdkDispatcher {
         let value: unknown
         try { value = JSON.parse(output) } catch { throw new SubappPackageError("AI 输出不是有效 JSON。") }
         if (!isServiceJson(value) || !matchesServiceSchema(value, outputSchema as Record<string, unknown>)) throw new SubappPackageError("AI 输出不符合声明的 schema。")
-        return { output }
+        return { output, ...(result.activity === undefined ? {} : { activity: result.activity }) }
       }
-      return { output: result.output }
+      return { output: result.output, ...(result.activity === undefined ? {} : { activity: result.activity }) }
     }
     if (request.operation === "network.fetch") {
       const urlText = request.payload["url"]
@@ -243,9 +260,155 @@ export class SubappSdkBrokerDispatcher implements SubappSdkDispatcher {
         else this.#networkRequests.set(installationId, remaining)
       }
     }
+    if (request.operation.startsWith("workspace.project.")) {
+      if (!installation.grant.capabilities.includes("workspace.project")) throw new SubappPackageError("用户未授予 workspace.project capability。")
+      if (this.#projectWorkspaces === undefined) throw new SubappPackageError("Host 未启用项目工作区绑定。")
+      const workspaces = this.#projectWorkspaces
+      const bindingOf = async (bindingId: unknown): Promise<ProjectWorkspaceBinding> => {
+        if (typeof bindingId !== "string" || bindingId.length === 0 || bindingId.length > 128) throw new SubappPackageError("项目工作区绑定 ID 无效。")
+        const binding = await workspaces.get(installation.installationId, bindingId)
+        if (binding === undefined) throw new SubappPackageError("项目工作区绑定不存在或已移除。")
+        return binding
+      }
+      if (request.operation === "workspace.project.list") return (await workspaces.list(installation.installationId)).map(binding => ({ ...binding }))
+      if (request.operation === "workspace.project.bind") {
+        if (input.source !== "ui") throw new SubappPackageError("项目目录只能在本地 UI 中由用户选择。")
+        if (this.#chooseProjectDirectory === undefined) throw new SubappPackageError("Host 未提供项目目录选择器。")
+        const selected = await this.#chooseProjectDirectory()
+        if (selected === undefined) return undefined
+        return { ...await workspaces.bind(installation.installationId, selected) }
+      }
+      if (request.operation === "workspace.project.bindPath") {
+        if (input.source !== "ui") throw new SubappPackageError("项目目录只能由本地 UI 在用户确认后绑定。")
+        const rootPath = request.payload["rootPath"]
+        if (typeof rootPath !== "string" || rootPath.trim().length === 0 || rootPath.length > 2048) throw new SubappPackageError("项目目录路径无效。")
+        if (this.#confirmProjectBindPath === undefined) throw new SubappPackageError("Host 未提供项目目录授权确认器。")
+        const confirmed = await this.#confirmProjectBindPath({
+          installation,
+          rootPath: rootPath.trim(),
+          detail: `项目目录：${rootPath.trim()}\n允许后该应用的 AI 可在宿主确认下读取和修改此目录内文件，并执行项目命令。`,
+          ...(input.signal === undefined ? {} : { signal: input.signal }),
+        })
+        if (!confirmed) throw new SubappPackageError("项目目录未获授权或已取消。")
+        return { ...await workspaces.bind(installation.installationId, rootPath.trim()) }
+      }
+      if (request.operation === "workspace.project.remove") {
+        const binding = await bindingOf(request.payload["bindingId"])
+        return await workspaces.remove(installation.installationId, binding.bindingId)
+      }
+      if (request.operation === "workspace.project.gitStatus") {
+        const binding = await bindingOf(request.payload["bindingId"])
+        return await new ProjectWorkspace(binding.rootPath).gitStatus(input.signal)
+      }
+      if (request.operation === "workspace.project.gitDiff") {
+        const binding = await bindingOf(request.payload["bindingId"])
+        const relative = request.payload["path"]
+        if (relative !== undefined && typeof relative !== "string") throw new SubappPackageError("Git diff 路径无效。")
+        return await new ProjectWorkspace(binding.rootPath).gitDiff(relative, input.signal)
+      }
+      if (request.operation === "workspace.project.gitLog") {
+        const binding = await bindingOf(request.payload["bindingId"])
+        const limitValue = request.payload["limit"]
+        if (limitValue !== undefined && (typeof limitValue !== "number" || !Number.isSafeInteger(limitValue))) throw new SubappPackageError("Git 历史条数无效。")
+        return await new ProjectWorkspace(binding.rootPath).gitLog(typeof limitValue === "number" ? limitValue : 10, input.signal)
+      }
+      if (request.operation === "workspace.project.revert") {
+        if (input.source !== "ui") throw new SubappPackageError("回滚项目文件只能由本地 UI 发起。")
+        const binding = await bindingOf(request.payload["bindingId"])
+        const relative = request.payload["path"]
+        if (typeof relative !== "string" || relative.length === 0 || relative.length > 2048) throw new SubappPackageError("回滚文件路径无效。")
+        if (this.#confirmProjectOperation === undefined) throw new SubappPackageError("Host 未提供项目操作确认器。")
+        const confirmed = await this.#confirmProjectOperation({ installation, binding, action: "revert", detail: `项目：${binding.name}\n目录：${binding.rootPath}\n将把文件恢复到最后一次提交（或删除未跟踪的新文件）：\n${relative}`, ...(input.signal === undefined ? {} : { signal: input.signal }) })
+        if (!confirmed) throw new SubappPackageError("项目操作未获确认或已取消。")
+        input.signal?.throwIfAborted()
+        return await new ProjectWorkspace(binding.rootPath).gitRevert(relative, input.signal)
+      }
+      if (request.operation === "workspace.project.checkpointsList") {
+        if (input.source !== "ui") throw new SubappPackageError("检查点列表仅允许本地 UI 查看。")
+        if (this.#projectCheckpoints === undefined) throw new SubappPackageError("Host 未启用项目检查点。")
+        const binding = await bindingOf(request.payload["bindingId"])
+        return { checkpoints: await this.#projectCheckpoints.list(installation.installationId, binding.bindingId) }
+      }
+      if (request.operation === "workspace.project.rollbackCheckpoint") {
+        if (input.source !== "ui") throw new SubappPackageError("回滚检查点只能由本地 UI 发起。")
+        if (this.#projectCheckpoints === undefined) throw new SubappPackageError("Host 未启用项目检查点。")
+        const binding = await bindingOf(request.payload["bindingId"])
+        const checkpointId = request.payload["checkpointId"]
+        if (typeof checkpointId !== "string" || checkpointId.length === 0 || checkpointId.length > 128) throw new SubappPackageError("检查点标识无效。")
+        const checkpoints = await this.#projectCheckpoints.list(installation.installationId, binding.bindingId)
+        const target = checkpoints.find(item => item.checkpointId === checkpointId)
+        if (target === undefined) throw new SubappPackageError("检查点不存在或已被清理。")
+        if (this.#confirmProjectOperation === undefined) throw new SubappPackageError("Host 未提供项目操作确认器。")
+        const confirmed = await this.#confirmProjectOperation({
+          installation, binding, action: "rollback",
+          detail: `项目：${binding.name}\n目录：${binding.rootPath}\n将恢复 ${target.files.length} 个文件到该次 AI 运行前的状态：\n${target.files.slice(0, 30).join("\n")}${target.files.length > 30 ? "\n…" : ""}\n\n注意：不会回滚已经创建的 Git 提交，只恢复项目工作区文件。`,
+          ...(input.signal === undefined ? {} : { signal: input.signal }),
+        })
+        if (!confirmed) throw new SubappPackageError("项目操作未获确认或已取消。")
+        input.signal?.throwIfAborted()
+        return await this.#projectCheckpoints.rollback(installation.installationId, binding.bindingId, checkpointId, binding.rootPath)
+      }
+      if (request.operation === "workspace.project.commandsGet") {
+        const binding = await bindingOf(request.payload["bindingId"])
+        return { commands: await workspaces.getCommands(installation.installationId, binding.bindingId) }
+      }
+      if (request.operation === "workspace.project.commandsSave") {
+        if (input.source !== "ui") throw new SubappPackageError("项目命令预设只能由本地 UI 修改。")
+        const binding = await bindingOf(request.payload["bindingId"])
+        return { commands: await workspaces.saveCommands(installation.installationId, binding.bindingId, request.payload["commands"]) }
+      }
+      if (request.operation === "workspace.project.runPreset") {
+        if (input.source !== "ui") throw new SubappPackageError("项目命令预设只能由本地 UI 执行。")
+        const binding = await bindingOf(request.payload["bindingId"])
+        const name = request.payload["name"]
+        if (typeof name !== "string" || !(projectCommandPresetNames as readonly string[]).includes(name)) throw new SubappPackageError("项目命令预设名称无效。")
+        const commands = await workspaces.getCommands(installation.installationId, binding.bindingId)
+        const line = commands[name as keyof typeof commands]
+        if (line === undefined) throw new SubappPackageError(`项目尚未配置 ${name} 命令预设。`)
+        const parsed = parseProjectCommandLine(line)
+        if (this.#confirmProjectOperation === undefined) throw new SubappPackageError("Host 未提供项目操作确认器。")
+        const confirmed = await this.#confirmProjectOperation({ installation, binding, action: "command", detail: `项目：${binding.name}\n目录：${binding.rootPath}\n预设：${name}\n命令：${line}`, ...(input.signal === undefined ? {} : { signal: input.signal }) })
+        if (!confirmed) throw new SubappPackageError("项目操作未获确认或已取消。")
+        input.signal?.throwIfAborted()
+        const started = Date.now()
+        const result = await new ProjectWorkspace(binding.rootPath).runCommand(parsed.program, parsed.args, input.signal)
+        return { ...result, command: line, durationMs: Date.now() - started }
+      }
+      if (request.operation === "workspace.project.gitBranches") {
+        const binding = await bindingOf(request.payload["bindingId"])
+        return await new ProjectWorkspace(binding.rootPath).gitBranches(input.signal)
+      }
+      if (request.operation === "workspace.project.gitCreateBranch" || request.operation === "workspace.project.gitSwitchBranch") {
+        if (input.source !== "ui") throw new SubappPackageError("Git 分支操作只能由本地 UI 发起。")
+        const binding = await bindingOf(request.payload["bindingId"])
+        const name = request.payload["name"]
+        if (typeof name !== "string" || name.trim().length === 0 || name.length > 200) throw new SubappPackageError("Git 分支名称无效。")
+        if (this.#confirmProjectOperation === undefined) throw new SubappPackageError("Host 未提供项目操作确认器。")
+        const creating = request.operation === "workspace.project.gitCreateBranch"
+        const confirmed = await this.#confirmProjectOperation({ installation, binding, action: "branch", detail: `项目：${binding.name}\n目录：${binding.rootPath}\n${creating ? "创建并切换到新分支" : "切换到分支"}：${name.trim()}`, ...(input.signal === undefined ? {} : { signal: input.signal }) })
+        if (!confirmed) throw new SubappPackageError("项目操作未获确认或已取消。")
+        input.signal?.throwIfAborted()
+        const workspace = new ProjectWorkspace(binding.rootPath)
+        return creating ? await workspace.gitCreateBranch(name.trim(), input.signal) : await workspace.gitSwitchBranch(name.trim(), input.signal)
+      }
+      if (request.operation === "workspace.project.gitCommit") {
+        if (input.source !== "ui") throw new SubappPackageError("Git 提交只能由本地 UI 发起。")
+        const binding = await bindingOf(request.payload["bindingId"])
+        const message = request.payload["message"]
+        if (typeof message !== "string" || message.trim().length === 0 || message.length > 1000) throw new SubappPackageError("提交说明须为 1–1000 个字符。")
+        const pathsValue = request.payload["paths"]
+        if (pathsValue !== undefined && (!Array.isArray(pathsValue) || pathsValue.length === 0 || pathsValue.length > 100 || pathsValue.some(item => typeof item !== "string"))) throw new SubappPackageError("提交文件列表无效。")
+        if (this.#confirmProjectOperation === undefined) throw new SubappPackageError("Host 未提供项目操作确认器。")
+        const confirmed = await this.#confirmProjectOperation({ installation, binding, action: "commit", detail: `项目：${binding.name}\n目录：${binding.rootPath}\n提交说明：${message.trim()}\n提交范围：${Array.isArray(pathsValue) ? pathsValue.join("\n") : "当前 Git 状态中的全部变更文件（自动排除敏感环境文件）"}`, ...(input.signal === undefined ? {} : { signal: input.signal }) })
+        if (!confirmed) throw new SubappPackageError("项目操作未获确认或已取消。")
+        input.signal?.throwIfAborted()
+        return await new ProjectWorkspace(binding.rootPath).gitCommit(message, pathsValue as readonly string[] | undefined, input.signal)
+      }
+      throw new SubappPackageError("未知的项目工作区操作。")
+    }
     if (request.operation === "workspace.read" || request.operation === "workspace.list") {
       const scope = installation.grant.scopedCapabilities.find(capability => capability.name === "workspace.read")
-      if (!installation.grant.capabilities.includes("workspace.read") || scope === undefined || !scope.scopes.includes(`workspace:${this.#workspace.id}`))
+      if (!installation.grant.capabilities.includes("workspace.read") || scope === undefined || !(scope.scopes.includes("*") || scope.scopes.includes(`workspace:${this.#workspace.id}`)))
         throw new SubappPackageError("用户未授予当前工作区的 workspace.read capability。")
       const requestedPath = request.payload["path"]
       if (typeof requestedPath !== "string") throw new SubappPackageError("workspace path 必须是相对字符串。")
@@ -255,9 +418,9 @@ export class SubappSdkBrokerDispatcher implements SubappSdkDispatcher {
     }
     if (request.operation === "workspace.writeText" || request.operation === "workspace.delete") {
       const scope = installation.grant.scopedCapabilities.find(capability => capability.name === "workspace.files")
-      if (!installation.grant.capabilities.includes("workspace.files") || scope === undefined || !scope.scopes.includes(`workspace:${this.#workspace.id}`))
+      if (!installation.grant.capabilities.includes("workspace.files") || scope === undefined || !(scope.scopes.includes("*") || scope.scopes.includes(`workspace:${this.#workspace.id}`)))
         throw new SubappPackageError("用户未授予当前工作区的 workspace.files capability。")
-      const roots = scope.scopes.filter(value => !value.startsWith("workspace:"))
+      const roots = scope.scopes.includes("*") ? ["*"] : scope.scopes.filter(value => !value.startsWith("workspace:"))
       if (roots.length === 0) throw new SubappPackageError("workspace.files 必须声明至少一个相对目录 scope。")
       const requestedPath = request.payload["path"]
       if (typeof requestedPath !== "string") throw new SubappPackageError("workspace path 必须是相对字符串。")
@@ -473,7 +636,7 @@ export class SubappSdkBrokerDispatcher implements SubappSdkDispatcher {
     const target = path.resolve(this.#workspace.root, requestedPath)
     if (!target.startsWith(`${this.#workspace.root}${path.sep}`) && target !== this.#workspace.root)
       throw new SubappPackageError("workspace path 越过授权根目录。")
-    const roots = scopes.filter(scope => !scope.startsWith("workspace:"))
+    const roots = scopes.includes("*") ? [] : scopes.filter(scope => !scope.startsWith("workspace:"))
     if (roots.length > 0 && !roots.some(root => target === path.resolve(this.#workspace.root, root) || target.startsWith(`${path.resolve(this.#workspace.root, root)}${path.sep}`)))
       throw new SubappPackageError("workspace path 不在获授目录 scope 内。")
     // realpath also checks symlinks in intermediate directories, including scoped roots.
@@ -529,11 +692,13 @@ const parseWorkspaceRelative = (value: unknown, message: string): string[] => {
 /** 只允许在 manifest 声明的相对根目录内操作；创建目录时逐级检查符号链接。 */
 const resolveScopedWorkspaceFile = async (workspaceRoot: string, requestedPath: string, roots: readonly string[], create: boolean): Promise<string> => {
   const pathParts = parseWorkspaceRelative(requestedPath, "workspace path 必须是获授权目录内的相对路径。")
-  if (pathParts.length < 2) throw new SubappPackageError("workspace path 必须包含目录与文件名。")
+  if (pathParts.length < 2 && !roots.includes("*")) throw new SubappPackageError("workspace path 必须包含目录与文件名。")
   const root = await realpath(workspaceRoot)
   const lexicalTarget = path.resolve(workspaceRoot, ...pathParts)
   let matched: { rootParts: string[]; rootLexical: string } | undefined
+  if (roots.includes("*")) matched = { rootParts: [], rootLexical: root }
   for (const scope of roots) {
+    if (scope === "*") continue
     const rootParts = parseWorkspaceRelative(scope, "workspace.files scope 必须是安全的相对目录。")
     const rootLexical = path.resolve(workspaceRoot, ...rootParts)
     if (workspaceContains(rootLexical, lexicalTarget) && lexicalTarget !== rootLexical) {

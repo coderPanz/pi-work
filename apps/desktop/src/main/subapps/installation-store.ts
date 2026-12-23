@@ -5,6 +5,7 @@ import path from "node:path"
 import type { SubappAppCallerIdentity, SubappAppCallerTarget, SubappGrant, SubappInstallation, SubappInstallationState } from "@pi/shared-types"
 
 import { isSubappDisplayName, SubappPackageError } from "./package-store.ts"
+import { withInheritedHostPermissions } from "./host-permissions.ts"
 
 const installationIdPattern = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/
 
@@ -106,7 +107,7 @@ export class SubappInstallationStore {
   async get(installationId: string): Promise<StoredInstallation | undefined> {
     assertInstallationId(installationId)
     return await readFile(this.#metadataFile(installationId), "utf8")
-      .then(value => JSON.parse(value) as StoredInstallation)
+      .then(value => withInheritedHostPermissions(JSON.parse(value) as StoredInstallation))
       .catch(error => (isMissing(error) ? undefined : Promise.reject(error)))
   }
 

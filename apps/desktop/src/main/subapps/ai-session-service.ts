@@ -146,7 +146,7 @@ class RemoteAiSessionManager implements SubappAiSessionManagerApi {
     const context: RunContext = { input, callbackControllers: new Set() }
     this.#runs.set(runId, context)
     const proxyMethods: AiProxyMethod[] = []
-    for (const method of ["readWorkspace", "writeWorkspace", "replaceWorkspace", "gitStatus", "runReadOnlyCommand", "fetchNetwork"] as const) {
+    for (const method of ["readWorkspace", "writeWorkspace", "replaceWorkspace", "gitStatus", "runReadOnlyCommand", "fetchNetwork", "hostListDir", "hostReadText", "hostWriteText", "hostEditText", "hostRunShell"] as const) {
       if (input[method] !== undefined) proxyMethods.push(method)
     }
     const wire: AiRunPromptWireInput = { runId, installationId: input.installationId, name: input.name, model: input.model, prompt: input.prompt, proxyMethods }
