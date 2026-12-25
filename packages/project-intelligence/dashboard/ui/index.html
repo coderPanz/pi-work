@@ -1,0 +1,543 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Project Intelligence</title>
+  <link rel="stylesheet" href="./style.css">
+</head>
+<body>
+<div id="app" class="app">
+  <aside class="sidebar">
+    <div class="brand">
+      <h1>Project Intelligence</h1>
+      <p>项目智能认知系统</p>
+    </div>
+    <nav class="nav" id="nav"></nav>
+    <div class="muted" style="padding: 0 8px; margin-top: auto;">
+      <div>知识事实源：.project-intelligence/</div>
+    </div>
+  </aside>
+  <main class="main">
+    <header class="topbar">
+      <h2 id="page-title">项目概览</h2>
+      <div class="spacer"></div>
+      <select id="project-select" class="project-select" title="选择项目工作区"></select>
+      <button id="bind-btn" class="btn">绑定项目目录</button>
+      <button id="refresh-btn" class="btn">刷新</button>
+    </header>
+    <div id="content" class="content"><div class="empty">正在加载…</div></div>
+  </main>
+</div>
+<script>
+const SECTIONS = [
+  ["overview", "项目概览"],
+  ["cognition", "项目认知"],
+  ["knowledge", "知识中心"],
+  ["standards", "工程规范"],
+  ["adr", "架构决策"],
+  ["evolution", "认知进化"],
+  ["agent", "Agent 接入"],
+]
+const state = {
+  bindings: [],
+  bindingId: undefined,
+  snapshot: undefined,
+  section: "overview",
+  selectedPath: undefined,
+  editing: false,
+  editContent: "",
+  query: "",
+  typeFilter: "",
+  proposalDiff: undefined,
+  diffFor: undefined,
+  feedback: "",
+  feedbackKind: "",
+  loading: false,
+}
+const $ = selector => document.querySelector(selector)
+const esc = value => String(value ?? "").replace(/[&<>"']/g, char => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[char]))
+const setFeedback = (message, kind = "") => { state.feedback = message; state.feedbackKind = kind; render() }
+const clearFeedback = () => { state.feedback = ""; state.feedbackKind = "" }
+
+async function api(method, ...args) {
+  if (!window.piSubapp || !window.piSubapp.workspace || !window.piSubapp.workspace.project || !window.piSubapp.workspace.project.intelligence) {
+    throw new Error("当前宿主未提供 Project Intelligence 接口。")
+  }
+  return await window.piSubapp.workspace.project.intelligence[method](...args)
+}
+
+async function loadBindings() {
+  state.bindings = await window.piSubapp.workspace.project.list()
+  if (state.bindingId === undefined || !state.bindings.some(binding => binding.bindingId === state.bindingId)) {
+    state.bindingId = state.bindings[0]?.bindingId
+  }
+  if (state.bindingId !== undefined) await loadSnapshot()
+}
+
+async function loadSnapshot() {
+  if (state.bindingId === undefined) { state.snapshot = undefined; return }
+  state.loading = true
+  render()
+  try {
+    state.snapshot = await api("snapshot", state.bindingId)
+    if (state.selectedPath !== undefined && state.snapshot.initialized && !state.snapshot.docs.some(doc => doc.path === state.selectedPath)) {
+      state.selectedPath = undefined
+      state.editing = false
+    }
+  } catch (error) {
+    state.snapshot = undefined
+    state.feedback = error instanceof Error ? error.message : String(error)
+    state.feedbackKind = "error"
+  } finally {
+    state.loading = false
+    render()
+  }
+}
+
+function docsOf(type) { return (state.snapshot?.docs ?? []).filter(doc => doc.meta.type === type) }
+function statusBadge(status) { return `<span class="badge ${esc(status)}">${esc(status)}</span>` }
+function typeLabel(type) { return ({ project: "项目知识", module: "模块知识", standard: "工程规范", experience: "开发经验", adr: "架构决策", workflow: "工作流" })[type] ?? type }
+
+function renderNav() {
+  const nav = $("#nav")
+  nav.innerHTML = SECTIONS.map(([id, label]) => `<button data-section="${id}" class="${state.section === id ? "active" : ""}">${esc(label)}</button>`).join("")
+  for (const button of nav.querySelectorAll("button")) button.addEventListener("click", () => { state.section = button.dataset.section; clearFeedback(); render() })
+}
+
+function renderTopbar() {
+  const select = $("#project-select")
+  select.innerHTML = state.bindings.length === 0
+    ? `<option value="">未绑定项目</option>`
+    : state.bindings.map(binding => `<option value="${esc(binding.bindingId)}" ${binding.bindingId === state.bindingId ? "selected" : ""}>${esc(binding.name)}</option>`).join("")
+  $("#page-title").textContent = SECTIONS.find(([id]) => id === state.section)?.[1] ?? "Project Intelligence"
+  $("#bind-btn").disabled = state.loading
+  $("#refresh-btn").disabled = state.loading
+}
+
+function renderOverview(snapshot) {
+  if (!snapshot.initialized) {
+    return `<div class="panel empty-state"><p>该项目尚未初始化 Project Intelligence。</p><p class="muted">在项目目录执行 <code>pii init</code> 后点击刷新。</p></div>`
+  }
+  const docs = snapshot.docs
+  const counts = {
+    total: docs.length,
+    verified: docs.filter(doc => doc.meta.status === "verified").length,
+    proposed: docs.filter(doc => doc.meta.status === "proposed").length,
+    adr: docs.filter(doc => doc.meta.type === "adr").length,
+    experience: docs.filter(doc => doc.meta.type === "experience").length,
+    standards: docs.filter(doc => doc.meta.type === "standard").length,
+  }
+  const moduleCount = snapshot.manifest.modules.length
+  const coveredModules = snapshot.manifest.modules.filter(module => docs.some(doc => (doc.meta.related_modules ?? []).includes(module.id) && doc.meta.type === "module")).length
+  const completeness = moduleCount === 0 ? 0 : Math.round(coveredModules / moduleCount * 100)
+  const health = snapshot.validation.ok ? "通过" : "存在问题"
+  const recent = [...docs].sort((a, b) => String(b.meta.updated_at).localeCompare(String(a.meta.updated_at))).slice(0, 8)
+  const issues = snapshot.validation.issues ?? []
+  return `
+    <div class="grid">
+      <div class="card"><div class="label">项目</div><div class="value" style="font-size:16px">${esc(snapshot.manifest.project.name)}</div><div class="hint">${esc(snapshot.manifest.project.description ?? "")}</div></div>
+      <div class="card"><div class="label">核心模块</div><div class="value">${moduleCount}</div><div class="hint">已覆盖认知 ${coveredModules} 个（${completeness}%）</div></div>
+      <div class="card"><div class="label">项目知识</div><div class="value">${counts.total}</div><div class="hint">verified ${counts.verified} · proposed ${counts.proposed}</div></div>
+      <div class="card"><div class="label">架构决策</div><div class="value">${counts.adr}</div><div class="hint">工程规范 ${counts.standards} 篇</div></div>
+      <div class="card"><div class="label">开发经验</div><div class="value">${counts.experience}</div><div class="hint">长期复用的问题与方案</div></div>
+      <div class="card"><div class="label">知识健康</div><div class="value" style="font-size:18px">${health}</div><div class="hint">${snapshot.validation.errors} 错误 · ${snapshot.validation.warnings} 警告</div></div>
+    </div>
+    <div class="section">
+      <h3>实时项目状态</h3>
+      <div class="panel doc-view">
+        <dl class="kv">
+          <dt>项目目录</dt><dd><code>${esc(snapshot.binding.rootPath)}</code></dd>
+          <dt>Git 分支</dt><dd>${esc(snapshot.scan.git.branch ?? "不可用")}</dd>
+          <dt>工作区变更</dt><dd>${snapshot.scan.git.changedFiles.length} 个文件</dd>
+          <dt>最近提交</dt><dd>${snapshot.scan.git.lastCommits.length === 0 ? "无" : snapshot.scan.git.lastCommits.slice(0, 3).map(item => `<code>${esc(item.hash)}</code> ${esc(item.subject)}`).join("<br>")}</dd>
+        </dl>
+      </div>
+    </div>
+    <div class="section">
+      <h3>最近知识更新</h3>
+      <div class="panel list">
+        ${recent.length === 0 ? `<div class="empty-state">暂无知识文档</div>` : recent.map(doc => `<div class="list-item" data-open-doc="${esc(doc.path)}"><span class="title">${esc(doc.meta.title)}</span><span class="meta">${esc(doc.meta.updated_at)}</span>${statusBadge(doc.meta.status)}</div>`).join("")}
+      </div>
+    </div>
+    <div class="section">
+      <h3>校验问题</h3>
+      <div class="panel">
+        ${issues.length === 0 ? `<div class="empty-state">当前没有发现知识一致性问题</div>` : issues.map(issue => `<div class="issue"><span class="badge ${esc(issue.severity)}">${esc(issue.severity)}</span> <span class="code">${esc(issue.code)}</span> · ${esc(issue.path)}<div>${esc(issue.message)}</div>${issue.evidence ? `<div class="muted">证据：${esc(issue.evidence)}</div>` : ""}${issue.suggestion ? `<div class="muted">建议：${esc(issue.suggestion)}</div>` : ""}</div>`).join("")}
+      </div>
+    </div>`
+}
+
+function renderCognition(snapshot) {
+  if (!snapshot.initialized) return `<div class="panel empty-state">尚未初始化项目知识。</div>`
+  const docs = snapshot.docs
+  const modules = snapshot.manifest.modules
+  const edges = snapshot.scan.dependencies
+  const rows = modules.map(module => {
+    const moduleDocs = docs.filter(doc => (doc.meta.related_modules ?? []).includes(module.id))
+    const hasOverview = moduleDocs.some(doc => doc.meta.type === "module")
+    const verified = moduleDocs.filter(doc => doc.meta.status === "verified").length
+    return `<tr>
+      <td><strong>${esc(module.id)}</strong><div class="muted">${esc(module.name)}</div></td>
+      <td><code>${esc(module.path)}</code></td>
+      <td>${esc(module.kind)}</td>
+      <td>${esc(module.description ?? "待补充")}</td>
+      <td>${hasOverview ? `<span class="badge verified">已建档</span>` : `<span class="badge proposed">缺失</span>`}</td>
+      <td>${moduleDocs.length} 篇 / verified ${verified}</td>
+    </tr>`
+  }).join("")
+  return `
+    <div class="section" style="margin-top:0">
+      <h3>模块与认知完整度</h3>
+      <div class="panel" style="overflow:auto">
+        <table class="table"><thead><tr><th>模块</th><th>路径</th><th>类型</th><th>职责</th><th>模块知识</th><th>知识量</th></tr></thead><tbody>${rows}</tbody></table>
+      </div>
+    </div>
+    <div class="section">
+      <h3>模块依赖关系</h3>
+      <div class="panel doc-view">
+        ${edges.length === 0 ? `<div class="muted">扫描未发现工作区内部依赖声明。</div>` : `<div class="list">${edges.map(edge => `<div class="list-item" style="cursor:default"><code>${esc(edge.from)}</code><span class="muted">→</span><code>${esc(edge.to)}</code></div>`).join("")}</div>`}
+      </div>
+    </div>`
+}
+
+function docList(docs, emptyText) {
+  if (docs.length === 0) return `<div class="empty-state">${esc(emptyText)}</div>`
+  return docs.map(doc => `<div class="list-item ${doc.path === state.selectedPath ? "active" : ""}" data-open-doc="${esc(doc.path)}">
+    <span class="title">${esc(doc.meta.title)}</span>
+    <span class="meta">${esc(doc.meta.id)}</span>
+    ${statusBadge(doc.meta.status)}
+  </div>`).join("")
+}
+
+function renderDocView(doc) {
+  if (doc === undefined) return `<div class="panel empty-state">从左侧选择一篇知识查看详情</div>`
+  if (state.editing) {
+    return `<div class="panel doc-view">
+      <div class="doc-meta"><strong>${esc(doc.meta.title)}</strong><span class="muted">${esc(doc.path)}</span></div>
+      <textarea id="doc-editor" class="editor">${esc(state.editContent)}</textarea>
+      <div class="toolbar" style="margin-top:12px">
+        <button id="save-doc" class="btn primary">保存</button>
+        <button id="cancel-edit" class="btn">取消</button>
+        <span class="muted">保存会更新 updated_at；frontmatter 必须保持有效。</span>
+      </div>
+    </div>`
+  }
+  return `<div class="panel doc-view">
+    <h4>${esc(doc.meta.title)}</h4>
+    <div class="doc-meta">
+      ${statusBadge(doc.meta.status)}
+      <span>${esc(typeLabel(doc.meta.type))}</span>
+      <span>id: <code>${esc(doc.meta.id)}</code></span>
+      <span>更新：${esc(doc.meta.updated_at)}</span>
+      ${doc.meta.verified_at ? `<span>验证：${esc(doc.meta.verified_at)}</span>` : ""}
+      <span class="spacer" style="flex:1"></span>
+      <button id="edit-doc" class="btn small">编辑</button>
+    </div>
+    ${(doc.meta.source ?? []).length > 0 ? `<div class="muted" style="margin-bottom:10px">来源：${doc.meta.source.map(esc).join("、")}</div>` : ""}
+    <pre class="doc-body">${esc(doc.body)}</pre>
+  </div>`
+}
+
+function renderKnowledge(snapshot) {
+  if (!snapshot.initialized) return `<div class="panel empty-state">尚未初始化项目知识。</div>`
+  const query = state.query.trim().toLowerCase()
+  const docs = snapshot.docs.filter(doc => {
+    if (state.typeFilter && doc.meta.type !== state.typeFilter) return false
+    if (query === "") return true
+    return `${doc.meta.title}\n${doc.meta.id}\n${doc.meta.tags?.join(" ") ?? ""}\n${doc.body}`.toLowerCase().includes(query)
+  })
+  const selected = snapshot.docs.find(doc => doc.path === state.selectedPath)
+  return `
+    <div class="toolbar">
+      <input id="knowledge-search" type="search" placeholder="搜索知识标题、ID、正文…" value="${esc(state.query)}">
+      <select id="knowledge-type">
+        <option value="">全部类型</option>
+        ${["project", "module", "standard", "experience", "adr", "workflow"].map(type => `<option value="${type}" ${state.typeFilter === type ? "selected" : ""}>${esc(typeLabel(type))}</option>`).join("")}
+      </select>
+      <span class="muted">共 ${docs.length} 篇</span>
+    </div>
+    <div class="split">
+      <div class="panel list" style="max-height:calc(100vh - 190px); overflow:auto">${docList(docs, "没有匹配的知识")}</div>
+      <div>${renderDocView(selected)}</div>
+    </div>`
+}
+
+function renderStandards(snapshot) {
+  const docs = docsOf("standard")
+  const selected = docs.find(doc => doc.path === state.selectedPath) ?? docs[0]
+  return `<div class="split">
+    <div class="panel list">${docList(docs, "暂无工程规范")}</div>
+    <div>${renderDocView(selected)}</div>
+  </div>`
+}
+
+function renderAdr(snapshot) {
+  const docs = docsOf("adr")
+  const selected = docs.find(doc => doc.path === state.selectedPath) ?? docs[0]
+  return `<div class="split">
+    <div class="panel list">${docs.length === 0 ? `<div class="empty-state">暂无架构决策</div>` : docs.map(doc => `<div class="list-item ${selected && doc.path === selected.path ? "active" : ""}" data-open-doc="${esc(doc.path)}">
+      <span class="title">${esc(doc.meta.title)}</span><span class="badge">${esc(doc.meta.adr_status ?? doc.meta.status)}</span>
+    </div>`).join("")}</div>
+    <div>${renderDocView(selected)}</div>
+  </div>`
+}
+
+function renderDiff(diff) {
+  if (!diff) return ""
+  const lines = String(diff).split("\n").map(line => {
+    if (line.startsWith("+")) return `<span class="add">${esc(line)}</span>`
+    if (line.startsWith("-")) return `<span class="del">${esc(line)}</span>`
+    return esc(line)
+  })
+  return `<pre class="diff">${lines.join("\n")}</pre>`
+}
+
+function renderEvolution(snapshot) {
+  const proposals = snapshot.proposals ?? []
+  return `
+    <div class="section" style="margin-top:0">
+      <h3>待审核与历史提案</h3>
+      <div class="panel">
+        ${proposals.length === 0 ? `<div class="empty-state">暂无知识变更提案</div>` : proposals.map(proposal => `
+          <div class="issue" style="padding:12px 14px">
+            <div class="row" style="align-items:center">
+              <div style="flex:1">
+                <strong>${esc(proposal.title)}</strong>
+                <div class="muted">${esc(proposal.id)} · ${esc(proposal.createdAt)} · ${proposal.changes.length} 项变更</div>
+                ${proposal.summary ? `<div class="muted">${esc(proposal.summary)}</div>` : ""}
+              </div>
+              <span class="badge ${proposal.status === "applied" ? "verified" : proposal.status === "pending" ? "proposed" : "deprecated"}">${esc(proposal.status)}</span>
+              <button class="btn small" data-proposal-show="${esc(proposal.id)}">查看 Diff</button>
+              ${proposal.status === "pending" ? `<button class="btn small primary" data-proposal-action="apply" data-proposal-id="${esc(proposal.id)}">应用</button><button class="btn small danger" data-proposal-action="reject" data-proposal-id="${esc(proposal.id)}">拒绝</button>` : ""}
+              ${proposal.status === "applied" ? `<button class="btn small danger" data-proposal-action="rollback" data-proposal-id="${esc(proposal.id)}">回滚</button>` : ""}
+            </div>
+            ${state.diffFor === proposal.id ? renderDiff(state.proposalDiff) : ""}
+          </div>`).join("")}
+      </div>
+    </div>
+    <div class="section">
+      <h3>新建知识提案</h3>
+      <div class="panel doc-view">
+        <div class="field"><label>标题</label><input id="prop-title" type="text" placeholder="例如：补充 core 模块架构说明"></div>
+        <div class="field"><label>摘要</label><input id="prop-summary" type="text" placeholder="本次知识变更的原因与范围"></div>
+        <div class="field"><label>目标路径</label><input id="prop-path" type="text" placeholder=".project-intelligence/modules/core/architecture.md"></div>
+        <div class="field"><label>动作</label><select id="prop-action"><option value="create">create</option><option value="update">update</option><option value="delete">delete</option></select></div>
+        <div class="field"><label>完整文档内容（含 YAML frontmatter；delete 可留空）</label><textarea id="prop-content" class="editor small" placeholder="---&#10;id: ...&#10;---&#10;&#10;# 标题"></textarea></div>
+        <button id="create-proposal" class="btn primary">创建提案</button>
+        <span class="muted">提案不会直接修改知识库，需要查看 Diff 后显式应用。</span>
+      </div>
+    </div>`
+}
+
+function renderAgent(snapshot) {
+  const commands = [
+    ["pii status", "查看项目知识与健康度概览"],
+    ["pii validate --json", "检查来源、模块、过期与重复知识"],
+    ["pii context \"<任务>\" --json", "组装任务级上下文"],
+    ["pii knowledge search \"<词>\"", "检索项目知识"],
+    ["pii propose --file <file>", "创建知识变更提案"],
+    ["pii diff <id> / pii apply <id> --yes", "查看并应用提案"],
+    ["pnpm pii:mcp", "启动 MCP stdio Server"],
+  ]
+  return `
+    <div class="section" style="margin-top:0">
+      <h3>统一入口</h3>
+      <div class="panel doc-view">
+        <dl class="kv">
+          <dt>Agent 入口</dt><dd><code>AGENTS.md</code>（兼容读取 <code>AGENT.md</code>）</dd>
+          <dt>知识索引</dt><dd><code>.project-intelligence/README.md</code> 与 <code>manifest.yaml</code></dd>
+          <dt>Pi 扩展</dt><dd><code>@pi/ext-intelligence</code>：pi_context / pi_search / pi_module / pi_adr / pi_experience / pi_validate / pi_propose</dd>
+          <dt>MCP Server</dt><dd><code>pnpm pii:mcp</code>（stdio JSON-RPC）</dd>
+        </dl>
+      </div>
+    </div>
+    <div class="section">
+      <h3>CLI 使用方式</h3>
+      <div class="panel" style="overflow:auto">
+        <table class="table"><thead><tr><th>命令</th><th>说明</th></tr></thead><tbody>${commands.map(([cmd, desc]) => `<tr><td><code>${esc(cmd)}</code></td><td>${esc(desc)}</td></tr>`).join("")}</tbody></table>
+      </div>
+    </div>
+    <div class="section">
+      <h3>最近上下文组装记录</h3>
+      <div class="panel">
+        ${(snapshot.contextLogs ?? []).length === 0 ? `<div class="empty-state">暂无上下文组装记录</div>` : `<table class="table"><thead><tr><th>时间</th><th>任务</th><th>类型</th><th>模块</th><th>加载知识</th><th>用量</th></tr></thead><tbody>${snapshot.contextLogs.map(entry => `<tr>
+          <td>${esc(entry.at)}</td>
+          <td>${esc(entry.task)}</td>
+          <td>${esc(entry.taskType)}</td>
+          <td>${esc((entry.modules ?? []).join(", ") || "未匹配")}</td>
+          <td>${esc(String((entry.documents ?? []).length))} 篇${entry.truncated ? "（截断）" : ""}</td>
+          <td>${esc(String(entry.usedChars))} / ${esc(String(entry.budgetChars))}</td>
+        </tr>`).join("")}</tbody></table>`}
+      </div>
+    </div>`
+}
+
+function renderContent() {
+  const content = $("#content")
+  if (state.bindings.length === 0) {
+    content.innerHTML = `<div class="panel empty-state">
+      <p>还没有绑定项目工作区。</p>
+      <p class="muted">点击右上角「绑定项目目录」，选择包含 <code>.project-intelligence/</code> 的项目目录。</p>
+    </div>`
+    return
+  }
+  if (state.loading && state.snapshot === undefined) {
+    content.innerHTML = `<div class="empty">正在读取项目知识…</div>`
+    return
+  }
+  const snapshot = state.snapshot
+  if (snapshot === undefined) {
+    content.innerHTML = `<div class="panel empty-state">${esc(state.feedback || "无法读取项目知识")}</div>`
+    return
+  }
+  let html = ""
+  if (state.section === "overview") html = renderOverview(snapshot)
+  else if (state.section === "cognition") html = renderCognition(snapshot)
+  else if (state.section === "knowledge") html = renderKnowledge(snapshot)
+  else if (state.section === "standards") html = renderStandards(snapshot)
+  else if (state.section === "adr") html = renderAdr(snapshot)
+  else if (state.section === "evolution") html = renderEvolution(snapshot)
+  else if (state.section === "agent") html = renderAgent(snapshot)
+  const feedback = state.feedback ? `<div class="feedback ${esc(state.feedbackKind)}" style="margin-bottom:10px">${esc(state.feedback)}</div>` : ""
+  content.innerHTML = feedback + html
+  bindContentEvents()
+}
+
+function openDoc(path) {
+  state.selectedPath = path
+  state.editing = false
+  state.editContent = ""
+  if (state.section !== "knowledge" && state.section !== "standards" && state.section !== "adr") state.section = "knowledge"
+  clearFeedback()
+  render()
+}
+
+function bindContentEvents() {
+  for (const item of document.querySelectorAll("[data-open-doc]")) {
+    item.addEventListener("click", () => openDoc(item.dataset.openDoc))
+  }
+  const search = $("#knowledge-search")
+  if (search) search.addEventListener("input", event => { state.query = event.target.value; renderContent(); const next = $("#knowledge-search"); if (next) { next.focus(); next.setSelectionRange(next.value.length, next.value.length) } })
+  const type = $("#knowledge-type")
+  if (type) type.addEventListener("change", event => { state.typeFilter = event.target.value; renderContent() })
+  const edit = $("#edit-doc")
+  if (edit) edit.addEventListener("click", () => {
+    const doc = state.snapshot.docs.find(item => item.path === state.selectedPath)
+    if (!doc) return
+    state.editing = true
+    state.editContent = `---\n${toYaml(doc.meta)}\n---\n\n${doc.body.trim()}\n`
+    renderContent()
+  })
+  const cancel = $("#cancel-edit")
+  if (cancel) cancel.addEventListener("click", () => { state.editing = false; state.editContent = ""; renderContent() })
+  const save = $("#save-doc")
+  if (save) save.addEventListener("click", async () => {
+    const content = $("#doc-editor").value
+    save.disabled = true
+    try {
+      await api("save", state.bindingId, state.selectedPath, content)
+      state.editing = false
+      await loadSnapshot()
+      setFeedback("知识已保存。", "success")
+    } catch (error) {
+      setFeedback(error instanceof Error ? error.message : String(error), "error")
+    }
+  })
+  const create = $("#create-proposal")
+  if (create) create.addEventListener("click", async () => {
+    const action = $("#prop-action").value
+    const content = $("#prop-content").value
+    const change = { path: $("#prop-path").value.trim(), action, ...(action === "delete" ? {} : { content }) }
+    create.disabled = true
+    try {
+      const result = await api("proposal", state.bindingId, { action: "create", title: $("#prop-title").value.trim(), summary: $("#prop-summary").value.trim(), changes: [change] })
+      state.diffFor = result.proposal.id
+      state.proposalDiff = result.diff
+      await loadSnapshot()
+      setFeedback(`已创建提案 ${result.proposal.id}，请查看 Diff 后应用。`, "success")
+    } catch (error) {
+      setFeedback(error instanceof Error ? error.message : String(error), "error")
+    }
+  })
+  for (const button of document.querySelectorAll("[data-proposal-show]")) {
+    button.addEventListener("click", async () => {
+      const id = button.dataset.proposalShow
+      try {
+        const result = await api("proposal", state.bindingId, { action: "show", id })
+        state.diffFor = state.diffFor === id ? undefined : id
+        state.proposalDiff = result.diff
+        renderContent()
+      } catch (error) { setFeedback(error instanceof Error ? error.message : String(error), "error") }
+    })
+  }
+  for (const button of document.querySelectorAll("[data-proposal-action]")) {
+    button.addEventListener("click", async () => {
+      const action = button.dataset.proposalAction
+      const id = button.dataset.proposalId
+      if (action === "apply" || action === "rollback" || action === "reject") {
+        button.disabled = true
+        try {
+          await api("proposal", state.bindingId, { action, id })
+          await loadSnapshot()
+          setFeedback(`提案 ${id} 已${action === "apply" ? "应用" : action === "reject" ? "拒绝" : "回滚"}。`, "success")
+        } catch (error) { setFeedback(error instanceof Error ? error.message : String(error), "error") }
+      }
+    })
+  }
+}
+
+function toYaml(meta) {
+  const lines = []
+  const scalar = value => JSON.stringify(String(value))
+  lines.push(`id: ${scalar(meta.id)}`)
+  lines.push(`title: ${scalar(meta.title)}`)
+  lines.push(`type: ${meta.type}`)
+  lines.push(`status: ${meta.status}`)
+  if (meta.adr_status) lines.push(`adr_status: ${meta.adr_status}`)
+  lines.push("source:")
+  for (const item of meta.source ?? []) lines.push(`  - ${scalar(item)}`)
+  if (meta.related_modules?.length) { lines.push("related_modules:"); for (const item of meta.related_modules) lines.push(`  - ${scalar(item)}`) }
+  if (meta.related_files?.length) { lines.push("related_files:"); for (const item of meta.related_files) lines.push(`  - ${scalar(item)}`) }
+  lines.push(`created_at: ${meta.created_at}`)
+  lines.push(`updated_at: ${meta.updated_at}`)
+  if (meta.verified_at) lines.push(`verified_at: ${meta.verified_at}`)
+  if (meta.tags?.length) { lines.push("tags:"); for (const item of meta.tags) lines.push(`  - ${scalar(item)}`) }
+  return lines.join("\n")
+}
+
+function render() {
+  renderNav()
+  renderTopbar()
+  renderContent()
+}
+
+$("#project-select").addEventListener("change", async event => {
+  state.bindingId = event.target.value || undefined
+  state.selectedPath = undefined
+  state.editing = false
+  clearFeedback()
+  await loadSnapshot()
+})
+$("#bind-btn").addEventListener("click", async () => {
+  try {
+    const binding = await window.piSubapp.workspace.project.bind()
+    if (binding) { state.bindingId = binding.bindingId; await loadBindings() }
+  } catch (error) { setFeedback(error instanceof Error ? error.message : String(error), "error") }
+})
+$("#refresh-btn").addEventListener("click", async () => { clearFeedback(); await loadSnapshot() })
+
+;(async () => {
+  try {
+    if (!window.piSubapp) throw new Error("未检测到 piSubapp SDK。")
+    await loadBindings()
+  } catch (error) {
+    state.feedback = error instanceof Error ? error.message : String(error)
+    state.feedbackKind = "error"
+  } finally {
+    render()
+  }
+})()
+</script>
+</body>
+</html>

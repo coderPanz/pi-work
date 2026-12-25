@@ -19,6 +19,7 @@ import { SubappResourceQuotaError } from "./job-resource-governor.ts"
 import { SubappPackageError } from "./package-store.ts"
 import { isServiceJson, matchesServiceSchema, validateJsonSchema } from "./service-schema.ts"
 import type { SubappKnowledgeGateway } from "./knowledge-gateway.ts"
+import { applyProposal, createProposal, getProposal, parseKnowledgeDocument, ProjectIntelligenceStore, proposalDiff, readContextLogs, rejectProposal, rollbackProposal, scanProject, validateProject } from "@pi/project-intelligence"
 import { dispatchSubappKnowledge, knowledgeOperations } from "./knowledge-sdk.ts"
 import { parseProjectCommandLine, ProjectWorkspace, projectCommandPresetNames, type ProjectWorkspaceBinding, type SubappProjectCheckpoints, type SubappProjectWorkspaces } from "./project-workspace.ts"
 
@@ -347,6 +348,77 @@ export class SubappSdkBrokerDispatcher implements SubappSdkDispatcher {
         if (!confirmed) throw new SubappPackageError("项目操作未获确认或已取消。")
         input.signal?.throwIfAborted()
         return await this.#projectCheckpoints.rollback(installation.installationId, binding.bindingId, checkpointId, binding.rootPath)
+      }
+      if (request.operation === "workspace.project.intelligence") {
+        const binding = await bindingOf(request.payload["bindingId"])
+        const store = new ProjectIntelligenceStore(binding.rootPath)
+        const publicBinding = { bindingId: binding.bindingId, name: binding.name, rootPath: binding.rootPath, createdAt: binding.createdAt }
+        if (!(await store.exists(".project-intelligence/manifest.yaml"))) return { binding: publicBinding, initialized: false, docs: [], proposals: [] }
+        const manifest = await store.readManifest()
+        const docs = await store.listKnowledge()
+        const validation = await validateProject(binding.rootPath)
+        const proposals = await store.listProposals()
+        const scan = await scanProject(binding.rootPath)
+        const contextLogs = await readContextLogs(binding.rootPath, 20)
+        return {
+          binding: publicBinding,
+          initialized: true,
+          manifest,
+          docs,
+          validation,
+          proposals,
+          contextLogs,
+          scan: { git: scan.git, modules: scan.modules, dependencies: scan.dependencies, scripts: scan.scripts, topLevel: scan.topLevel },
+        }
+      }
+      if (request.operation === "workspace.project.intelligence.save") {
+        if (input.source !== "ui") throw new SubappPackageError("知识编辑只能由本地 UI 发起。")
+        const binding = await bindingOf(request.payload["bindingId"])
+        const relative = request.payload["path"]
+        const content = request.payload["content"]
+        if (typeof relative !== "string" || typeof content !== "string") throw new SubappPackageError("知识保存参数无效。")
+        const normalized = relative.replaceAll("\\", "/").replace(/^\.\//, "")
+        const inside = normalized.startsWith(".project-intelligence/") ? normalized.slice(".project-intelligence/".length) : ""
+        const allowedRoots = ["project/", "standards/", "modules/", "decisions/", "experiences/", "workflows/"]
+        if (inside === "" || !inside.endsWith(".md") || !allowedRoots.some(root => inside.startsWith(root)) || normalized.includes("..") || Buffer.byteLength(content, "utf8") > 256 * 1024)
+          throw new SubappPackageError("只能保存 .project-intelligence 知识目录下的 Markdown 文档（最大 256 KiB）。")
+        const parsed = parseKnowledgeDocument(content, normalized)
+        const today = new Date().toISOString().slice(0, 10)
+        const store = new ProjectIntelligenceStore(binding.rootPath)
+        await store.writeKnowledge(normalized, { meta: { ...parsed.meta, updated_at: today }, body: parsed.body, path: normalized })
+        return { path: normalized, updated_at: today }
+      }
+      if (request.operation === "workspace.project.intelligence.proposal") {
+        if (input.source !== "ui") throw new SubappPackageError("知识提案操作只能由本地 UI 发起。")
+        const binding = await bindingOf(request.payload["bindingId"])
+        const action = request.payload["action"]
+        if (action === "create") {
+          const title = request.payload["title"]
+          const changesRaw = request.payload["changes"]
+          if (typeof title !== "string" || !Array.isArray(changesRaw) || changesRaw.length === 0 || changesRaw.length > 20) throw new SubappPackageError("提案参数无效。")
+          const changes: { readonly path: string; readonly action: "create" | "update" | "delete"; readonly content?: string }[] = changesRaw.map((item, index) => {
+            if (typeof item !== "object" || item === null || Array.isArray(item)) throw new SubappPackageError(`changes[${index}] 无效。`)
+            const record = item as Record<string, unknown>
+            const changeAction = record["action"]
+            if (changeAction !== "create" && changeAction !== "update" && changeAction !== "delete") throw new SubappPackageError(`changes[${index}].action 无效。`)
+            if (typeof record["path"] !== "string") throw new SubappPackageError(`changes[${index}].path 无效。`)
+            const content = record["content"]
+            if (content !== undefined && typeof content !== "string") throw new SubappPackageError(`changes[${index}].content 无效。`)
+            return { path: record["path"], action: changeAction as "create" | "update" | "delete", ...(typeof content === "string" ? { content } : {}) }
+          })
+          const proposal = await createProposal(binding.rootPath, { title, ...(typeof request.payload["summary"] === "string" ? { summary: request.payload["summary"] } : {}), changes })
+          return { proposal, diff: proposalDiff(proposal) }
+        }
+        const id = request.payload["id"]
+        if (typeof id !== "string" || id.length === 0 || id.length > 128) throw new SubappPackageError("提案 ID 无效。")
+        if (action === "show") {
+          const proposal = await getProposal(binding.rootPath, id)
+          return { proposal, diff: proposalDiff(proposal) }
+        }
+        if (action === "apply") return { proposal: await applyProposal(binding.rootPath, id) }
+        if (action === "reject") return { proposal: await rejectProposal(binding.rootPath, id) }
+        if (action === "rollback") return { proposal: await rollbackProposal(binding.rootPath, id) }
+        throw new SubappPackageError("未知的知识提案操作。")
       }
       if (request.operation === "workspace.project.commandsGet") {
         const binding = await bindingOf(request.payload["bindingId"])
