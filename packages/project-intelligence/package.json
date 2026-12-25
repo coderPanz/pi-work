@@ -1,0 +1,17 @@
+{
+  "name": "@pi/project-intelligence",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Project Intelligence：项目级 AI 工程化与智能认知系统 Core",
+  "bin": {
+    "pii": "./src/cli.ts",
+    "pii-mcp": "./src/mcp.ts"
+  },
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "yaml": "2.9.1"
+  }
+}

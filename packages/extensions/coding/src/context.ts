@@ -19,6 +19,7 @@ const SCRIPT_LIMIT = RESOURCE_LIMITS.tool.contextMaxScripts
 const SKIP = new Set(["node_modules", ".git", "dist", "build", ".next", "coverage", ".cache", "out"])
 
 type Cached = {
+  readonly agentsFile: string | undefined
   readonly agentsMtime: number
   readonly pkgMtime: number
   readonly agents: string | undefined
@@ -67,17 +68,21 @@ async function topLevel(env: ExecutionEnv, workspace: string, context: Context):
 }
 
 async function render(workspace: string, env: ExecutionEnv, context: Context): Promise<string | undefined> {
-  const agentsFile = `${workspace}/AGENTS.md`
+  // 统一入口优先 AGENTS.md；旧仓库仍可能只有 AGENT.md，回退读取以保持兼容。
+  const preferred = await readIfExists(env, `${workspace}/AGENTS.md`, context)
+  const legacy = preferred === undefined ? await readIfExists(env, `${workspace}/AGENT.md`, context) : undefined
+  const agents = preferred ?? legacy
+  const agentsFile = preferred !== undefined ? "AGENTS.md" : legacy !== undefined ? "AGENT.md" : undefined
   const pkgFile = `${workspace}/package.json`
-  const agents = await readIfExists(env, agentsFile, context)
   const pkg = await readIfExists(env, pkgFile, context)
   const cached = cache.get(workspace)
   let entry: Cached
-  if (cached !== undefined && cached.agentsMtime === (agents?.mtimeMs ?? 0) && cached.pkgMtime === (pkg?.mtimeMs ?? 0)) {
+  if (cached !== undefined && cached.agentsFile === agentsFile && cached.agentsMtime === (agents?.mtimeMs ?? 0) && cached.pkgMtime === (pkg?.mtimeMs ?? 0)) {
     entry = cached
   } else {
     const parsed = pkg === undefined ? { name: undefined, scripts: [] } : scriptsOf(pkg.text)
     entry = {
+      agentsFile,
       agentsMtime: agents?.mtimeMs ?? 0,
       pkgMtime: pkg?.mtimeMs ?? 0,
       agents: agents?.text,
@@ -95,7 +100,7 @@ async function render(workspace: string, env: ExecutionEnv, context: Context): P
   parts.push(await commitStyle(workspace, env, context))
   if (entry.agents !== undefined && entry.agents.trim() !== "") {
     const text = entry.agents.trim()
-    parts.push(`AGENTS.md（项目约定，必要时用 read 看全文）：\n${text.length > AGENTS_LIMIT ? `${text.slice(0, AGENTS_LIMIT)}…` : text}`)
+    parts.push(`${entry.agentsFile ?? "AGENTS.md"}（项目约定，必要时用 read 看全文）：\n${text.length > AGENTS_LIMIT ? `${text.slice(0, AGENTS_LIMIT)}…` : text}`)
   }
   if (parts.length === 0) return undefined
   return parts.join("\n\n")
