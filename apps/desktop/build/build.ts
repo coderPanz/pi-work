@@ -41,6 +41,8 @@ const shared = {
 
 // 外部依赖-不进打包产物
 const harnessExternal = [
+  // yaml 的 Node 入口是 CJS；打进 ESM main bundle 会触发 "Dynamic require of process is not supported"。
+  "yaml",
   "@earendil-works/*",
   "@earendil-works/pi-ai",
   "@earendil-works/pi-durable",

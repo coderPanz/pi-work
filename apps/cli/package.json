@@ -12,6 +12,7 @@
     "@pi/core": "workspace:*",
     "@pi/ext-coding": "workspace:*",
     "@pi/ext-kb": "workspace:*",
-    "@pi/shared-types": "workspace:*"
+    "@pi/shared-types": "workspace:*",
+    "@pi/ext-intelligence": "workspace:*"
   }
 }

@@ -34,6 +34,7 @@ import type { GatewayRuntimeConfig } from "@pi/core"
 import type { ApprovalContext, ApprovalRequest } from "@pi/ext-coding"
 import { createCodingExtension } from "@pi/ext-coding"
 import { createKnowledgeExtension, KnowledgeStore } from "@pi/ext-kb"
+import { createIntelligenceExtension } from "@pi/ext-intelligence"
 import { createWebSearchExtension } from "@pi/ext-web"
 import { RESOURCE_LIMITS } from "@pi/shared-types"
 import type { HostInfo, PushMap, PushChannel, ViewFrame } from "@pi/shared-types"
@@ -199,6 +200,7 @@ export class DesktopRuntime {
         createWebSearchExtension(),
         ...(yach.isEnabled() ? [createYachExtension(yach)] : []),
         ...(knowledge === undefined ? [] : [createKnowledgeExtension({ root: path.join(paths.root, "knowledge"), workspace: paths.workspace, store: knowledge, onDemand: id => organizerRef.current?.requestOnDemand(id) ?? Promise.resolve("unavailable") })]),
+        createIntelligenceExtension({ root: process.env.PI_PROJECT_ROOT ?? paths.workspace }),
       ],
     })
 
