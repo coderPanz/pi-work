@@ -19,6 +19,7 @@
 | 契约（IPC / 推送 / 错误码 / `app.*` 文档） | ✅ 代码里，见 `packages/shared-types`、`packages/shared-docs` |
 | 工具（读 / 列目录 / 检索 / 写 / 改 / bash + 三档审批） | ✅ `coding` 扩展：`read` `list_dir` `grep` `glob` `write` `edit` `bash`，CLI 与桌面均可审批 |
 | 本地知识库 | ✅ 主对话可导入文本并整理 Wiki；知识库 SubApp 可通过应用工坊安装、更新和卸载，管理 Markdown 文档、资料与来源 |
+| Project Intelligence | ✅ 项目知识、模块认知、工程规范、ADR、开发经验、知识提案、`pii` CLI、MCP 与本地 Dashboard SubApp |
 | 网页搜索 | ✅ 桌面主对话可使用 `web_search` 查询互联网并返回来源 |
 | 桌面接线（Harness / IPC / 帧推送 / 审批） | ✅ root 会话已跑通真实模型与工具审批 |
 | 聊天界面（消息、工具卡、审批、排队、流式、Markdown） | ✅ Apple 风格浅色工作区；代码块用 Shiki 高亮（带语言标签与复制）；状态刷新与体验细节待补 |
@@ -148,6 +149,8 @@ PATH 会在系统目录后补常见安装位置（Homebrew、`~/.local/bin`、nv
 | `pnpm gate` | 存储门禁：Electron 内置 Node 版本 + `node:sqlite` 真实建库读写 |
 | `pnpm dev` | Vite dev server + esbuild watch + 拉起 Electron |
 | `pnpm build` | 构建 `dist/{main,preload,renderer}` |
+| `pnpm pii ...` | Project Intelligence CLI（项目知识、上下文、校验、提案、Dashboard 安装） |
+| `pnpm pii:mcp` | Project Intelligence MCP stdio Server |
 | `pnpm start` | 跑已构建产物（需先 `build`） |
 | `pnpm package` | electron-builder 出 dmg/nsis（需要网络下载工具） |
 | `pnpm package:dir` | 只出未压缩 `.app`，约 2 分钟，适合开发与验收 |
@@ -183,6 +186,32 @@ PATH 会在系统目录后补常见安装位置（Homebrew、`~/.local/bin`、nv
 例如，把文件放在工作区后发送「把 `notes/design.md` 导入知识库，整理成 Wiki 并标明来源」，再问「知识库里关于设计的内容是什么」。内存模式不启用知识库。移除资料只隐藏当前版本并使引用过期，历史快照和相关 Wiki 仍会保留，Wiki 仍可能被检索到；这不是物理擦除。
 
 文档编辑时会自动保存，切换前会等待当前修改写入；未填写标题时使用「未命名文档」，正文可以为空。保存失败时会提示，避免直接丢失修改。用户文档保存时会生成可引用的来源快照；删除文档后历史快照仍会保留，相关知识页面会标记过期。文档工具栏可手动「整理为知识」；「文档 Wiki」旁的「知识整理」可开启自动整理或按需整理。自动整理处理现有及后续保存的文档，编辑停止 1 分钟后合并整理；按需整理由 Agent 查询时选择相关文档触发，不保证每次查询都会触发，关闭时不会因此调用模型。已排队任务在关闭开关后仍会执行。整理使用所选模型，可能产生费用；长文分段处理，失败或限额中断后可手动从已完成的分段继续，运行中的请求中断后不会自动重发。整理模型和每日 Token 软限额可在页面设置，用量和阈值依赖服务商报告，不是费用硬上限。页面中的「查看来源」可打开引用的原文版本。关联按标题、别名、标签和标题词召回候选，由模型选择；可在文档和 Wiki 查看正反向关联，也可通过 `kb_related` 查询。这不是语义检索或自动合并。Agent 可用 `kb_outline` 查看标题和偏移量，通过 `kb_read` 按需读取原文。分段索引仍可能遗漏细节，回答时须核对原文。
+
+## Project Intelligence
+
+项目级 AI 工程化与智能认知系统：项目知识统一存放在仓库内 `.project-intelligence/`，以 Markdown + YAML 为事实源并纳入 Git。`AGENTS.md` 是所有 Agent 的统一入口（兼容回退读取 `AGENT.md`）。
+
+```bash
+pnpm pii status                         # 项目知识、模块与健康度概览
+pnpm pii validate --json                # 来源、关联文件、模块、过期与 ADR 一致性检查
+pnpm pii impact                         # 根据当前 Git 变更分析受影响的知识
+pnpm pii context "<任务>" --type feature # 组装任务级上下文（带预算控制与本地组装记录）
+pnpm pii knowledge list|search|show     # 项目知识检索
+pnpm pii module list|show               # 模块登记与模块知识
+pnpm pii experience search "<关键词>"    # 开发经验检索
+pnpm pii adr list|show                  # 架构决策
+pnpm pii propose --file <proposal.json> # 创建知识变更提案（不直接落盘）
+pnpm pii diff <proposal-id>             # 查看提案 Diff
+pnpm pii apply <proposal-id> --yes      # 应用提案（带冲突保护）
+pnpm pii rollback <proposal-id>         # 回滚已应用提案
+pnpm pii dashboard install --workspace <工作区目录>  # 安装本地 Dashboard SubApp 源码
+pnpm pii:mcp                            # 启动 MCP stdio Server
+```
+
+- **Pi 扩展**：`@pi/ext-intelligence` 提供 `pi_context`、`pi_search`、`pi_module`、`pi_adr`、`pi_experience`、`pi_validate`、`pi_propose`、`pi_proposal` 工具与精简 PromptSection。
+- **MCP**：`pnpm pii:mcp` 提供 `get_project_overview`、`get_project_architecture`、`get_module_context`、`search_project_knowledge`、`search_experiences`、`get_related_adrs`、`assemble_task_context`、`propose_knowledge_update`、`validate_project_knowledge`。
+- **Dashboard**：独立 SubApp（`subapps/project-intelligence-dashboard`），经应用工坊或 Agent 的 `prepare_subapp_install` 安装并授予 `workspace.project`，绑定项目目录后查看项目概览、项目认知、知识中心、工程规范、架构决策、认知进化与 Agent 接入。
+- **知识状态**：`verified` 才能当作项目事实；`proposed` 是待确认推断；`deprecated` / `superseded` 不应作为当前实现依据。知识更新必须先生成提案、查看 Diff，再显式应用。
 
 ## 数据布局
 

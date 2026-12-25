@@ -6,6 +6,14 @@
 
 ### 新增
 
+- Project Intelligence：新增 `@pi/project-intelligence` Core，支持项目扫描、`.project-intelligence/` Markdown + YAML 知识存储、一致性校验、关键词检索、任务上下文组装、知识提案 Diff/应用/回滚、Git 变更影响分析与上下文组装记录。
+- 新增 `pii` CLI：`init` / `scan` / `status` / `validate` / `impact` / `context` / `knowledge` / `module` / `experience` / `adr` / `proposals` / `propose` / `diff` / `apply` / `reject` / `rollback` / `dashboard install` / `onboard`，支持 `--json`。
+- 新增 `@pi/ext-intelligence` Pi 扩展：提供 `pi_context` / `pi_search` / `pi_module` / `pi_adr` / `pi_experience` / `pi_validate` / `pi_propose` / `pi_proposal` 工具与精简 PromptSection，已接入 CLI 与桌面主进程。
+- 新增 MCP stdio Server（`pnpm pii:mcp`）：暴露项目概览、架构、模块上下文、知识/经验检索、ADR、任务上下文组装、知识提案与校验工具。
+- 新增 Project Intelligence Dashboard 独立 SubApp：支持绑定项目目录、项目概览、项目认知、知识中心（查看/编辑保存）、工程规范、架构决策、认知进化（提案 Diff/应用/拒绝/回滚）与 Agent 接入页面；宿主新增 `workspace.project.intelligence*` SDK 操作。
+- 新增 `AGENTS.md` 统一 Agent 入口；`coding` 扩展项目上下文优先读取 `AGENTS.md` 并兼容回退 `AGENT.md`。
+- 初始项目知识：当前仓库 12 个模块知识、9 篇工程规范、5 条 ADR 与 4 条开发经验；`pii validate` 0 错误 0 警告。
+
 - 本地知识库：UTF-8 资料版本快照、基于来源的 Wiki、中文词法检索与失效/死链检查；桌面侧栏支持浏览与检索，以及用户 Markdown 文档的创建、编辑、预览和删除。
 
 - 提交规范注入：扫描 `commitlint` 配置与最近 50 条提交判断是否用 Conventional Commits，
@@ -240,6 +248,8 @@
 - README 增加「工具与审批」一节；ROADMAP 工具链一项转为已完成，待办从桌面接线开始
 
 ### 修复
+
+- 桌面主进程构建将 `yaml` 保持为外部依赖并加入桌面依赖，修复启动时 `Dynamic require of "process" is not supported`。
 
 - 上翻查看历史不再被新内容拽回底部：跟随与否改看 `scrollTop` 是否被用户改过（内容增长只改 `scrollHeight`），
   并在条目结构变化时兜底补一次贴底。真实 Electron 验证：流式中上翻后内容继续增长仍停在原位，
