@@ -16,6 +16,7 @@ import type {
   ToolRegistration,
 } from "@earendil-works/pi-durable"
 export type { ApprovalContext, ApprovalRequest, Approver } from "./approval.ts"
+import { AppApprovalModeDoc } from "@pi/shared-docs"
 
 import { existsSync } from "node:fs"
 import os from "node:os"
@@ -184,8 +185,12 @@ export function createCodingExtension(options: CodingExtensionOptions): Extensio
   const approvals = hook(ToolTask, {
     // 在工具执行前，检查是否允许执行
     async beforeTool(call, api, context) {
+      // 会话级审批模式（`app.approval-mode`）：缺省或读取失败都按默认「自动批准」，不因读文档失败改变原有行为。
+      const stored = await api.snapshot(AppApprovalModeDoc, api.conversationId, context).catch(() => undefined)
+      const askFirst = stored?.mode === "ask"
+      const activePolicy: PolicyOptions = askFirst ? { ...policy, trustBash: false, trustWorkspaceWrites: false } : policy
       const view: ToolCallView = { name: call.name, arguments: call.arguments }
-      const verdict = classify(view, policy)
+      const verdict = classify(view, activePolicy)
       if (verdict === "allow") return undefined
       const summary = describeCall(view)
       if (verdict === "deny") return { block: `禁止执行：${summary}` }

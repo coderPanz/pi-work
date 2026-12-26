@@ -7,6 +7,7 @@
  * 已实现（S5）：
  *   settings.ts   app.settings    会话无关的应用偏好
  *   approvals.ts  app.approvals   待审批副作用与最近决定
+ *   approval-mode.ts app.approval-mode 会话级审批模式（始终询问 / 自动批准）
  *   entries.ts    app.ui_action / app.approval  应用条目 kind
  *   workspace.ts  app.workspace   界面侧会话状态（可回卷、按 asOf 分叉）
  *   trash.ts      app.trash       被删除（从列表移除）的会话 id
@@ -21,6 +22,9 @@ export { AppSettingsDoc } from "./settings.ts"
 
 export type { AppApprovals, ApprovalDecision, ApprovalRequest } from "./approvals.ts"
 export { AppApprovalsDoc } from "./approvals.ts"
+
+export type { AppApprovalMode } from "./approval-mode.ts"
+export { AppApprovalModeDoc } from "./approval-mode.ts"
 
 export type { ApprovalData, UiActionData } from "./entries.ts"
 export { ApprovalEntry, UiActionEntry } from "./entries.ts"

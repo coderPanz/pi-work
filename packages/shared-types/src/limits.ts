@@ -1,3 +1,6 @@
+import { WEEKLY_DRAFT_LIMITS } from "./extensions/weekly-draft.ts"
+import { YACH_LIMITS } from "./extensions/yach.ts"
+
 /**
  * 全局资源预算的唯一来源。
  * 分层：传输硬上限、工具输出预算、存储配额、模型上下文预算，以及 SubApp 平台资源账本与包限制。
@@ -79,6 +82,7 @@ export const RESOURCE_LIMITS = {
     aiPromptBytes: 32 * 1024,
     aiContextSnapshotBytes: 128 * 1024,
     aiOutputBytes: 64 * 1024,
+    aiToolContextBytes: 64 * 1024,
     toolResultBytes: 64 * 1024,
     serviceJsonBytes: 64 * 1024,
     serviceSchemaDepth: 16,
@@ -90,13 +94,9 @@ export const RESOURCE_LIMITS = {
     snapshotEntries: 10_000,
     snapshotDepth: 128,
     uiBundleBytes: 20 * 1024 * 1024,
-    weeklyDraftBytes: 48 * 1024,
-    weeklyMaxAttachments: 10,
-    weeklyAttachmentNameChars: 255,
-    weeklyAttachmentUrlChars: 2_048,
+    ...WEEKLY_DRAFT_LIMITS,
     commandOutputBytes: 64 * 1024,
-    yachOutputBytes: 2 * 1024 * 1024,
-    yachExcerptChars: 20_000,
+    ...YACH_LIMITS,
     promptMaxChars: 4_000,
   },
 } as const

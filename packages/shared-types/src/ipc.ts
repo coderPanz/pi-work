@@ -1,19 +1,19 @@
 /**
  * IPC ：渲染进程通过该层调用主进程的方法
  */
-import type { ApprovalDecision, ApprovalView, ChangeSummaryView, ConversationSummary, HostInfo, HostStatus, ModelSettingsView, ModelThinkingLevel } from "./domain.ts"
+import type { ApprovalDecision, ApprovalMode, ApprovalView, ChangeSummaryView, ConversationSummary, HostInfo, HostStatus, ModelSettingsView, ModelThinkingLevel } from "./domain.ts"
 import type { IpcErrorPayload } from "./errors.ts"
 import type { ConversationId, EntryId, OpenedView } from "./frame.ts"
 import type { ChatImage } from "./images.ts"
 import type { JsonObject } from "./json.ts"
 import type { InputSubmissionView } from "./submission.ts"
+import type { YachIpcMap } from "./extensions/yach.ts"
+import type { ConnectorIpcMap } from "./connectors.ts"
 
 /** 忙时策略：`followUp` 等当前轮结束、`steer` 插到工具轮边界、`reject` 直接拒。 */
 export type WhenBusy = "steer" | "followUp" | "reject"
 
-export type IpcMap = {
-  "yach.status": { readonly request: Record<string, never>; readonly response: { readonly enabled: boolean; readonly mode: "user" | "app"; readonly installed: boolean; readonly configured: boolean; readonly executablePath?: string; readonly configuredExecutablePath?: string } }
-  "yach.configure": { readonly request: { readonly enabled: boolean; readonly mode: "user" | "app"; readonly executablePath?: string }; readonly response: Record<string, never> }
+export type IpcMap = YachIpcMap & ConnectorIpcMap & {
   /** 应用与环境信息；也是「主进程已就绪」的探针。 */
   "app.info": {
     readonly request: Record<string, never>
@@ -27,7 +27,7 @@ export type IpcMap = {
   /** 渲染层性能埋点：首屏提交、可交互、知识库 SubApp 冷启动耗时。 */
   "app.perf": {
     readonly request: {
-      readonly stage: "first-commit" | "interactive" | "knowledge-base-open"
+      readonly stage: "first-commit" | "interactive" | "subapp-open"
       readonly at: number
       readonly durationMs?: number
       readonly detail?: string
@@ -130,6 +130,11 @@ export type IpcMap = {
   "conv.setThinking": {
     readonly request: { readonly conversationId: ConversationId; readonly thinkingLevel: ModelThinkingLevel }
     readonly response: Record<string, never>
+  }
+  /** 切换当前会话的审批模式（写会话级 `app.approval-mode`）；默认 `auto`。 */
+  "conv.setApproval": {
+    readonly request: { readonly conversationId: ConversationId; readonly mode: ApprovalMode }
+    readonly response: { readonly mode: ApprovalMode }
   }
   /** 当前/最近已开始输入的持久化状态；切换/重启后恢复终态失败提示。 */
   "conv.submission": {

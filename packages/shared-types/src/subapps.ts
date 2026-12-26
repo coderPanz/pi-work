@@ -1,6 +1,7 @@
 /** Subapp 平台的稳定公开契约；不得包含 Electron、Node 或宿主内部对象。 */
 
 import type { ChatImage } from "./images.ts"
+import type { YachWeeklyDraftSaveCapability } from "./extensions/yach.ts"
 import type { KnowledgeCard, KnowledgeDocument, KnowledgeFolder, KnowledgeItem, KnowledgeOrganizeJob, KnowledgeOrganizerUsage, KnowledgeSearchItem } from "./knowledge.ts"
 
 export type SubappCapabilityName =
@@ -18,12 +19,13 @@ export type SubappCapabilityName =
   | "storage.records"
   | "storage.blobs"
   | "ai.run"
+  | "connectors.use"
   | "knowledge.query"
   | "knowledge.write"
   | "knowledge.organize"
   | "system.notify"
   | "jobs.manage"
-  | "yach.weeklyDraft.save"
+  | YachWeeklyDraftSaveCapability
 
 export interface SubappCapabilityRequest {
   name: SubappCapabilityName
@@ -378,7 +380,6 @@ export interface SubappInstallCandidate {
   trust: { status: SubappPackageTrustStatus; publisherKeyId?: string }
   manifest: SubappPackageManifest
   trustedSenderId: number
-  expiresAt: number
   consumedAt?: number
 }
 
@@ -520,7 +521,18 @@ export interface SubappAiToolActivity {
   readonly gitChangedFiles: readonly string[]
 }
 
-export type SubappSdkOperation = "storage.kv.get" | "storage.kv.set" | "storage.kv.delete" | "storage.transaction" | "storage.transactionAndEmit" | "storage.transaction.callback.version" | "storage.transaction.callback.commit" | "storage.transaction.callback.commitAndEmit" | "storage.transaction.callback.query" | "storage.records.get" | "storage.records.put" | "storage.records.list" | "storage.records.query" | "storage.records.batch" | "storage.records.conditionalBatch" | "storage.records.transaction" | "storage.records.transactionAndEmit" | "storage.blobs.put" | "storage.blobs.get" | "storage.blobs.delete" | "workspace.read" | "workspace.list" | "workspace.writeText" | "workspace.delete" | "workspace.project.list" | "workspace.project.bind" | "workspace.project.bindPath" | "workspace.project.remove" | "workspace.project.gitStatus" | "workspace.project.gitDiff" | "workspace.project.gitLog" | "workspace.project.revert" | "workspace.project.gitCommit" | "workspace.project.gitBranches" | "workspace.project.gitCreateBranch" | "workspace.project.gitSwitchBranch" | "workspace.project.commandsGet" | "workspace.project.commandsSave" | "workspace.project.runPreset" | "workspace.project.checkpointsList" | "workspace.project.rollbackCheckpoint" | "workspace.project.intelligence" | "workspace.project.intelligence.save" | "workspace.project.intelligence.proposal" | "system.notify" | "network.fetch" | "browser.open" | "ai.run" | "ai.models" | "service.call" | "jobs.enqueue" | "jobs.schedule" | "jobs.scheduleRecurring" | "jobs.emitEvent" | "jobs.get" | "jobs.list" | "jobs.cancel" | "jobs.delete" | "yach.weeklyDraft.save"
+/** 独立 AI Session 调用 SubApp 业务工具时传给 Handler 的运行上下文；不携带宿主内部对象。 */
+export interface SubappToolContext {
+  readonly runId: string
+  readonly sessionName: string
+  readonly profile: string
+  readonly conversationId?: string
+  readonly toolContext?: unknown
+  readonly isCancelled: () => boolean
+  readonly onCancel: (listener: () => void) => () => void
+}
+
+export type SubappSdkOperation = "storage.kv.get" | "storage.kv.set" | "storage.kv.delete" | "storage.transaction" | "storage.transactionAndEmit" | "storage.transaction.callback.version" | "storage.transaction.callback.commit" | "storage.transaction.callback.commitAndEmit" | "storage.transaction.callback.query" | "storage.records.get" | "storage.records.put" | "storage.records.list" | "storage.records.query" | "storage.records.batch" | "storage.records.conditionalBatch" | "storage.records.transaction" | "storage.records.transactionAndEmit" | "storage.blobs.put" | "storage.blobs.get" | "storage.blobs.delete" | "workspace.read" | "workspace.list" | "workspace.writeText" | "workspace.delete" | "workspace.project.list" | "workspace.project.bind" | "workspace.project.bindPath" | "workspace.project.remove" | "workspace.project.gitStatus" | "workspace.project.gitDiff" | "workspace.project.gitLog" | "workspace.project.revert" | "workspace.project.gitCommit" | "workspace.project.gitBranches" | "workspace.project.gitCreateBranch" | "workspace.project.gitSwitchBranch" | "workspace.project.commandsGet" | "workspace.project.commandsSave" | "workspace.project.runPreset" | "workspace.project.checkpointsList" | "workspace.project.rollbackCheckpoint" | "workspace.project.intelligence" | "workspace.project.intelligence.save" | "workspace.project.intelligence.proposal" | "system.notify" | "network.fetch" | "browser.open" | "ai.run" | "ai.models" | "service.call" | "connectors.list" | "connectors.invoke" | "jobs.enqueue" | "jobs.schedule" | "jobs.scheduleRecurring" | "jobs.emitEvent" | "jobs.get" | "jobs.list" | "jobs.cancel" | "jobs.delete" | YachWeeklyDraftSaveCapability
   | "knowledge.list" | "knowledge.cards" | "knowledge.search" | "knowledge.read" | "knowledge.saveDocument" | "knowledge.deleteDocument" | "knowledge.folders" | "knowledge.createFolder" | "knowledge.saveImage" | "knowledge.readImage"
   | "knowledge.organizer.list" | "knowledge.organizer.enable" | "knowledge.organizer.onDemand" | "knowledge.organizer.configure" | "knowledge.organizer.enqueue" | "knowledge.organizer.apply" | "knowledge.organizer.dismiss"
   | "events.publish" | "events.transactionRecords" | "events.list" | "events.subscribe" | "events.unsubscribe"
@@ -604,40 +616,10 @@ export interface SubappSdkRequest {
   payload: Record<string, unknown>
 }
 
-export interface SubappWeeklyDraftSections {
-  completed: string
-  plan: string
-  userThinking: string
-  experience: string
-  reflection: string
-  notes: string
-}
-
-export interface SubappWeeklyDraftAttachment {
-  name: string
-  url: string
-}
-
-export type SubappWeeklyDraft = {
-  /** 客户端草稿周一的本地日期，防止跨周时误写当前周。 */
-  weekStart: string
-} & ({
-  sections: SubappWeeklyDraftSections
-  attachments: readonly SubappWeeklyDraftAttachment[]
-} | {
-  work: string
-  results: string
-  next: string
-  risks: string
-})
-
-export type SubappWeeklyDraftResult = { ok: true } | { ok: false; message: string }
-
 export interface SubappInstallReview {
   candidateId: string
   packageHash: string
   trust: { status: SubappPackageTrustStatus; publisherKeyId?: string }
-  expiresAt: number
   manifest: SubappPackageManifest
   upgradeTargets: readonly SubappUpgradeTarget[]
   /** Host 自动选择的更新目标；优先当前打开的同一应用。 */

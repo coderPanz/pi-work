@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url"
 export const DASHBOARD_PACKAGE_ID = "project-intelligence-dashboard"
 
 /** 随 Core 包分发的 Dashboard SubApp 源码目录。 */
-export const dashboardSourceDirectory = (): string => fileURLToPath(new URL("../dashboard/", import.meta.url))
+export const dashboardSourceDirectory = (): string => fileURLToPath(new URL("../../project-intelligence-dashboard/", import.meta.url))
 
 export type DashboardInstallResult = {
   readonly source: string

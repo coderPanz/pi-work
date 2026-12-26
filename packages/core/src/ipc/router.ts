@@ -13,7 +13,7 @@ import type { Context } from "@earendil-works/chord"
 import type { Conversation, ConversationId, EntryId, Harness } from "@earendil-works/pi-durable"
 import { AgentDoc, InboxDoc, LiveDoc } from "@earendil-works/pi-durable"
 import { clampThinkingLevel, getSupportedThinkingLevels } from "@earendil-works/pi-ai"
-import { AppApprovalsDoc, AppSettingsDoc, AppWorkspaceDoc } from "@pi/shared-docs"
+import { AppApprovalModeDoc, AppApprovalsDoc, AppSettingsDoc, AppWorkspaceDoc } from "@pi/shared-docs"
 import type {
   ConversationSummary,
   HostInfo,
@@ -303,6 +303,19 @@ export class IpcRouter {
           if (agent.thinkingLevel !== undefined) agent.thinkingLevel = clampThinkingLevel(model, agent.thinkingLevel)
         }, context)
         return {} as IpcResponse<K>
+      }
+
+      case "conv.setApproval": {
+        const id = conversationIdOf(input)
+        const requested = requiredText(input, "mode")
+        if (requested !== "ask" && requested !== "auto") throw new IpcError("INVALID_ARGUMENT", "审批模式只能是 ask 或 auto。")
+        await this.#conversation(id, context)
+        // 不拦「生成中」：模式只影响后续工具调用，正在等的审批不受影响。
+        await this.#harness.commit(async tx => {
+          const doc = await tx.doc(AppApprovalModeDoc, id)
+          doc.mode = requested
+        }, context)
+        return { mode: requested } as IpcResponse<K>
       }
 
       case "conv.setThinking": {
@@ -599,6 +612,12 @@ async function readDoc(
     case "app.approvals":
       return (await harness.snapshot(
         AppApprovalsDoc,
+        conversationId,
+        context,
+      )) as JsonObject | undefined
+    case "app.approval-mode":
+      return (await harness.snapshot(
+        AppApprovalModeDoc,
         conversationId,
         context,
       )) as JsonObject | undefined

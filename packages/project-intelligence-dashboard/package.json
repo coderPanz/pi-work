@@ -1,0 +1,7 @@
+{
+  "name": "@pi/project-intelligence-dashboard",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Project Intelligence Dashboard 独立 SubApp 资产源码"
+}

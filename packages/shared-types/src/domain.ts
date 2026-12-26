@@ -52,6 +52,13 @@ export type ToolInfo = {
 export type ApprovalDecision = "approved" | "denied" | "expired"
 
 /**
+ * 会话级审批模式：
+ * - `ask`：需要审批的操作每次先问（只读工具与只读命令直接放行）；
+ * - `auto`：自动批准（默认）——写文件与命令直接执行，灾难性命令直接拒绝，个别有歧义的操作才询问。
+ */
+export type ApprovalMode = "ask" | "auto"
+
+/**
  * 一条待审批请求在 IPC 上传输的形状。
  *
  * 与 `@pi/shared-docs` 的 `app.approvals` 保持同形，但那个包带 `pi-durable`，

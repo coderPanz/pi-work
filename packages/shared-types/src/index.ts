@@ -45,6 +45,7 @@ export {
 
 export type {
   ApprovalDecision,
+  ApprovalMode,
   ApprovalView,
   ConversationSummary,
   HostInfo,
@@ -145,6 +146,7 @@ export type {
   SubappJobSummary,
   SubappJobStatus,
   SubappAiToolActivity,
+  SubappToolContext,
   SubappSdkOperation,
   SubappRecordMutation,
   SubappRecordCondition,
@@ -164,15 +166,15 @@ export type {
   SubappRecordEventTransactionResult,
   SubappTransactionalEvent,
   SubappSdkRequest,
-  SubappWeeklyDraft,
-  SubappWeeklyDraftSections,
-  SubappWeeklyDraftAttachment,
-  SubappWeeklyDraftResult,
   SubappInstallReview,
   SubappInstallConfirmation,
   SubappUpgradeTarget,
   SubappUpgradeConfirmation,
   SubappRuntimeStatus,
 } from "./subapps.ts"
+
+export type { SubappWeeklyDraft, SubappWeeklyDraftSections, SubappWeeklyDraftAttachment, SubappWeeklyDraftResult } from "./extensions/weekly-draft.ts"
+export { YACH_WEEKLY_DRAFT_SAVE } from "./extensions/yach.ts"
+export type { ConnectorDefinition, ConnectorToolDefinition, ConnectorGrant, ConnectorAuditRecord, ConnectorInvokeResult, ConnectorIpcMap } from "./connectors.ts"
 
 export type { KnowledgeItem, KnowledgeSearchItem, KnowledgeCitation, KnowledgeDocument, KnowledgeFolder, KnowledgeOrganizeJob, KnowledgeOrganizerUsage, KnowledgeCard, KnowledgeRelated } from "./knowledge.ts"
