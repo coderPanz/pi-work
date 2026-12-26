@@ -18,7 +18,7 @@ export class SubappInstaller {
 
   async confirm(input: { candidateId: string; trustedSenderId: number; grantedCapabilities?: readonly SubappCapabilityName[]; sourceDirectory?: string | null; now?: number }): Promise<SubappInstallation> {
     const now = input.now ?? Date.now()
-    const candidate = this.#candidates.inspect(input.candidateId, input.trustedSenderId, now)
+    const candidate = this.#candidates.inspect(input.candidateId, input.trustedSenderId)
     const installationId = randomUUID()
     const grant = createReviewedGrant(candidate.manifest, installationId, input.grantedCapabilities ?? inheritedCapabilities(candidate.manifest), now)
     // 所有输入先校验，最后才消费 token，避免用户修正 grant 时意外失去 candidate。

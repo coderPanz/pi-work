@@ -5,6 +5,7 @@ import { createRuntimeModels, type GatewayRuntimeConfig } from "@pi/core"
 
 import { SubappAiSessionManager, type SubappContextSnapshot } from "./ai-session-manager.ts"
 import type { AiProxyMethod, AiRunPromptWireInput, AiSessionRpcMessage } from "./ai-session-protocol.ts"
+import type { SubappToolRpcRequest, SubappToolRpcResponse } from "./extension-proxy.ts"
 import type { ScopedAiToolProxies } from "./scoped-tool-proxies.ts"
 
 const parentPort = (process as unknown as { parentPort?: ParentPort }).parentPort
@@ -78,13 +79,25 @@ const handleCall = async (method: string, args: unknown[]): Promise<unknown> => 
           else if (method === "hostEditText") proxies.hostEditText = async (path, oldText, newText, _signal) => { await proxyFor(input.runId, method, signal)(path, oldText, newText) }
           else if (method === "hostRunShell") proxies.hostRunShell = async (command, _signal) => await proxyFor(input.runId, method, signal)(command) as { exitCode: number; stdout: string; stderr: string }
         }
+        const subappTools = input.subappTools === undefined ? undefined : {
+          packageId: input.subappTools.packageId,
+          tools: input.subappTools.tools,
+          rpc: {
+            invoke: async (request: SubappToolRpcRequest, signal?: AbortSignal): Promise<SubappToolRpcResponse> =>
+              await callMain<SubappToolRpcResponse>("subappTool", [input.runId, request], signal ?? controller.signal),
+          },
+        }
         return await sessions.runPrompt({
           installationId: input.installationId,
           name: input.name,
+          ...(input.profile === undefined ? {} : { profile: input.profile as Parameters<typeof sessions.runPrompt>[0]["profile"] }),
           model: input.model as ModelRef,
           prompt: input.prompt,
           signal: controller.signal,
           onProgress: snapshot => notifyMain("progress", [input.runId, snapshot]),
+          ...(input.conversationId === undefined ? {} : { conversationId: input.conversationId }),
+          ...(input.toolContext === undefined ? {} : { toolContext: input.toolContext }),
+          ...(subappTools === undefined ? {} : { subappTools }),
           ...proxies,
         })
       } finally { runs.delete(input.runId) }

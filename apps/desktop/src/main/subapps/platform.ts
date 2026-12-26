@@ -230,7 +230,7 @@ export class SubappPlatform {
     })
   }
 
-  async buildInstallCandidate(input: { manifest?: SubappPackageManifest; source: string; sourceBoundary?: string; trustedSenderId: number; ttlMs?: number }): Promise<SubappInstallCandidate> {
+  async buildInstallCandidate(input: { manifest?: SubappPackageManifest; source: string; sourceBoundary?: string; trustedSenderId: number }): Promise<SubappInstallCandidate> {
     const local = await this.#prepareLocalBuild?.()
     const ownBuilder = local !== undefined
     const builder = local === undefined ? this.#builder : createSubappPackageBuilder({
@@ -244,7 +244,7 @@ export class SubappPlatform {
           if (manifest.minimumHostVersion !== undefined && compareSemver(this.#hostVersion, manifest.minimumHostVersion) < 0) throw new SubappPackageError(`当前 Host ${this.#hostVersion} 低于 Subapp 最低版本 ${manifest.minimumHostVersion}。`)
         },
       })
-      const candidate = this.#candidates.create({ packageHash: published.packageHash, trust: published.trust, manifest: published.manifest, trustedSenderId: input.trustedSenderId, ttlMs: input.ttlMs ?? 5 * 60_000 })
+      const candidate = this.#candidates.create({ packageHash: published.packageHash, trust: published.trust, manifest: published.manifest, trustedSenderId: input.trustedSenderId })
       this.#candidateSourceDirectories.set(candidate.candidateId, await sourceDirectoryInWorkspace(this.#workspaceRoot, input.source) ?? null)
       return candidate
     } finally {
@@ -312,7 +312,7 @@ export class SubappPlatform {
     this.#candidates.inspect(input.candidateId, input.trustedSenderId)
     const preferred = upgradeTargets.find(target => target.installation.installationId === this.#visibleInstallationId)
       ?? [...upgradeTargets].sort((left, right) => right.installation.updatedAt - left.installation.updatedAt)[0]
-    return { candidateId: candidate.candidateId, packageHash: candidate.packageHash, trust: candidate.trust, expiresAt: candidate.expiresAt, manifest: candidate.manifest, upgradeTargets, preferredUpgradeTargetId: preferred?.installation.installationId, unavailableUpgradeTargets: targets.length - upgradeTargets.length }
+    return { candidateId: candidate.candidateId, packageHash: candidate.packageHash, trust: candidate.trust, manifest: candidate.manifest, upgradeTargets, preferredUpgradeTargetId: preferred?.installation.installationId, unavailableUpgradeTargets: targets.length - upgradeTargets.length }
   }
 
   #upgradeReviewToken(candidate: SubappInstallCandidate, installation: StoredInstallation, markerVersion: number): string {

@@ -3,20 +3,13 @@ import { existsSync } from "node:fs"
 import type { UtilityProcess } from "electron"
 import type { GatewayRuntimeConfig } from "@pi/core"
 
-import { SubappAiSessionManager, type SubappAiSessionManagerApi, type SubappContextSnapshot } from "./ai-session-manager.ts"
+import { SubappAiSessionManager, type SubappAiRunPromptInput, type SubappAiSessionManagerApi, type SubappContextSnapshot } from "./ai-session-manager.ts"
 import type { AiProxyMethod, AiRunPromptWireInput, AiSessionRpcMessage } from "./ai-session-protocol.ts"
+import type { SubappToolRpcRequest } from "./extension-proxy.ts"
 import type { ScopedAiToolProxies } from "./scoped-tool-proxies.ts"
-import type { ModelRef } from "@earendil-works/pi-durable"
 import type { ViewSnapshot } from "@pi/shared-types"
 
-type RunPromptInput = {
-  installationId: string
-  name: string
-  model: ModelRef
-  prompt: string
-  signal: AbortSignal
-  onProgress?: (snapshot: ViewSnapshot) => void
-} & ScopedAiToolProxies
+type RunPromptInput = SubappAiRunPromptInput & ScopedAiToolProxies
 
 type RunContext = {
   readonly input: RunPromptInput
@@ -116,6 +109,35 @@ class RemoteAiSessionManager implements SubappAiSessionManagerApi {
   }
 
   async #handleCall(method: string, args: unknown[]): Promise<unknown> {
+    if (method === "subappTool") {
+      const [callbackId, runId, request] = args as [string, string, SubappToolRpcRequest]
+      const run = this.#runs.get(runId)
+      if (run === undefined) throw new Error("AI 运行上下文已结束。")
+      if (typeof request !== "object" || request === null || typeof request.toolName !== "string" || typeof request.requestId !== "string")
+        throw new Error("Subapp Tool 请求无效。")
+      const subappTools = run.input.subappTools
+      if (subappTools === undefined || !subappTools.tools.some(tool => tool.name === request.toolName))
+        throw new Error("当前 AI 运行未授权该 Subapp Tool。")
+      const controller = new AbortController()
+      this.#callbackControllers.set(callbackId, controller)
+      run.callbackControllers.add(controller)
+      const signal = AbortSignal.any([run.input.signal, controller.signal])
+      try {
+        return await subappTools.rpc.invoke({
+          ...request,
+          installationId: run.input.installationId,
+          packageId: subappTools.packageId,
+          runId,
+          sessionName: run.input.name,
+          profile: run.input.profile,
+          ...(run.input.conversationId === undefined ? {} : { conversationId: run.input.conversationId }),
+          ...(run.input.toolContext === undefined ? {} : { toolContext: run.input.toolContext }),
+        }, signal)
+      } finally {
+        run.callbackControllers.delete(controller)
+        this.#callbackControllers.delete(callbackId)
+      }
+    }
     if (method !== "proxy") throw new Error(`未知的 AI worker 回调：${method}`)
     const [callbackId, runId, proxyMethod, proxyArgs] = args as [string, string, AiProxyMethod, unknown[]]
     const run = this.#runs.get(runId)
@@ -149,7 +171,18 @@ class RemoteAiSessionManager implements SubappAiSessionManagerApi {
     for (const method of ["readWorkspace", "writeWorkspace", "replaceWorkspace", "gitStatus", "runReadOnlyCommand", "fetchNetwork", "hostListDir", "hostReadText", "hostWriteText", "hostEditText", "hostRunShell"] as const) {
       if (input[method] !== undefined) proxyMethods.push(method)
     }
-    const wire: AiRunPromptWireInput = { runId, installationId: input.installationId, name: input.name, model: input.model, prompt: input.prompt, proxyMethods }
+    const wire: AiRunPromptWireInput = {
+      runId,
+      installationId: input.installationId,
+      name: input.name,
+      ...(input.profile === undefined ? {} : { profile: input.profile }),
+      model: input.model,
+      prompt: input.prompt,
+      proxyMethods,
+      ...(input.conversationId === undefined ? {} : { conversationId: input.conversationId }),
+      ...(input.toolContext === undefined ? {} : { toolContext: input.toolContext }),
+      ...(input.subappTools === undefined ? {} : { subappTools: { packageId: input.subappTools.packageId, tools: input.subappTools.tools } }),
+    }
     const modelConfig = this.#loadModelConfig === undefined ? undefined : await this.#loadModelConfig()
     const onAbort = (): void => { void this.#call("abortRun", [runId], 10_000).catch(() => {}) }
     if (input.signal.aborted) throw new Error("操作已取消。")

@@ -8,11 +8,22 @@ import { IPC_INVOKE_CHANNEL, IpcError, toIpcErrorPayload } from "@pi/shared-type
 import type { IpcChannel, IpcResult } from "@pi/shared-types"
 
 import type { DesktopRuntime } from "./runtime.ts"
+import type { ConnectorService } from "./connectors/service.ts"
+import { handleConnectorChannel } from "./connectors/ipc.ts"
 
 // 渲染进程调用命令白名单
 const CHANNEL_LIST = [
   "yach.status",
   "yach.configure",
+  "connectors.list",
+  "connectors.prepare",
+  "connectors.confirm",
+  "connectors.setEnabled",
+  "connectors.remove",
+  "connectors.grants",
+  "connectors.grant",
+  "connectors.audit",
+  "connectors.test",
   "app.info", // 应用与环境信息；
   "app.status", // 宿主状态
   "app.restart", // 宿主失效后重启应用
@@ -31,6 +42,7 @@ const CHANNEL_LIST = [
   "conv.open", // 打开会话：返回副本起点 + 起始帧号
   "conv.setModel", // 切换当前会话的模型
   "conv.setThinking", // 切换当前会话的思考强度
+  "conv.setApproval", // 切换当前会话的审批模式
   "conv.submission", // 最近一次用户输入的持久化状态（含终态失败）
   "conv.create", // 新建空白会话
   "conv.submit", // 提交一条用户输入
@@ -83,12 +95,13 @@ async function handleYachChannel(runtime: DesktopRuntime, channel: "yach.status"
 
 export type RegisterIpcOptions = {
   readonly runtime: DesktopRuntime
+  readonly connectors?: ConnectorService
   /** 检查是否为信任窗口发来的调用；不是就拒绝。 */
   readonly isTrustedSender: (event: IpcMainInvokeEvent) => boolean
   /** 原生 Host 覆盖层 sender；它只能调用 `HOST_OVERLAY_CHANNELS`。 */
   readonly isTrustedOverlaySender?: (event: IpcMainInvokeEvent) => boolean
   /** 性能埋点回调（首屏/可交互/知识库打开耗时）。 */
-  readonly onPerfMark?: (mark: { readonly stage: "first-commit" | "interactive" | "knowledge-base-open"; readonly at: number; readonly durationMs?: number; readonly detail?: string }) => void
+  readonly onPerfMark?: (mark: { readonly stage: "first-commit" | "interactive" | "subapp-open"; readonly at: number; readonly durationMs?: number; readonly detail?: string }) => void
 }
 
 /** 注册命令通道，返回注销函数（退出时用）。 */
@@ -134,7 +147,7 @@ export function registerIpc(options: RegisterIpcOptions): () => void {
           const input = asObject(request)
           const stage = input["stage"]
           const at = input["at"]
-          if ((stage !== "first-commit" && stage !== "interactive" && stage !== "knowledge-base-open") || typeof at !== "number" || !Number.isFinite(at)) {
+          if ((stage !== "first-commit" && stage !== "interactive" && stage !== "subapp-open") || typeof at !== "number" || !Number.isFinite(at)) {
             throw new IpcError("INVALID_ARGUMENT", "性能埋点参数无效。")
           }
           const durationMs = input["durationMs"]
@@ -148,6 +161,14 @@ export function registerIpc(options: RegisterIpcOptions): () => void {
         }
       }
       if (channel === "yach.status" || channel === "yach.configure") return await handleYachChannel(runtime, channel, request)
+      if (channel.startsWith("connectors.")) {
+        try {
+          if (options.connectors === undefined) throw new IpcError("INVALID_ARGUMENT", "连接器服务未启用。")
+          return { ok: true, value: await handleConnectorChannel(options.connectors, channel as Parameters<typeof handleConnectorChannel>[1], request) } as IpcResult<IpcChannel>
+        } catch (error) {
+          return { ok: false, error: toIpcErrorPayload(error) }
+        }
+      }
       /**
        * DesktopRuntime 声明了 router: IpcRouter 属性
        * handle方法：返回命令的调用结果

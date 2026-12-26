@@ -21,6 +21,7 @@ import { diagnosticMismatch } from "./diagnostic-assertions.ts"
 import { resolveSharedCapabilities, sharedCapabilityPrefix } from "../../capabilities/registry.ts"
 
 import { registerSubappScheme, subappScheme as scheme } from "./scheme.ts"
+import { HOST_UI_MAIN_FRAME_ONLY_OPERATIONS } from "../extensions/registry.ts"
 export { registerSubappScheme }
 import { createSubappRuntimeDiagnostic, restrictLocalSession, type SubappRuntimeDiagnosticCase, type SubappRuntimeDiagnosticResult, type SubappRuntimeDiagnosticUiResult, type SubappRuntimeDiagnosticUiServiceFailure, type SubappRuntimeDiagnosticUiStep } from "./runtime-diagnostic.ts"
 export type { SubappRuntimeDiagnosticAiFixture, SubappRuntimeDiagnosticCase, SubappRuntimeDiagnosticCaseResult, SubappRuntimeDiagnosticNetworkFixture, SubappRuntimeDiagnosticResult, SubappRuntimeDiagnosticUiResult, SubappRuntimeDiagnosticUiServiceFailure, SubappRuntimeDiagnosticUiStep } from "./runtime-diagnostic.ts"
@@ -37,7 +38,7 @@ const serviceSenders = new Map<string, WebContents>()
 const serviceRestarters = new Map<number, () => Promise<void>>()
 const uiServiceCancellers = new Map<number, (callId: string) => void>()
 const pendingServiceCalls = new Map<string, { senderId: number; resolve: (value: { ok: boolean; value?: unknown }) => void }>()
-const pendingToolCalls = new Map<string, { installationId: string; resolve: (response: SubappToolRpcResponse) => void }>()
+const pendingToolCalls = new Map<string, { installationId: string; resolve: (response: SubappToolRpcResponse) => void; timer: ReturnType<typeof setTimeout> }>()
 const activeJobByInstallation = new Map<string, { jobId: string; occurrenceId: string; signal: AbortSignal }>()
 const pendingJobs = new Map<string, { installationId: string; executionId: string; cancelled: boolean; finishCancellation: () => Promise<void>; resolve: () => void; reject: (error: Error) => void; reportProgress: (progress: { current: number; total?: number; message?: string }) => Promise<void> }>()
 const toolTimeoutMs = 60_000
@@ -144,15 +145,39 @@ export const runSubappRuntimeDiagnostic = createSubappRuntimeDiagnostic({
 })
 
 export const createElectronSubappToolRpc = (): SubappToolRpc => ({
-  async invoke(request) {
+  async invoke(request, signal) {
     const service = serviceSenders.get(request.installationId)
     if (service === undefined || service.isDestroyed()) return { ok: false, code: "runtime_unavailable", message: "Subapp Service Runtime 未运行。" }
+    if (signal?.aborted) return { ok: false, code: "cancelled", message: "Subapp Tool 调用已取消。" }
+    const timeoutMs = request.timeoutMs !== undefined && Number.isInteger(request.timeoutMs) && request.timeoutMs >= 1 && request.timeoutMs <= 60_000 ? request.timeoutMs : toolTimeoutMs
     return await new Promise<SubappToolRpcResponse>(resolve => {
+      let settled = false
+      const handle: { timer?: ReturnType<typeof setTimeout>; onAbort?: () => void } = {}
+      const finish = (response: SubappToolRpcResponse): void => {
+        if (settled) return
+        settled = true
+        if (handle.timer !== undefined) clearTimeout(handle.timer)
+        if (handle.onAbort !== undefined) signal?.removeEventListener("abort", handle.onAbort)
+        pendingToolCalls.delete(request.requestId)
+        resolve(response)
+      }
+      const cancelServiceTool = (): void => {
+        try { if (!service.isDestroyed()) service.send("pi-subapp:tool-cancel", { requestId: request.requestId }) } catch { /* Service 已退出。 */ }
+      }
       const timer = setTimeout(() => {
-        if (pendingToolCalls.delete(request.requestId)) resolve({ ok: false, code: "timeout", message: "Subapp Tool 调用超时。" })
-      }, toolTimeoutMs)
-      pendingToolCalls.set(request.requestId, { installationId: request.installationId, resolve: response => { clearTimeout(timer); resolve(response) } })
-      service.send("pi-subapp:tool-request", request)
+        cancelServiceTool()
+        finish({ ok: false, code: "timeout", message: "Subapp Tool 调用超时。" })
+      }, timeoutMs)
+      handle.timer = timer
+      const onAbort = (): void => {
+        cancelServiceTool()
+        finish({ ok: false, code: "cancelled", message: "Subapp Tool 调用已取消。" })
+      }
+      handle.onAbort = onAbort
+      pendingToolCalls.set(request.requestId, { installationId: request.installationId, resolve: finish, timer })
+      signal?.addEventListener("abort", onAbort, { once: true })
+      try { service.send("pi-subapp:tool-request", request) }
+      catch (error) { finish({ ok: false, code: "runtime_unavailable", message: error instanceof Error ? error.message : "Subapp Service Runtime 不可用。" }) }
     })
   },
 })
@@ -185,8 +210,8 @@ export const installSubappProtocol = (): void => {
   ipcMain.handle("pi-subapp:tool-result", async (event, input: unknown) => {
     if (!isToolResult(input)) throw new SubappPackageError("无效 Subapp Tool 响应。")
     const pending = pendingToolCalls.get(input.requestId)
-    if (pending === undefined || serviceSenders.get(pending.installationId)?.id !== event.sender.id) throw new SubappPackageError("不受信任的 Subapp Tool 响应。")
-    pendingToolCalls.delete(input.requestId)
+    if (pending === undefined) return
+    if (serviceSenders.get(pending.installationId)?.id !== event.sender.id) throw new SubappPackageError("不受信任的 Subapp Tool 响应。")
     pending.resolve(input.response)
   })
   ipcMain.handle("pi-subapp:service-result", async (event, input: unknown) => {
@@ -214,7 +239,7 @@ export const installSubappProtocol = (): void => {
   ipcMain.handle("pi-subapp:sdk", async (event, request: unknown) => {
     const dispatch = sdkSenders.get(event.sender.id)
     if (dispatch === undefined || !isSdkRequest(request)) throw new SubappPackageError("不受信任或无效的 Subapp SDK 请求。")
-    if (request.operation === "yach.weeklyDraft.save" && event.senderFrame !== event.sender.mainFrame)
+    if (HOST_UI_MAIN_FRAME_ONLY_OPERATIONS.has(request.operation) && event.senderFrame !== event.sender.mainFrame)
       throw new SubappPackageError("仅本地 Subapp 主页面可以保存周报草稿。")
     if (request.operation.startsWith("events.") &&
         (event.senderFrame === null || event.senderFrame !== event.sender.mainFrame ||

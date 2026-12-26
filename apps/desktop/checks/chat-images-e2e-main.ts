@@ -203,9 +203,7 @@ async function run(): Promise<void> {
     })()`)
     await waitFor(async () => await web.executeJavaScript(`document.querySelector('textarea').getBoundingClientRect().height <= ${initialHeight}`) as boolean, "清空后输入框没有恢复高度")
     await web.executeJavaScript('document.querySelector(\'[aria-label="选择模型与思考强度"]\').click()')
-    await waitFor(async () => await web.executeJavaScript('!!document.querySelector(\'[aria-label="当前会话模型"]\')') as boolean, "模型选择器没有打开")
-    await web.executeJavaScript('document.querySelector(\'[aria-label="当前会话模型"]\').click()')
-    await waitFor(async () => await web.executeJavaScript('!!document.querySelector(\'[aria-label="搜索当前会话模型"]\')') as boolean, "模型搜索没有打开")
+    await waitFor(async () => await web.executeJavaScript('!!document.querySelector(\'[aria-label="当前会话模型"]\') && !!document.querySelector(\'[aria-label="搜索当前会话模型"]\')') as boolean, "模型选择器没有打开")
     await web.executeJavaScript(`(() => {
       const search = document.querySelector('[aria-label="搜索当前会话模型"]');
       const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
@@ -214,10 +212,11 @@ async function run(): Promise<void> {
     await waitFor(async () => await web.executeJavaScript('document.querySelectorAll(\'[role="option"]\').length === 1') as boolean, "模型搜索没有过滤选项")
     await web.executeJavaScript('document.querySelector(\'[aria-label="搜索当前会话模型"]\').dispatchEvent(new KeyboardEvent("keydown", {key:"Enter", bubbles:true, cancelable:true}))')
     await waitFor(async () => await web.executeJavaScript('document.querySelector(\'[aria-label="选择模型与思考强度"]\').textContent.includes("第二个模型")') as boolean, "模型切换后没有更新")
-    await web.executeJavaScript('document.querySelector(\'[aria-label="当前会话模型"]\').click()')
+    await web.executeJavaScript('document.querySelector(\'[aria-label="选择模型与思考强度"]\').click()')
     await waitFor(async () => await web.executeJavaScript('!!document.querySelector(\'[aria-label="搜索当前会话模型"]\')') as boolean, "模型菜单没有重新打开")
     await web.executeJavaScript('document.querySelector(\'[aria-label="搜索当前会话模型"]\').dispatchEvent(new KeyboardEvent("keydown", {key:"Escape", bubbles:true, cancelable:true}))')
-    assert.equal(await web.executeJavaScript('document.querySelector(\'[aria-label="当前会话模型"]\').getAttribute("aria-expanded")'), "false", "Escape 应关闭下拉菜单")
+    await waitFor(async () => await web.executeJavaScript('!document.querySelector(\'[aria-label="搜索当前会话模型"]\')') as boolean, "Escape 没有关闭模型菜单")
+    assert.equal(await web.executeJavaScript('document.querySelector(\'[aria-label="选择模型与思考强度"]\').getAttribute("aria-expanded")'), "false", "Escape 应关闭下拉菜单")
     await web.executeJavaScript(`(() => {
       const button = document.querySelector('[aria-label="打开测试设置"]');
       button.focus({preventScroll: true});

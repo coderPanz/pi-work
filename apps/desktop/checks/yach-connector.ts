@@ -6,7 +6,7 @@ import { createElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
 import { ToolTimeline } from "../src/renderer/src/components/ToolTimeline.tsx"
 import { createPiRegistry } from "../../../packages/core/src/harness/registry.ts"
-import { createYachExtension, YachConnector } from "../src/main/yach-connector.ts"
+import { createYachExtension, YachConnector } from "../src/main/extensions/yach/connector.ts"
 
 const root = await mkdtemp(path.join(os.tmpdir(), "workpi-yach-check-"))
 try {
@@ -89,7 +89,7 @@ else console.log(JSON.stringify({ok:true,data:{args, body:'内容😀'.repeat(90
   const contentArgument = argumentsUsed.find(argument => argument.startsWith("--content="))
   assert.ok(contentArgument)
   assert.deepEqual(JSON.parse(contentArgument.slice("--content=".length)), [
-    { type: "weekly", cycle: 1, content: "## 本周工作内容\n\n本周工作\n\n## 工作成果\n\n工作成果" },
+    { type: "weekly", cycle: 1, content: "本周工作\n\n工作成果" },
     { type: "weekly", cycle: 2, content: "下周计划" },
     { type: "remark", content: "风险" },
   ])

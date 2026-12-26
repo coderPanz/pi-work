@@ -24,6 +24,8 @@ export const createSubappTemplate = async (workspaceRoot: string, input: { packa
     "ui/pi-controls.js": kit.js,
     "ui/pi-icons.js": kit.icons,
     "ui/pi-icons-license.txt": kit.iconLicense,
+    "pi-subapp.d.ts": kit.sdkTypes,
+    "pi-subapp-knowledge.d.ts": kit.knowledgeTypes,
   }
   if (input.framework !== "web") files[`ui/src/${input.framework === "react" ? "main.tsx" : "main.ts"}`] = input.framework === "react" ? reactSource : vueSource
   if (input.framework === "react") {
@@ -35,7 +37,7 @@ export const createSubappTemplate = async (workspaceRoot: string, input: { packa
 
 /** 只创建新项目；文件列表由宿主生成，禁止路径穿越和覆盖现有目录。 */
 export const writeNewSubappSource = async (workspaceRoot: string, packageId: string, files: Readonly<Record<string, string>>): Promise<string> => {
-  if (!/^[a-z][a-z0-9-]{0,63}$/.test(packageId) || Object.keys(files).length === 0 || Object.keys(files).some(name => !/^(?:manifest\.json|subapp\.spec\.json|ui\/(?:index\.html|style\.css|pi-controls\.(?:css|js)|pi-icons(?:\.js|-license\.txt)|app\.js|src\/(?:main\.tsx|main\.ts|pi-select\.tsx|pi-icon\.tsx))|service\/index\.ts)$/.test(name))) throw new SubappPackageError("Subapp 源码文件列表无效。")
+  if (!/^[a-z][a-z0-9-]{0,63}$/.test(packageId) || Object.keys(files).length === 0 || Object.keys(files).some(name => !/^(?:manifest\.json|subapp\.spec\.json|pi-subapp\.d\.ts|pi-subapp-knowledge\.d\.ts|ui\/(?:index\.html|style\.css|pi-controls\.(?:css|js)|pi-icons(?:\.js|-license\.txt)|app\.js|src\/(?:main\.tsx|main\.ts|pi-select\.tsx|pi-icon\.tsx))|service\/index\.ts)$/.test(name))) throw new SubappPackageError("Subapp 源码文件列表无效。")
   const workspace = await realpath(workspaceRoot)
   const root = path.join(workspace, "subapps")
   await mkdir(root, { recursive: true })
@@ -56,11 +58,11 @@ export const writeNewSubappSource = async (workspaceRoot: string, packageId: str
 }
 
 /** 构建后的主进程和源码检查使用不同的资源位置，均只读取随项目发布的固定文件。 */
-export const loadSubappUiKit = async (): Promise<{ css: string; js: string; select: string; icons: string; reactIcons: string; iconLicense: string }> => {
+export const loadSubappUiKit = async (): Promise<{ css: string; js: string; select: string; icons: string; reactIcons: string; iconLicense: string; sdkTypes: string; knowledgeTypes: string }> => {
   for (const directory of [new URL("../build/templates/ui-kit/", import.meta.url), new URL("../../subapp-ui-kit/", import.meta.url)]) {
     try {
-      const [css, js, select, icons, reactIcons, iconLicense] = await Promise.all(["controls.css", "controls.js", "Select.tsx", "pi-icons.js", "pi-icon.tsx", "pi-icons-license.txt"].map(file => readFile(new URL(file, directory), "utf8")))
-      return { css: css!, js: js!, select: select!, icons: icons!, reactIcons: reactIcons!, iconLicense: iconLicense! }
+      const [css, js, select, icons, reactIcons, iconLicense, sdkTypes, knowledgeTypes] = await Promise.all(["controls.css", "controls.js", "Select.tsx", "pi-icons.js", "pi-icon.tsx", "pi-icons-license.txt", "pi-subapp.d.ts", "pi-subapp-knowledge.d.ts"].map(file => readFile(new URL(file, directory), "utf8")))
+      return { css: css!, js: js!, select: select!, icons: icons!, reactIcons: reactIcons!, iconLicense: iconLicense!, sdkTypes: sdkTypes!, knowledgeTypes: knowledgeTypes! }
     } catch { /* 尝试另一个固定位置。 */ }
   }
   throw new SubappPackageError("缺少 Subapp UI 组件资源，请重新构建桌面应用。")

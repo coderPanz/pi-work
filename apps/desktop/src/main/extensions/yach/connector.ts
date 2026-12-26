@@ -6,7 +6,7 @@ import { defineExtension, defineTool, type Extension, type ToolRegistration } fr
 import { Type } from "typebox"
 import { RESOURCE_LIMITS } from "@pi/shared-types"
 import type { SubappWeeklyDraft } from "@pi/shared-types"
-import { LocalProcessError, resolveLocalExecutable, runLocalProcess } from "./local-cli.ts"
+import { LocalProcessError, resolveLocalExecutable, runLocalProcess } from "../../local-cli.ts"
 
 type Mode = "user" | "app"
 type Settings = { enabled: boolean; mode: Mode; executablePath?: string }
@@ -32,7 +32,7 @@ function weeklyDraftArguments(draft: SubappWeeklyDraft): string[] {
     return ["--weekly-type", "3", `--content=${JSON.stringify(content)}`, `--attachment=${JSON.stringify(attachment)}`]
   }
 
-  const thisWeek = [draft.work && `## 本周工作内容\n\n${draft.work}`, draft.results && `## 工作成果\n\n${draft.results}`].filter(Boolean).join("\n\n")
+  const thisWeek = [draft.work, draft.results].filter(Boolean).join("\n\n")
   const content = [
     { type: "weekly", cycle: 1, content: thisWeek },
     { type: "weekly", cycle: 2, content: draft.next },

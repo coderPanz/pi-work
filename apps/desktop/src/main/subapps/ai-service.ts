@@ -2,13 +2,13 @@ import type { SubappAiToolActivity, SubappCapabilityName, ViewSnapshot } from "@
 import { RESOURCE_LIMITS } from "@pi/shared-types"
 import type { ModelRef } from "@earendil-works/pi-durable"
 
-import type { SubappAiProfile, SubappAiSessionManagerApi } from "./ai-session-manager.ts"
+import { resolveAiSessionName, type SubappAiProfile, type SubappAiSessionManagerApi, type SubappAiSubappTools } from "./ai-session-manager.ts"
 import type { SubappAiRunGovernor } from "./ai-run-governor.ts"
 import { scopedCodingTools, type ScopedCodingTool } from "./scoped-coding-tools.ts"
 import { createScopedAiToolProxies, type ScopedAiToolProxies } from "./scoped-tool-proxies.ts"
 
 export interface SubappAiRunner {
-  run(input: { sessionId: string; prompt: string; profile: SubappAiProfile; model?: ModelRef; allowedTools: readonly ScopedCodingTool[]; signal: AbortSignal; onProgress?: (snapshot: ViewSnapshot) => void } & ScopedAiToolProxies): Promise<{ output: string; textOutput?: string; chargedTokens: number }>
+  run(input: { sessionId: string; prompt: string; profile: SubappAiProfile; model?: ModelRef; allowedTools: readonly ScopedCodingTool[]; signal: AbortSignal; onProgress?: (snapshot: ViewSnapshot) => void; conversationId?: string; toolContext?: unknown; subappTools?: SubappAiSubappTools } & ScopedAiToolProxies): Promise<{ output: string; textOutput?: string; chargedTokens: number }>
 }
 
 /** 独立 Harness Runner：模型配置可复用，但 Conversation / Registry / Storage 绝不复用主 Agent。 */
@@ -18,7 +18,19 @@ export const createIsolatedHarnessRunner = (sessions: SubappAiSessionManagerApi,
     if (installationId === undefined || sessionName === undefined) throw new Error("Subapp AI sessionId 无效。")
     const selected = input.model ?? (typeof model === "function" ? model() : model)
     if (selected === undefined) throw new Error("宿主未配置可用的 AI 模型。")
-    return await sessions.runPrompt({ installationId, name: sessionName, model: selected, prompt: input.prompt, signal: input.signal, onProgress: input.onProgress, ...createScopedAiToolProxies(input.allowedTools, input) })
+    return await sessions.runPrompt({
+      installationId,
+      name: sessionName,
+      profile: input.profile,
+      model: selected,
+      prompt: input.prompt,
+      signal: input.signal,
+      ...(input.onProgress === undefined ? {} : { onProgress: input.onProgress }),
+      ...(input.conversationId === undefined ? {} : { conversationId: input.conversationId }),
+      ...(input.toolContext === undefined ? {} : { toolContext: input.toolContext }),
+      ...(input.subappTools === undefined ? {} : { subappTools: input.subappTools }),
+      ...createScopedAiToolProxies(input.allowedTools, input),
+    })
   },
 })
 
@@ -26,18 +38,31 @@ export const createIsolatedHarnessRunner = (sessions: SubappAiSessionManagerApi,
 export class SubappAiService {
   constructor(private readonly input: { sessions: SubappAiSessionManagerApi; governor: SubappAiRunGovernor; runner: SubappAiRunner }) {}
 
-  async run(request: { installationId: string; sessionName: string; profile: SubappAiProfile; model?: ModelRef; prompt: string; grantedCapabilities: readonly SubappCapabilityName[]; signal?: AbortSignal; onProgress?: (snapshot: ViewSnapshot) => void } & ScopedAiToolProxies): Promise<{ output: string; textOutput?: string; chargedTokens: number; activity: SubappAiToolActivity }> {
+  async run(request: { installationId: string; sessionName: string; profile: SubappAiProfile; model?: ModelRef; prompt: string; grantedCapabilities: readonly SubappCapabilityName[]; signal?: AbortSignal; onProgress?: (snapshot: ViewSnapshot) => void; conversationId?: string; toolContext?: unknown; subappTools?: SubappAiSubappTools } & ScopedAiToolProxies): Promise<{ output: string; textOutput?: string; chargedTokens: number; activity: SubappAiToolActivity }> {
     request.signal?.throwIfAborted()
     if (request.prompt.length === 0 || request.prompt.length > RESOURCE_LIMITS.subapp.aiPromptBytes) throw new Error("Subapp AI prompt 无效或超过 32 KiB。")
-    const lease = this.input.governor.acquire(request.installationId, request.sessionName)
+    const sessionName = resolveAiSessionName(request.sessionName, request.conversationId)
+    const lease = this.input.governor.acquire(request.installationId, sessionName)
     try {
       const signal = request.signal === undefined ? lease.signal : AbortSignal.any([lease.signal, request.signal])
       signal.throwIfAborted()
-      const session = await this.input.sessions.openSession({ installationId: request.installationId, name: request.sessionName, profile: request.profile, grantedCapabilities: request.grantedCapabilities })
+      const session = await this.input.sessions.openSession({ installationId: request.installationId, name: sessionName, profile: request.profile, grantedCapabilities: request.grantedCapabilities })
       signal.throwIfAborted()
       const allowedTools = scopedCodingTools(request.profile, request.grantedCapabilities)
       const activity = trackToolActivity(request)
-      const result = await this.input.runner.run({ sessionId: session.sessionId, prompt: request.prompt, profile: request.profile, ...(request.model === undefined ? {} : { model: request.model }), allowedTools, signal, onProgress: request.onProgress, ...createScopedAiToolProxies(allowedTools, activity.request) })
+      const result = await this.input.runner.run({
+        sessionId: session.sessionId,
+        prompt: request.prompt,
+        profile: request.profile,
+        ...(request.model === undefined ? {} : { model: request.model }),
+        allowedTools,
+        signal,
+        ...(request.onProgress === undefined ? {} : { onProgress: request.onProgress }),
+        ...(request.conversationId === undefined ? {} : { conversationId: request.conversationId }),
+        ...(request.toolContext === undefined ? {} : { toolContext: request.toolContext }),
+        ...(request.subappTools === undefined ? {} : { subappTools: request.subappTools }),
+        ...createScopedAiToolProxies(allowedTools, activity.request),
+      })
       signal.throwIfAborted()
       lease.close(result.chargedTokens)
       return { output: result.output, ...(result.textOutput === undefined ? {} : { textOutput: result.textOutput }), chargedTokens: result.chargedTokens, activity: activity.snapshot() }

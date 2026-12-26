@@ -6,7 +6,7 @@ import type { BrowserWindow } from "electron"
 import type { ModelRef, Registry, ToolRegistration } from "@earendil-works/pi-durable"
 import type { Models } from "@earendil-works/pi-ai"
 import { createPiRegistry, type GatewayRuntimeConfig } from "@pi/core"
-import type { SubappInstallation, SubappPackageSignature, SubappWeeklyDraft, ViewSnapshot } from "@pi/shared-types"
+import type { SubappInstallation, SubappPackageSignature, ViewSnapshot } from "@pi/shared-types"
 
 import type { SubappAgentWriteRequest } from "./agent-tools.ts"
 import type { SubappEventBusApi } from "./event-bus.ts"
@@ -27,6 +27,8 @@ import { SubappAiWorkspaceWriter } from "./ai-workspace-writer.ts"
 import { SubappAiCommandRunner } from "./ai-command-runner.ts"
 import { createIsolatedHarnessRunner, SubappAiService } from "./ai-service.ts"
 import { SubappExtensionRegistry } from "./extension-registry.ts"
+import { grantedSubappExtensionTools, type SubappToolRpc } from "./extension-proxy.ts"
+import type { SubappHostOperations } from "./host-operations.ts"
 import type { SubappJobSchedulerApi } from "./job-scheduler.ts"
 import { createSubappJobScheduler } from "./job-scheduler-service.ts"
 import { SubappJobResourceGovernor } from "./job-resource-governor.ts"
@@ -65,7 +67,15 @@ export type OpenSubappPlatformInput = {
   loadPackageTrust?: () => Promise<SubappPackageTrustStore>
   prepareLocalBuild?: () => Promise<{ sign: (hash: string) => SubappPackageSignature; trust: SubappPackageTrustStore }>
   rotateLocalSigning?: () => Promise<void>
-  saveWeeklyDraft?: (draft: SubappWeeklyDraft, signal?: AbortSignal) => Promise<void>
+  hostOperations?: (context: {
+    installations: SubappInstallationStore
+    guards: {
+      isHostUsable: () => boolean
+      isPlatformClosing: () => boolean
+      isInstallationBusy: (installationId: string) => boolean
+      isUiVisible: (installationId: string) => boolean
+    }
+  }) => SubappHostOperations
   knowledge?: SubappKnowledgeGateway
 }
 
@@ -122,7 +132,8 @@ export const openSubappPlatform = async (input: OpenSubappPlatformInput): Promis
   const diagnostics = new SubappDiagnostics(input.dataRoot)
   const migrations = new SubappStorageMigrations(input.dataRoot)
   const loadPackageTrust = input.loadPackageTrust ?? (async () => input.packageTrust ?? new SubappPackageTrustStore())
-  const extensions = new SubappExtensionRegistry(input.registry ?? createPiRegistry(), createElectronSubappToolRpc())
+  const toolRpc = createElectronSubappToolRpc()
+  const extensions = new SubappExtensionRegistry(input.registry ?? createPiRegistry(), toolRpc)
   const electronJobs = createElectronSubappJobExecutor()
   const eventBusRef: { current?: SubappEventBusApi } = {}
   const platformRef: { current?: SubappPlatform } = {}
@@ -251,6 +262,8 @@ export const openSubappPlatform = async (input: OpenSubappPlatformInput): Promis
     occurrenceId?: string
     onProgress?: (snapshot: ViewSnapshot) => void
     projectBindingId?: string
+    conversationId?: string
+    toolContext?: unknown
   }) => {
     const binding = request.projectBindingId === undefined ? undefined : await projectWorkspaces.get(request.installation.installationId, request.projectBindingId)
     if (request.projectBindingId !== undefined && binding === undefined) throw new SubappPackageError("项目工作区绑定不存在或已移除。")
@@ -387,6 +400,21 @@ export const openSubappPlatform = async (input: OpenSubappPlatformInput): Promis
     const proxies: ScopedAiToolProxies = project === undefined
       ? { ...legacyProxies, ...inheritedProxies }
       : { ...projectProxies, ...inheritedProxies, ...(legacyProxies.fetchNetwork === undefined ? {} : { fetchNetwork: legacyProxies.fetchNetwork }) }
+    const manifestExtension = await resolvePackage(input.dataRoot, request.installation, await loadPackageTrust())
+      .then(({ manifest }) => manifest.extension)
+      .catch(error => { console.error("[subapp] 读取 Subapp Extension Manifest 失败", error); return undefined })
+    const grantedTools = manifestExtension === undefined ? [] : grantedSubappExtensionTools(manifestExtension, request.installation.grant)
+    const authorizedToolRpc: SubappToolRpc = {
+      invoke: async (toolRequest, signal) => {
+        if (manifestExtension === undefined) return { ok: false, code: "denied", message: "当前应用未声明 Subapp Tool。" }
+        const current = await installations.get(request.installation.installationId)
+        if (current?.state !== "ready" || current.packageHash !== request.installation.packageHash || !current.grant.capabilities.includes("ai.run"))
+          return { ok: false, code: "denied", message: "Subapp AI 授权已失效或安装已变化。" }
+        if (!grantedSubappExtensionTools(manifestExtension, current.grant).some(tool => tool.name === toolRequest.toolName))
+          return { ok: false, code: "denied", message: "当前应用未授权该 Subapp Tool。" }
+        return await toolRpc.invoke(toolRequest, signal)
+      },
+    }
     return await ai.run({
       installationId: request.installation.installationId,
       sessionName: request.sessionName,
@@ -394,11 +422,23 @@ export const openSubappPlatform = async (input: OpenSubappPlatformInput): Promis
       model: await aiModels.resolve(request.installation.installationId, request.modelId),
       prompt: request.prompt,
       grantedCapabilities: request.installation.grant.capabilities,
-      signal: request.signal,
-      onProgress: request.onProgress,
+      ...(request.signal === undefined ? {} : { signal: request.signal }),
+      ...(request.onProgress === undefined ? {} : { onProgress: request.onProgress }),
+      ...(request.conversationId === undefined ? {} : { conversationId: request.conversationId }),
+      ...(request.toolContext === undefined ? {} : { toolContext: request.toolContext }),
+      ...(grantedTools.length === 0 ? {} : { subappTools: { packageId: request.installation.packageId, tools: grantedTools, rpc: authorizedToolRpc } }),
       ...proxies,
     })
   }
+  const hostOperations: SubappHostOperations | undefined = input.hostOperations?.({
+    installations,
+    guards: {
+      isHostUsable: () => !input.host.isDestroyed(),
+      isPlatformClosing: () => platformRef.current?.isClosing() === true,
+      isInstallationBusy: installationId => platformRef.current?.isInstallationBusy(installationId) === true,
+      isUiVisible: installationId => platformRef.current?.isUiVisible(installationId) === true,
+    },
+  })
   const sdk: SubappSdkBrokerDispatcher = new SubappSdkBrokerDispatcher(input.dataRoot, { id: workspaceId, root: workspaceRoot }, runSubappAi, async usage => await jobResources.charge(usage), {
     scheduler: jobs,
     canEnqueue: async (installationId): Promise<boolean> => {
@@ -412,15 +452,7 @@ export const openSubappPlatform = async (input: OpenSubappPlatformInput): Promis
   }, (jobId, occurrenceId) => jobResources.beginJobRequest(jobId, occurrenceId), async installation => await aiModels.list(installation.installationId), (installation, url) => {
     if (!platformRef.current!.isUiVisible(installation.installationId)) throw new SubappPackageError("只有当前可见的子应用可以打开浏览器。")
     platformRef.current!.hostWindow().webContents.send("pi:subapps:browser-open", { installationId: installation.installationId, url })
-  }, input.saveWeeklyDraft === undefined ? undefined : async (installation, draft, signal) => {
-    const id = installation.installationId
-    const current = await installations.get(id).catch(() => undefined)
-    if (!platformRef.current!.isUiVisible(id) || current?.state !== "ready" || current.upgrade !== undefined ||
-        current.packageHash !== installation.packageHash || !current.grant.capabilities.includes("yach.weeklyDraft.save"))
-      throw new SubappPackageError("请在当前可见且已授权的子应用中保存草稿。")
-    signal?.throwIfAborted()
-    await input.saveWeeklyDraft!(draft, signal)
-  }, input.knowledge, storageProvider, projectWorkspaces, chooseProjectDirectory, confirmProjectOperation, projectCheckpoints, confirmProjectBindPath)
+  }, input.knowledge, storageProvider, projectWorkspaces, chooseProjectDirectory, confirmProjectOperation, projectCheckpoints, confirmProjectBindPath, hostOperations)
   const onUiClose = { current: undefined as ((installationId: string) => void) | undefined }
   const runtimes: SubappRuntimeManager = new SubappRuntimeManager({
     installations,

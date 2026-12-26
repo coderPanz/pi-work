@@ -14,6 +14,7 @@ import { migrationCapabilities, validateMigrationPlan } from "./migration-plan.t
 
 import { resolveSharedCapabilities } from "../../capabilities/registry.ts"
 import { HOST_INHERITED_CAPABILITIES } from "./host-permissions.ts"
+import { validateHostManifestCapabilities } from "../extensions/registry.ts"
 
 const idPattern = /^[a-z][a-z0-9-]{0,63}$/
 const versionPattern = /^[0-9]+\.[0-9]+\.[0-9]+(?:-[a-z0-9.-]+)?$/
@@ -131,31 +132,28 @@ export const verifySubappPackage = async (
 export class SubappInstallCandidateStore {
   readonly #candidates = new Map<string, SubappInstallCandidate>()
 
-  create(input: Omit<SubappInstallCandidate, "candidateId" | "expiresAt"> & { ttlMs: number; now?: number }): SubappInstallCandidate {
-    const now = input.now ?? Date.now()
+  create(input: Omit<SubappInstallCandidate, "candidateId">): SubappInstallCandidate {
     const candidate: SubappInstallCandidate = {
       candidateId: randomUUID(),
       packageHash: input.packageHash,
       trust: input.trust,
       manifest: input.manifest,
       trustedSenderId: input.trustedSenderId,
-      expiresAt: now + input.ttlMs,
     }
     this.#candidates.set(candidate.candidateId, candidate)
     return candidate
   }
 
-  inspect(candidateId: string, trustedSenderId: number, now: number = Date.now()): SubappInstallCandidate {
+  inspect(candidateId: string, trustedSenderId: number): SubappInstallCandidate {
     const candidate = this.#candidates.get(candidateId)
     if (candidate === undefined) throw new SubappPackageError("安装候选不存在。")
     if (candidate.trustedSenderId !== trustedSenderId) throw new SubappPackageError("安装候选不属于当前可信 sender。")
-    if (candidate.expiresAt <= now) throw new SubappPackageError("安装候选已过期。")
     if (candidate.consumedAt !== undefined) throw new SubappPackageError("安装候选只能确认一次。")
     return candidate
   }
 
   consume(candidateId: string, trustedSenderId: number, now: number = Date.now()): SubappInstallCandidate {
-    const candidate = this.inspect(candidateId, trustedSenderId, now)
+    const candidate = this.inspect(candidateId, trustedSenderId)
     const consumed = { ...candidate, consumedAt: now }
     this.#candidates.set(candidateId, consumed)
     return consumed
@@ -216,9 +214,8 @@ const validateManifest = (manifest: SubappPackageManifest): void => {
   }
   try { resolveSharedCapabilities(manifest) }
   catch (error) { throw new SubappPackageError(error instanceof Error ? error.message : "共享能力声明无效。") }
-  const yachDraft = manifest.capabilities.find(capability => capability.name === "yach.weeklyDraft.save")
-  if (yachDraft !== undefined && (manifest.formatVersion < 4 || manifest.externalUi !== undefined || (yachDraft.scopes?.length ?? 0) !== 0))
-    throw new SubappPackageError("yach.weeklyDraft.save 仅适用于 v4 起的本地 Subapp UI，不能声明 scope。")
+  const hostCapabilityError = validateHostManifestCapabilities(manifest)
+  if (hostCapabilityError !== undefined) throw new SubappPackageError(hostCapabilityError)
   const embedOrigins = manifest.embedOrigins ?? []
   const redirectOrigins = manifest.embedRedirectOrigins ?? []
   const externalUi = manifest.externalUi

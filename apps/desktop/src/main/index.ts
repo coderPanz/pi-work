@@ -26,6 +26,9 @@ import { registerSubappInstallIpc } from "./subapps/ipc.ts"
 import { registerBrowser } from "./browser.ts"
 import { installFatalErrorHandlers } from "./fatal-errors.ts"
 import { registerHostOverlay, rendererFileUrl, type HostOverlayController } from "./host-overlay.ts"
+import { ConnectorService } from "./connectors/service.ts"
+import { createConnectorAuthoringExtension } from "./connectors/authoring.ts"
+import { createConnectorHostOperations } from "./connectors/host-operations.ts"
 
 // 输出管道断开时 Electron 默认会为每个 EPIPE 再弹一次错误框；这里只提示一次并强制退出。
 installFatalErrorHandlers(process, {
@@ -48,6 +51,7 @@ if (!gotLock) {
 } else {
   let mainWindow: BrowserWindow | undefined // 主窗口
   let runtime: DesktopRuntime | undefined // 桌面端 harness 运行时
+  let connectors: ConnectorService | undefined
   let unregisterIpc: (() => void) | undefined // 注销 IPC 回调
   let subappPlatform: SubappPlatform | undefined
   let subappInit: Promise<SubappPlatform | undefined> | undefined
@@ -178,11 +182,12 @@ if (!gotLock) {
     const startedAt = Date.now()
     try {
       // 重模块按需加载：不打开子应用时，SubApp 运行时不会进入主进程首屏加载图。
-      const [{ SubappPlatform }, { SubappPublisherRegistry }, { SubappLocalSigning }, { createSubappAuthoringExtension }] = await Promise.all([
+      const [{ SubappPlatform }, { SubappPublisherRegistry }, { SubappLocalSigning }, { createSubappAuthoringExtension }, { createYachHostOperations }] = await Promise.all([
         import("./subapps/platform.ts"),
         import("./subapps/publisher-registry.ts"),
         import("./subapps/local-signing.ts"),
         import("./subapps/authoring-tool.ts"),
+        import("./extensions/yach/index.ts"),
       ])
       // 生产环境默认拒绝 unsigned package；受信任 key 仅从 Host data dir 读取。
       const publishers = new SubappPublisherRegistry(activeRuntime.info.dataDir)
@@ -191,7 +196,14 @@ if (!gotLock) {
       const platform = await SubappPlatform.open({
         dataRoot: activeRuntime.info.dataDir,
         host: activeWindow,
-        saveWeeklyDraft: (draft, signal) => activeRuntime.saveSubappWeeklyDraft(draft, signal),
+        hostOperations: ({ installations, guards }) => ({
+          ...createYachHostOperations({
+            installations,
+            guards,
+            saveWeeklyDraft: (draft, signal) => activeRuntime.saveSubappWeeklyDraft(draft, signal),
+          }),
+          ...(connectors === undefined ? {} : createConnectorHostOperations(connectors)),
+        }),
         ...(activeRuntime.subappKnowledge === undefined ? {} : { knowledge: activeRuntime.subappKnowledge }),
         closeSubappBrowser: installationId => browserController?.closeForInstallation(installationId),
         preload: path.join(mainDir, "../preload/subapp.cjs"),
@@ -300,8 +312,11 @@ if (!gotLock) {
         },
       })
 
+      connectors = new ConnectorService(runtime.info.dataDir)
+      runtime.registry.install(createConnectorAuthoringExtension(connectors))
       unregisterIpc = registerIpc({
         runtime,
+        connectors,
         isTrustedSender,
         isTrustedOverlaySender: event => hostOverlay?.isSender(event) === true,
         onPerfMark: mark => console.log("[main] perf", {

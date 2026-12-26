@@ -42,7 +42,7 @@ import type { HostInfo, PushMap, PushChannel, ViewFrame } from "@pi/shared-types
 import { createSafeStorageSecret } from "./secret-store.ts"
 import { KnowledgeOrganizer } from "./knowledge-organizer.ts"
 import { createSubappKnowledgeGateway, type SubappKnowledgeGateway } from "./subapps/knowledge-gateway.ts"
-import { createYachExtension, YachConnector, type YachStatus } from "./yach-connector.ts"
+import { createYachExtension, YachConnector, type YachStatus } from "./extensions/registry.ts"
 
 // 桌面端运行时配置
 export type DesktopRuntimeOptions = {

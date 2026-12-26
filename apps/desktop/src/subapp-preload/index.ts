@@ -1,25 +1,50 @@
 import { contextBridge, ipcRenderer } from "electron"
 
-import type { SubappAiToolActivity, SubappAppCall, SubappAppCallResult, SubappAppJobStatus, SubappAppMethod, SubappEventMessage, SubappEventSource, SubappEventTopic, SubappEventTransactionResult } from "@pi/shared-types"
-import type { SubappConditionalBatchResult, SubappDataCall, SubappDataClient, SubappDataOperationName, SubappDataResult, SubappJobStatus, SubappKnowledgeClient, SubappRecordCondition, SubappRecordEventTransactionResult, SubappRecordMutation, SubappRecordPage, SubappRecordQuery, SubappRecordTransactionAction, SubappRecordTransactionResult, SubappSdkOperation, SubappWeeklyDraft, SubappWeeklyDraftResult, SubappStorageEventTransactionResult, SubappStorageTransactionAction, SubappStorageTransactionCondition, SubappStorageTransactionResult, SubappTransactionalEvent, ViewSnapshot } from "@pi/shared-types"
+import type { SubappAiToolActivity, SubappAppCall, SubappAppCallResult, SubappAppJobStatus, SubappAppMethod, SubappEventMessage, SubappEventSource, SubappEventTopic, SubappEventTransactionResult, SubappToolContext } from "@pi/shared-types"
+import type { SubappConditionalBatchResult, SubappDataCall, SubappDataClient, SubappDataOperationName, SubappDataResult, SubappJobStatus, SubappKnowledgeClient, SubappRecordCondition, SubappRecordEventTransactionResult, SubappRecordMutation, SubappRecordPage, SubappRecordQuery, SubappRecordTransactionAction, SubappRecordTransactionResult, SubappSdkOperation, SubappStorageEventTransactionResult, SubappStorageTransactionAction, SubappStorageTransactionCondition, SubappStorageTransactionResult, SubappTransactionalEvent, ViewSnapshot } from "@pi/shared-types"
 
 import { runCallbackTransaction, runCallbackTransactionAndEmit } from "./callback-transaction.ts"
+import { createPreloadExtensions } from "./extensions/index.ts"
 import { createPreloadUuid } from "../preload/uuid.ts"
 
 /** 仅此处可见 ipcRenderer；Subapp bundle 只能调用固定、版本化 SDK。 */
 const invoke = async <T>(operation: SubappSdkOperation, payload: Record<string, unknown>): Promise<T> =>
   await ipcRenderer.invoke("pi-subapp:sdk", { operation, payload }) as T
+const preloadExtensions = createPreloadExtensions(invoke)
 
-type ToolHandler = (args: unknown) => Promise<{ output: string; structuredOutput: unknown }> | { output: string; structuredOutput: unknown }
+type ToolHandler = (args: unknown, context: SubappToolContext) => Promise<{ output: string; structuredOutput: unknown }> | { output: string; structuredOutput: unknown }
 type JobHandler = (input: Record<string, unknown>, job: { id: string; occurrenceId: string; reportProgress: (progress: { current: number; total?: number; message?: string }) => Promise<void>; isCancelled: () => boolean; onCancel: (listener: () => void) => () => void }) => Promise<void> | void
 type ServiceHandler = (input: unknown, context: { isCancelled: () => boolean; onCancel: (listener: () => void) => () => void }) => Promise<unknown> | unknown
 const toolHandlers = new Map<string, ToolHandler>()
-ipcRenderer.on("pi-subapp:tool-request", (_event, request: { requestId: string; toolName: string; args: unknown }) => {
+const activeToolCalls = new Map<string, { cancelled: boolean; listeners: Set<() => void> }>()
+ipcRenderer.on("pi-subapp:tool-cancel", (_event, request: { requestId: string }) => {
+  const state = activeToolCalls.get(request.requestId)
+  if (state === undefined || state.cancelled) return
+  state.cancelled = true
+  for (const listener of state.listeners) { try { listener() } catch { /* 单个回调不能阻止其他回调。 */ } }
+  state.listeners.clear()
+})
+ipcRenderer.on("pi-subapp:tool-request", (_event, request: { requestId: string; toolName: string; args: unknown; runId?: string; sessionName?: string; profile?: string; conversationId?: string; toolContext?: unknown }) => {
   const handler = toolHandlers.get(request.toolName)
-  void Promise.resolve(handler?.(request.args)).then(
+  const state = { cancelled: false, listeners: new Set<() => void>() }
+  activeToolCalls.set(request.requestId, state)
+  const context: SubappToolContext = {
+    runId: typeof request.runId === "string" ? request.runId : request.requestId,
+    sessionName: typeof request.sessionName === "string" ? request.sessionName : "",
+    profile: typeof request.profile === "string" ? request.profile : "",
+    ...(typeof request.conversationId === "string" ? { conversationId: request.conversationId } : {}),
+    ...(request.toolContext === undefined ? {} : { toolContext: request.toolContext }),
+    isCancelled: (): boolean => state.cancelled,
+    onCancel: (listener: () => void): (() => void) => {
+      if (state.cancelled) { listener(); return () => {} }
+      state.listeners.add(listener)
+      return () => { state.listeners.delete(listener) }
+    },
+  }
+  void Promise.resolve().then(async () => await handler?.(request.args, context)).then(
     result => ipcRenderer.invoke("pi-subapp:tool-result", { requestId: request.requestId, response: result === undefined ? { ok: false, code: "failed", message: "Subapp 未注册该 Tool。" } : { ok: true, ...result } }),
     error => ipcRenderer.invoke("pi-subapp:tool-result", { requestId: request.requestId, response: { ok: false, code: "failed", message: error instanceof Error ? error.message : "Subapp Tool 执行失败。" } }),
-  )
+  ).catch(() => {}).finally(() => { activeToolCalls.delete(request.requestId); state.listeners.clear() })
 })
 const jobHandlers = new Map<string, JobHandler>()
 const activeJobs = new Map<string, { cancelled: boolean; listeners: Set<() => void> }>()
@@ -112,11 +137,12 @@ ipcRenderer.on("pi-subapp:event", (_event, value: unknown) => {
   try { listener(message) } catch { /* 应用回调不能中断 IPC。 */ }
 })
 
-const features = new Set(["storage.kv", "storage.kv.delete", "storage.transaction", "storage.transactionAndEmit", "storage.transaction.callback", "storage.transaction.callback.query", "storage.transaction.callback.emit", "storage.records", "storage.records.get", "storage.records.query", "storage.records.query.numeric-range", "storage.records.batch", "storage.records.conditionalBatch", "storage.records.transaction", "storage.records.transactionAndEmit", "storage.records.models", "storage.records.models.indexes", "storage.blobs", "workspace", "workspace.files", "workspace.project", "workspace.project.intelligence", "network.fetch", "browser.open", "knowledge.query", "knowledge.write", "knowledge.organize", "yach.weeklyDraft.save", "system.lifecycle", "system.theme", "tools", "jobs", "jobs.manage", "jobs.schedule", "jobs.scheduleRecurring", "jobs.emitEvent", "jobs.idempotency", "jobs.list", "jobs.delete", "ai.run", "ai.run.outputSchema", "ai.models", "ai.run.modelId", "service.call", "service.call.aiProgress", "service.call.aiLong", "events", "events.publish", "events.transactionRecords", "events.list", "events.subscribe"])
+const features = new Set(["storage.kv", "storage.kv.delete", "storage.transaction", "storage.transactionAndEmit", "storage.transaction.callback", "storage.transaction.callback.query", "storage.transaction.callback.emit", "storage.records", "storage.records.get", "storage.records.query", "storage.records.query.numeric-range", "storage.records.batch", "storage.records.conditionalBatch", "storage.records.transaction", "storage.records.transactionAndEmit", "storage.records.models", "storage.records.models.indexes", "storage.blobs", "workspace", "workspace.files", "workspace.project", "workspace.project.intelligence", "network.fetch", "browser.open", "knowledge.query", "knowledge.write", "knowledge.organize", "system.lifecycle", "system.theme", "tools", "jobs", "jobs.manage", "jobs.schedule", "jobs.scheduleRecurring", "jobs.emitEvent", "jobs.idempotency", "jobs.list", "jobs.delete", "ai.run", "ai.run.outputSchema", "ai.models", "ai.run.modelId", "ai.run.conversationId", "ai.run.toolContext", "connectors", "connectors.list", "connectors.invoke", "service.call", "service.call.aiProgress", "service.call.aiLong", "events", "events.publish", "events.transactionRecords", "events.list", "events.subscribe"])
 let nextServiceCall = 0
 let nextAppCall = 0
 features.add("app.rpc")
 features.add("app.data")
+for (const feature of preloadExtensions.features) features.add(feature)
 const invokeAppRpc = async <T>(command: Record<string, unknown>): Promise<T> =>
   await ipcRenderer.invoke("pi-subapp:app-rpc", command) as T
 const invokeData = async <Value>(operation: SubappDataOperationName, request: SubappDataCall): Promise<SubappDataResult<Value>> =>
@@ -262,15 +288,19 @@ const api = Object.freeze({
   }),
   network: Object.freeze({ fetch: async (url: string, method = "GET"): Promise<unknown> => await invoke("network.fetch", { url, method }) }),
   browser: Object.freeze({ open: async (url: string): Promise<void> => await invoke("browser.open", { url }) }),
-  yach: Object.freeze({
-    saveWeeklyDraft: async (draft: SubappWeeklyDraft): Promise<SubappWeeklyDraftResult> => {
-      if (!navigator.userActivation.isActive) return { ok: false, message: "请使用周报页面的保存草稿按钮。" }
-      return await invoke("yach.weeklyDraft.save", { draft })
+  ...preloadExtensions.api,
+  connectors: Object.freeze({
+    list: async (): Promise<readonly { id: string; name: string; description: string; tools: readonly { name: string; description: string; effect: "read" | "write" }[] }[]> => await invoke("connectors.list", {}),
+    invoke: async (connectorId: string, toolName: string, input: unknown, options?: { signal?: AbortSignal }): Promise<{ exitCode: number; stdout: string; stderr: string; json?: unknown }> => {
+      if (options?.signal?.aborted) throw new Error("操作已取消。")
+      const result = await invoke<{ exitCode: number; stdout: string; stderr: string; json?: unknown }>("connectors.invoke", { connectorId, toolName, input })
+      if (options?.signal?.aborted) throw new Error("操作已取消。")
+      return result
     },
   }),
   ai: Object.freeze({
     models: async (): Promise<{ models: readonly { id: string; name: string }[]; modelId?: string }> => await invoke("ai.models", {}),
-    run: async (sessionName: string, profile: string, prompt: string, options?: { outputSchema?: Record<string, unknown>; modelId?: string; projectBindingId?: string }): Promise<{ output: string; activity?: SubappAiToolActivity }> => await invoke("ai.run", { sessionName, profile, prompt, ...(options?.outputSchema === undefined ? {} : { outputSchema: options.outputSchema }), ...(options?.modelId === undefined ? {} : { modelId: options.modelId }), ...(options?.projectBindingId === undefined ? {} : { projectBindingId: options.projectBindingId }) }),
+    run: async (sessionName: string, profile: string, prompt: string, options?: { outputSchema?: Record<string, unknown>; modelId?: string; projectBindingId?: string; conversationId?: string; toolContext?: unknown }): Promise<{ output: string; activity?: SubappAiToolActivity }> => await invoke("ai.run", { sessionName, profile, prompt, ...(options?.outputSchema === undefined ? {} : { outputSchema: options.outputSchema }), ...(options?.modelId === undefined ? {} : { modelId: options.modelId }), ...(options?.projectBindingId === undefined ? {} : { projectBindingId: options.projectBindingId }), ...(options?.conversationId === undefined ? {} : { conversationId: options.conversationId }), ...(options?.toolContext === undefined ? {} : { toolContext: options.toolContext }) }),
   }),
   tools: Object.freeze({ handle: (name: string, handler: ToolHandler): void => { if (!/^[a-z][a-z0-9_]{0,63}$/.test(name)) throw new Error("Subapp Tool 名称无效。"); if (toolHandlers.has(name)) throw new Error("Subapp Tool 已注册。"); toolHandlers.set(name, handler) } }),
   jobs: Object.freeze({
