@@ -2,7 +2,7 @@
 import { useCallback, useEffect, useState } from "react"
 import type { IpcResponse } from "@pi/shared-types"
 
-import { invoke } from "../ipc.ts"
+import { invoke } from "../../ipc.ts"
 
 type Status = IpcResponse<"yach.status">
 

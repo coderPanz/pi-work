@@ -6,6 +6,8 @@
   color-scheme: light;
   --pi-canvas: #ffffff;
   --pi-surface: #ffffff;
+  /* 外壳底色：侧栏与主工作区是浮在这层上的圆角面板。 */
+  --pi-backdrop: #ededf0;
   --pi-sidebar: #f7f7f8;
   --pi-toolbar: #f7f7f8;
   --pi-subtle: #f7f7f8;

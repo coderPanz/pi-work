@@ -116,6 +116,11 @@ export function conversationTimeline(snapshot: ViewSnapshot | undefined, slots: 
     }
   }
   for (const slot of slots) addTool(slot.callId, slot.name, undefined)
+  // 正在生成的思考块并入「执行与思考」（默认收起），不再单独外露成一张思考过程卡片。
+  for (const block of liveAssistantBlocks(snapshot)) {
+    if (block.kind !== "thinking") continue
+    items.push({ kind: "thinking", key: `live-thinking-${block.index}`, text: block.text, live: true })
+  }
   return items
 }
 

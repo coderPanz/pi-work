@@ -12,6 +12,7 @@
 .pi-agent-chat :where(summary, button[aria-expanded]):focus-visible { outline-offset: -2px; }
 .pi-agent-transcript > * + * { margin-top: 28px; }
 .pi-agent-transcript > .pi-agent-disclosure + .pi-agent-disclosure { margin-top: 10px; }
+.pi-agent-transcript > .pi-agent-disclosure + .pi-agent-answer { margin-top: 12px; }
 .pi-agent-transcript > .pi-agent-user-message { margin-top: 36px; }
 .pi-agent-message-heading { display: flex; align-items: center; gap: 8px; margin-bottom: 12px; font-size: 12px; font-weight: 600; color: var(--pi-text); }
 .pi-agent-status { display: inline-flex; flex: none; align-items: center; gap: 5px; font-size: 11px; font-weight: 400; line-height: 1.5; white-space: nowrap; color: var(--pi-secondary); }
@@ -20,19 +21,17 @@
 .pi-agent-user-bubble { border: 1px solid var(--pi-divider); border-radius: 14px; background: var(--pi-user); }
 .pi-agent-user-bubble a { color: inherit; }
 
-.pi-agent-empty { width: 100%; max-width: 640px; padding: 24px 0 48px; text-align: center; }
-.pi-agent-empty-mark { display: inline-flex; align-items: center; justify-content: center; width: 44px; height: 44px; margin-bottom: 24px; border: 1px solid var(--pi-divider); border-radius: 12px; background: var(--pi-subtle); }
-.pi-agent-empty-eyebrow { display: block; margin: -10px 0 10px; color: var(--pi-secondary); font-size: 11px; font-weight: 500; }
-.pi-agent-empty h2 { margin: 0; font-size: clamp(24px, 3vw, 30px); font-weight: 600; line-height: 1.4; letter-spacing: -.04em; }
-.pi-agent-empty > p { margin: 12px 0 0; font-size: 14px; line-height: 1.8; color: var(--pi-secondary); }
-.pi-agent-suggestions { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin-top: 32px; }
-.pi-agent-suggestion { display: flex; min-width: 0; align-items: flex-start; gap: 10px; padding: 16px 12px; border: 1px solid var(--pi-divider); border-radius: 10px; background: var(--pi-surface); text-align: left; }
-.pi-agent-suggestion > svg { margin-top: 2px; color: var(--pi-secondary); }
-.pi-agent-suggestion > span { min-width: 0; }
-.pi-agent-suggestion strong { display: block; font-size: 13px; font-weight: 500; color: var(--pi-text); }
-.pi-agent-suggestion span span { display: block; margin-top: 6px; font-size: 11px; line-height: 1.6; color: var(--pi-secondary); }
-.pi-agent-suggestion .pi-agent-suggestion-arrow { margin-left: auto; }
-.pi-agent-suggestion:hover:not(:disabled) { background: var(--pi-subtle); }
+/* 欢迎区：与输入区左边界对齐，两行问候；建议胶囊排在输入区下方。 */
+.pi-agent-empty { width: 100%; text-align: left; }
+.pi-agent-empty-eyebrow { display: block; margin-bottom: 8px; color: var(--pi-secondary); font-size: 11px; font-weight: 500; }
+.pi-agent-empty h2 { margin: 0; font-size: clamp(22px, 2.6vw, 26px); font-weight: 600; line-height: 1.4; letter-spacing: -.02em; }
+.pi-agent-empty h2 > span { display: block; }
+.pi-agent-empty > p { margin: 10px 0 0; font-size: 13px; line-height: 1.8; color: var(--pi-secondary); }
+/* 首页问候入场：模糊渐显 + 轻微上移，两行错峰；每次进入空会话重新挂载重播。 */
+@keyframes pi-welcome-in { from { opacity: 0; filter: blur(10px); transform: translateY(6px); } to { opacity: 1; filter: blur(0); transform: none; } }
+.pi-agent-empty-eyebrow, .pi-agent-empty h2 > span, .pi-agent-empty > p { animation: pi-welcome-in 620ms cubic-bezier(.22, .61, .36, 1) both; }
+.pi-agent-empty h2 > span:nth-child(2) { animation-delay: 80ms; }
+.pi-agent-empty > p { animation-delay: 160ms; }
 
 .pi-agent-disclosure, .pi-agent-changes { overflow: hidden; border: 1px solid var(--pi-divider); border-radius: 10px; background: var(--pi-surface); }
 .pi-agent-changes { overflow: visible; }
@@ -44,7 +43,6 @@
 .pi-agent-disclosure-meta { font-size: 12px; color: var(--pi-secondary); }
 .pi-agent-chevron { transition: transform 140ms ease; }
 .pi-agent-disclosure[open] > summary .pi-agent-chevron, .pi-agent-diff[open] > summary .pi-agent-chevron { transform: rotate(90deg); }
-.pi-agent-thinking { background: var(--pi-subtle); }
 .pi-agent-thinking-content { padding: 14px 18px; border-top: 1px solid var(--pi-divider); }
 .pi-agent-process { overflow: visible; border: 0; border-radius: 0; background: transparent; }
 .pi-agent-process > .pi-agent-disclosure-heading { gap: 8px; padding: 5px 0; }
@@ -120,10 +118,6 @@
 
 @media (max-width: 640px) {
   .pi-agent-content { padding: 24px 16px; }
-  .pi-agent-empty { padding-bottom: 24px; }
-  .pi-agent-suggestions { grid-template-columns: 1fr; gap: 8px; margin-top: 24px; }
-  .pi-agent-suggestion { padding: 12px 14px; }
-  .pi-agent-suggestion span span { margin-top: 3px; }
   .pi-agent-change-file-heading > .pi-agent-file-actions { width: 100%; padding-left: 22px; }
   .pi-agent-changes-header .pi-agent-change-count { display: none; }
 }
@@ -131,31 +125,15 @@
 /* Respond to the available workspace width, including the expanded rail and browser split. */
 @container agent-chat (max-width: 620px) {
   .pi-agent-content { padding: 20px 16px; }
-  .pi-agent-empty { padding: 0 0 16px; }
   .pi-agent-empty h2 { font-size: 22px; }
-  .pi-agent-empty > p { font-size: 12px; }
-  .pi-agent-empty-mark { width: 32px; height: 32px; margin-bottom: 12px; }
-  .pi-agent-suggestions { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin-top: 20px; }
-  .pi-agent-suggestion { align-items: center; justify-content: center; gap: 6px; padding: 10px 8px; }
-  .pi-agent-suggestion strong { font-size: 12px; white-space: nowrap; }
-  .pi-agent-suggestion > svg { width: 14px; height: 14px; margin-top: 0; }
-  .pi-agent-suggestion span span, .pi-agent-suggestion .pi-agent-suggestion-arrow { display: none; }
-}
-@container agent-chat (max-width: 360px) {
-  .pi-agent-suggestions { grid-template-columns: 1fr; margin-top: 16px; }
-  .pi-agent-suggestion { justify-content: flex-start; padding: 8px 12px; }
-  .pi-agent-empty-mark { display: none; }
 }
 @media (max-height: 560px) {
   .pi-agent-content { padding-top: 20px; padding-bottom: 20px; }
-  .pi-agent-empty { padding-top: 0; padding-bottom: 12px; }
-  .pi-agent-empty-mark { display: none; }
   .pi-agent-empty h2 { font-size: 22px; }
   .pi-agent-empty > p { margin-top: 8px; font-size: 12px; }
-  .pi-agent-suggestions { margin-top: 16px; }
-  .pi-agent-suggestion span span { display: none; }
 }
 
 @media (prefers-reduced-motion: reduce) {
   .pi-agent-chat *, .pi-agent-chat *::before, .pi-agent-chat *::after { animation: none !important; transition: none !important; }
+  .pi-agent-empty-eyebrow, .pi-agent-empty h2 > span, .pi-agent-empty > p { animation: none; }
 }

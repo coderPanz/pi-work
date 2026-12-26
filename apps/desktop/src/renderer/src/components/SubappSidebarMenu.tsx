@@ -2,7 +2,7 @@ import { useCallback, useRef, useState } from "react"
 
 import type { SubappInstallation } from "@pi/shared-types"
 
-import { ActionMenu, ActionMenuItem } from "./ActionMenu.tsx"
+import { ActionMenu, ActionMenuInfo, ActionMenuItem } from "./ActionMenu.tsx"
 import { Icon } from "./Icon.tsx"
 
 /** 子应用二级菜单；这里只展示主进程返回的安装实例。 */
@@ -95,7 +95,8 @@ export function SubappSidebarMenu(props: {
               <Icon name="more" className="size-4" />
             </button>
             {menu?.id === installation.installationId ? (
-              <ActionMenu anchor={menu.anchor} height={active ? 144 : 72} label={`${name} 的操作`} triggerSelector="[data-subapp-menu]" align="end" onClose={closeMenu}>
+              <ActionMenu anchor={menu.anchor} height={active ? 176 : 104} label={`${name} 的操作`} triggerSelector="[data-subapp-menu]" align="end" onClose={closeMenu}>
+                <ActionMenuInfo icon="model" label="版本" value={`v${installation.packageVersion}`} hint={`当前安装版本：${installation.packageVersion}`} />
                 {active ? <>
                   <ActionMenuItem icon="refresh" label="刷新" hint="刷新子应用" onClick={() => { closeMenu(); props.onReloadApp(installation.installationId) }} />
                   <ActionMenuItem icon="close" label="关闭" hint="关闭子应用窗口" onClick={() => { closeMenu(); props.onCloseApp(installation.installationId) }} />

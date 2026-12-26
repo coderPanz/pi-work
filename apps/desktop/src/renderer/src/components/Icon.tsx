@@ -1,6 +1,6 @@
 import {
   AppWindow, ArrowUp, BookOpen, Box, Check, ChevronRight, CircleAlert, CircleEllipsis, Clock3, Ellipsis, FileDiff, FileText, Folder, FolderOpen, GitBranch,
-  Globe, LayoutGrid, Minimize2, MessageSquare, Paperclip, Pencil, Pin, Plus,
+  Globe, Hand, LayoutGrid, Minimize2, MessageSquare, Paperclip, Pencil, Pin, Plus,
   RefreshCcw, RotateCcw, Search, Settings, ShieldCheck, Sparkles, Square, SquarePen, TerminalSquare, Upload, Copy,
   Trash2, X,
 } from "lucide-react"
@@ -15,6 +15,7 @@ function PanelLeftRounded(props: ComponentProps<"svg">) {
 
 const ICONS = {
   sparkles: Sparkles,
+  hand: Hand,
   thinking: CircleEllipsis,
   clock: Clock3,
   changes: FileDiff,
@@ -53,7 +54,7 @@ const ICONS = {
   globe: Globe,
 } as const
 
-type IconName = keyof typeof ICONS
+export type IconName = keyof typeof ICONS
 
 /** 统一的线性图标；交互控件的名称由外层文字或 aria-label 提供。 */
 export function Icon({ name, className = "" }: { readonly name: IconName; readonly className?: string }) {

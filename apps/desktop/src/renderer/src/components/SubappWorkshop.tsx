@@ -1,10 +1,9 @@
-import { useState } from "react"
+import { useState, type ReactNode } from "react"
 import type { SubappCapabilityName, SubappDiagnosticEvent, SubappInstallation, SubappInstallationState, SubappJobSummary } from "@pi/shared-types"
 
 import { Icon } from "./Icon.tsx"
 import { SubappEventPanel } from "./SubappEventPanel.tsx"
 import { SubappMethodPanel } from "./SubappMethodPanel.tsx"
-import { YachSettings } from "./YachSettings.tsx"
 import { Button } from "./ui/Button.tsx"
 
 const STATUS_META: Record<SubappInstallationState, { readonly label: string; readonly className: string; readonly dotClassName: string }> = {
@@ -269,6 +268,7 @@ export function SubappWorkshop(props: {
   readonly onCancelJob: (jobId: string) => void
   readonly onClearCompletedJobs: (installationId: string) => void
   readonly onRotateSigning: () => void
+  readonly extensionSettings?: ReactNode
 }) {
   const [advancedOpen, setAdvancedOpen] = useState(false)
   const installations = props.installations ?? []
@@ -407,9 +407,7 @@ export function SubappWorkshop(props: {
                   {props.signingNotice === undefined ? null : <p role="status" className="mt-3 text-[11px] leading-5 text-secondary">{props.signingNotice}</p>}
                 </section>
               )}
-              <section className="rounded-2xl border border-divider bg-surface p-5">
-                <YachSettings disabled={false} />
-              </section>
+              {props.extensionSettings}
             </aside> : null}
           </div>
         </div>

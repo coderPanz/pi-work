@@ -1,7 +1,7 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react"
 
 import { EntryKind, failedInput, hostUnavailable, submissionFailure } from "@pi/shared-types"
-import type { ChatImage, SubappInstallation } from "@pi/shared-types"
+import type { ApprovalMode, ChatImage, ConversationId, SubappInstallation } from "@pi/shared-types"
 
 import { ApprovalBar } from "./components/ApprovalBar.tsx"
 import { AssistantAvatar } from "./components/AssistantAvatar.tsx"
@@ -11,7 +11,10 @@ import { Icon } from "./components/Icon.tsx"
 import { MessageList } from "./components/MessageList.tsx"
 import { HostFailureBanner } from "./components/HostFailureBanner.tsx"
 import { ModelSettingsDialog } from "./components/ModelSettingsDialog.tsx"
+import { SubappCreationProgress } from "./components/SubappCreationProgress.tsx"
+import { WelcomeGreeting } from "./components/Welcome.tsx"
 import {
+  approvalModeOf,
   compactionFailure,
   conversationModel,
   conversationThinking,
@@ -33,12 +36,15 @@ import { useSubmission } from "./hooks/useSubmission.ts"
 import { useSubapps } from "./hooks/useSubapps.ts"
 import { useBrowser } from "./hooks/useBrowser.ts"
 import { ChatDrafts } from "./lib/chatDrafts.ts"
+import { conversationView } from "./lib/conversationView.ts"
 import { Button } from "./components/ui/Button.tsx"
 import { Dialog } from "./components/ui/Dialog.tsx"
+import { YachSettings } from "./extensions/yach/YachSettings.tsx"
 
 // 子应用相关界面按需加载：首屏只渲染对话工作区，不让工坊/安装/浏览器进入首屏 chunk。
 const SubappWorkshop = lazy(() => import("./components/SubappWorkshop.tsx").then(module => ({ default: module.SubappWorkshop })))
 const SubappInstallDialog = lazy(() => import("./components/SubappInstallDialog.tsx").then(module => ({ default: module.SubappInstallDialog })))
+const ConnectorsPage = lazy(() => import("./components/ConnectorsPage.tsx").then(module => ({ default: module.ConnectorsPage })))
 const SubappSidebarMenu = lazy(() => import("./components/SubappSidebarMenu.tsx").then(module => ({ default: module.SubappSidebarMenu })))
 const BrowserPanel = lazy(() => import("./components/BrowserPanel.tsx").then(module => ({ default: module.BrowserPanel })))
 
@@ -49,10 +55,13 @@ export function App() {
   // 模型配置（密钥不回显）；保存后只影响新建会话
   const modelSettings = useModelSettings(host.loaded)
   const [settingsOpen, setSettingsOpen] = useState(false)
+  const [connectorsOpen, setConnectorsOpen] = useState(false)
   // 侧栏收起后保留窄栏，展开按钮始终可发现；偏好在本机持久化。
   const [sidebarCollapsed, setSidebarCollapsed] = useState(() => localStorage.getItem("pi.sidebar.collapsed") === "true")
   const [recentExpanded, setRecentExpanded] = useState(() => localStorage.getItem("pi.sidebar.recentExpanded") !== "false")
   const [error, setError] = useState<string | undefined>(undefined)
+  // 会话级审批模式（`app.approval-mode`）；带会话 id，切会话时不会先显示上一个会话的档位。
+  const [approvalSetting, setApprovalSetting] = useState<{ readonly conversationId: ConversationId; readonly mode: ApprovalMode } | undefined>(undefined)
   const subapps = useSubapps(host.loaded, setError)
   const browser = useBrowser(setError)
   // 原生覆盖层关闭后重新读取设置，确保保存 / 清除密钥后的状态同步回主窗口。
@@ -71,7 +80,8 @@ export function App() {
     setSettingsOpen(true)
   }
   const returnToConversation = subapps.returnToConversation
-  const openWorkshop = (): void => { browser.close(); subapps.openWorkshop() }
+  const openWorkshop = (): void => { browser.close(); setConnectorsOpen(false); subapps.openWorkshop() }
+  const openConnectors = (): void => { browser.close(); subapps.returnToConversation(); setConnectorsOpen(true) }
   const openSubapp = (installation: SubappInstallation): void => { browser.close(); subapps.openApp(installation) }
   useEffect(() => window.pi?.subapps.onBrowserOpen(request => {
     if (!subapps.workshopOpen && subapps.activeId === request.installationId) browser.show(request.url, request.installationId)
@@ -141,6 +151,17 @@ export function App() {
   const approvals = useApprovals(selected, !unavailable)
   // 用于追踪：用户发出去的指令 的生命周期
   const submission = useSubmission(selected, !unavailable)
+  // 切换会话时读一次该会话的审批模式；没写过这份文档就按默认「自动批准」。
+  useEffect(() => {
+    if (selected === undefined || unavailable) return
+    let current = true
+    void invoke("doc.get", { conversationId: selected, kind: "app.approval-mode" }).then(value => {
+      if (current) setApprovalSetting({ conversationId: selected, mode: approvalModeOf(value) })
+    }).catch(() => {
+      if (current) setApprovalSetting({ conversationId: selected, mode: "auto" })
+    })
+    return () => { current = false }
+  }, [selected, unavailable])
   /**
    * 会话列表跟着条目走：用户消息落盘后，侧栏标题（第一条用户消息 / 它的摘要）才有内容。
    * 只依赖条数，一次对话里最多刷几次；主进程侧第一条用户消息有缓存，不会重复翻条目。
@@ -154,6 +175,7 @@ export function App() {
   const snapshot = conversation.snapshot
   const currentModel = snapshot === undefined ? undefined : conversationModel(snapshot)
   const thinkingLevel = snapshot === undefined ? "off" : conversationThinking(snapshot)
+  const approvalMode: ApprovalMode = selected !== undefined && approvalSetting?.conversationId === selected ? approvalSetting.mode : "auto"
   // 会话是否正忙
   const running = !unavailable && snapshot !== undefined && isRunning(snapshot)
   const lastUserIndex = snapshot?.entries.findLastIndex(entry => entry.kind === EntryKind.user) ?? -1
@@ -184,7 +206,7 @@ export function App() {
   const now = useNow()
   // 「新建会话」只在动作在飞时置灰；当前会话还是空草稿时按钮照旧可点，只是点了不再新建（见 create）
   const createDisabled = unavailable || busyAction !== undefined
-  const conversationVisible = !subapps.workshopOpen && subapps.activeId === undefined
+  const conversationVisible = !subapps.workshopOpen && !connectorsOpen && subapps.activeId === undefined
   const createSubappConversation = (): void => {
     create(conversationId => setSubappDraftId(conversationId))
   }
@@ -225,6 +247,42 @@ export function App() {
     retrying: busyAction === "重试",
     ...(retryFailure !== undefined && retryInSeconds !== undefined ? { retryInSeconds } : {}),
   }
+  // 空会话时问候、输入区与建议胶囊合成一组居中摆放；有内容后恢复消息区 + 底部输入区。
+  const view = conversationView({
+    snapshot,
+    tools,
+    running,
+    queued,
+    hasNotice: generationNotice !== undefined || compactionError !== undefined,
+    installations: subapps.installations,
+    installCandidateId: subapps.installCandidateId,
+  })
+  const emptyVariant = selected === subappDraftId ? "subapp" : "default"
+  const composer = (
+    <Composer
+      key={`composer:${selected ?? "none"}`}
+      conversationId={selected}
+      drafts={drafts}
+      disabled={unavailable || selected === undefined}
+      running={running}
+      modelOptions={modelSettings.view?.models ?? []}
+      modelId={currentModel}
+      thinkingLevel={thinkingLevel}
+      modelDisabled={unavailable || selected === undefined || snapshot?.conversation.id !== selected || running || queued.length > 0 || busyAction !== undefined}
+      onModelChange={async modelId => selected === undefined ? false : await run("切换模型", async () => { await invoke("conv.setModel", { conversationId: selected, modelId }) })}
+      onThinkingChange={async level => selected === undefined ? false : await run("切换思考强度", async () => { await invoke("conv.setThinking", { conversationId: selected, thinkingLevel: level }) })}
+      approval={{
+        mode: approvalMode,
+        disabled: unavailable || selected === undefined || busyAction !== undefined,
+        onChange: async mode => selected === undefined ? false : await run("切换审批模式", async () => {
+          const saved = await invoke("conv.setApproval", { conversationId: selected, mode })
+          setApprovalSetting({ conversationId: selected, mode: saved.mode })
+        }),
+      }}
+      onSend={send}
+      onAbort={abort}
+    />
+  )
 
   return (
     <main
@@ -263,13 +321,14 @@ export function App() {
         </Dialog>
       )}
       <fieldset disabled={unavailable} className="contents" aria-label="会话与工具操作">
-      <div className={`pi-shell grid min-h-0 flex-1 ${sidebarCollapsed ? "grid-cols-[64px_minmax(0,1fr)]" : "grid-cols-[264px_minmax(0,1fr)]"}`}>
+      {/* 外侧 8px 留白 + 8px 间隙；侧栏卡 256/56px 加上留白后仍占 264/64px 轨道，原生子应用视图按同一几何定位。 */}
+      <div className={`pi-shell grid min-h-0 flex-1 gap-2 p-2 ${sidebarCollapsed ? "grid-cols-[56px_minmax(0,1fr)]" : "grid-cols-[256px_minmax(0,1fr)]"}`}>
         <aside
           aria-label="会话侧栏"
           data-collapsed={sidebarCollapsed}
           className={sidebarCollapsed
-            ? "pi-sidebar flex min-h-0 flex-col items-center border-r border-divider bg-sidebar pb-3"
-            : "pi-sidebar flex min-h-0 flex-col border-r border-divider bg-sidebar px-3 pb-3"}
+            ? "pi-sidebar pi-panel flex min-h-0 flex-col items-center overflow-hidden bg-sidebar pb-3"
+            : "pi-sidebar pi-panel flex min-h-0 flex-col overflow-hidden bg-sidebar px-3 pb-3"}
         >
           {sidebarCollapsed ? (
             <>
@@ -281,7 +340,7 @@ export function App() {
                 aria-label="新建会话"
                 data-tooltip="新建会话"
                 disabled={createDisabled}
-                onClick={() => create()}
+                onClick={() => { setConnectorsOpen(false); create() }}
               >
                 <Icon name="new-conversation" className="size-4" />
               </button>
@@ -343,7 +402,7 @@ export function App() {
             className="pi-sidebar-nav-item"
             disabled={createDisabled}
             aria-current={draftOpen && conversationVisible ? "page" : undefined}
-            onClick={() => create()}
+            onClick={() => { setConnectorsOpen(false); create() }}
             data-tooltip={
               draftOpen
                 ? "当前会话还没开始：先发一条消息，再新建"
@@ -390,6 +449,16 @@ export function App() {
               uninstallingId={subapps.uninstallingId}
             /></Suspense></div> : null}
           </div>
+          <button
+            type="button"
+            className={`pi-sidebar-nav-item${connectorsOpen ? " is-active" : ""}`}
+            aria-current={connectorsOpen ? "page" : undefined}
+            onClick={openConnectors}
+            data-tooltip="管理外部工具连接器"
+          >
+            <Icon name="shield" className="size-4" />
+            <span className="min-w-0 flex-1">连接器</span>
+          </button>
           </nav>
 
           <h2 className="mt-5 shrink-0">
@@ -431,7 +500,7 @@ export function App() {
           )}
         </aside>
 
-        <div className="flex min-h-0 min-w-0">
+        <div className="pi-panel flex min-h-0 min-w-0 overflow-hidden bg-canvas">
         <section
           aria-label="Agent 工作区"
           className="flex min-h-0 min-w-0 flex-1 flex-col bg-canvas"
@@ -442,7 +511,11 @@ export function App() {
             if (href !== undefined && href !== null && /^https?:\/\//i.test(href)) { event.preventDefault(); browser.show(href) }
           }}
         >
-          {subapps.workshopOpen ? (
+          {connectorsOpen ? (
+            <Suspense fallback={<div className="flex flex-1 items-center justify-center text-[13px] text-tertiary">正在加载连接器…</div>}>
+              <ConnectorsPage />
+            </Suspense>
+          ) : subapps.workshopOpen ? (
             <Suspense fallback={<div className="flex flex-1 items-center justify-center text-[13px] text-tertiary">正在加载子应用工坊…</div>}>
               <SubappWorkshop
                 installations={subapps.installations}
@@ -464,67 +537,62 @@ export function App() {
                 onCancelJob={subapps.cancelJob}
                 onClearCompletedJobs={subapps.clearCompletedJobs}
                 onRotateSigning={subapps.rotateSigning}
+                extensionSettings={<section className="rounded-2xl border border-divider bg-surface p-5"><YachSettings disabled={false} /></section>}
               />
             </Suspense>
-          ) : <>
-          <MessageList
-            snapshot={snapshot}
-            running={running}
-            tools={tools}
-            queued={queued}
-            generationFailure={generationNotice}
-            compactionFailure={compactionError}
-            installations={subapps.installations}
-            installCandidateId={subapps.installCandidateId}
-            emptyVariant={selected === subappDraftId ? "subapp" : "default"}
-            onPrompt={text => {
-              if (selected === undefined || unavailable) return
-              drafts.update(selected, draft => ({ ...draft, text }))
-              document.querySelector<HTMLTextAreaElement>('[aria-label="消息输入"]')?.focus()
-            }}
-            onOpenFile={(path) => {
-              void run("打开文件", async () => { await invoke("file.open", { path }) })
-            }}
-            changes={changes}
-            touchedPaths={touchedPaths(snapshot)}
-            onEdited={() => setChangesRevision(value => value + 1)}
-            onRevert={async (path) => {
-              if (selected === undefined) return false
-              try {
-                await invoke("file.revert", { conversationId: selected, path, round: changes.round })
-                return true
-              } catch {
-                return false
-              }
-            }}
-            onCopyPath={(path) => {
-              void run("复制路径", async () => { await invoke("clipboard.copy", { text: path }) })
-            }}
-          />
-          <ApprovalBar
-            pending={approvals.pending}
-            onRespond={(id, approved) => {
-              void run("审批", async () => {
-                await approvals.respond(id, approved)
-              })
-            }}
-          />
-          <Composer
-            key={selected}
-            conversationId={selected}
-            drafts={drafts}
-            disabled={unavailable || selected === undefined}
-            running={running}
-            modelOptions={modelSettings.view?.models ?? []}
-            modelId={currentModel}
-            thinkingLevel={thinkingLevel}
-            modelDisabled={unavailable || selected === undefined || snapshot?.conversation.id !== selected || running || queued.length > 0 || busyAction !== undefined}
-            onModelChange={async modelId => selected === undefined ? false : await run("切换模型", async () => { await invoke("conv.setModel", { conversationId: selected, modelId }) })}
-            onThinkingChange={async level => selected === undefined ? false : await run("切换思考强度", async () => { await invoke("conv.setThinking", { conversationId: selected, thinkingLevel: level }) })}
-            onSend={send}
-            onAbort={abort}
-          />
-          </>}
+          ) : (view.empty ? [
+            // 键保持输入区身份：空会话发出第一条消息后不重建输入框，焦点和草稿状态不断。
+            view.progress.tasks.length === 0 ? null : <SubappCreationProgress key="progress" tasks={view.progress.tasks} />,
+            <div key="welcome-space" className="min-h-0 flex-1" />,
+            // 子应用以原生视图盖在工作区上，会话 DOM 并未卸载；把可见性并入 key，返回时重新挂载以重播入场动效。
+            <div key={`welcome:${selected ?? "none"}:${conversationVisible ? "visible" : "hidden"}`} className="px-4 pb-4 sm:px-6">
+              <div className="mx-auto w-full max-w-[var(--pi-content-max)]">
+                <WelcomeGreeting variant={emptyVariant} loading={snapshot === undefined} />
+              </div>
+            </div>,
+            composer,
+            <div key="welcome-tail" className="min-h-0 flex-1" />,
+          ] : [
+            <MessageList
+              key="messages"
+              snapshot={snapshot}
+              running={running}
+              tools={tools}
+              queued={queued}
+              generationFailure={generationNotice}
+              compactionFailure={compactionError}
+              installations={subapps.installations}
+              installCandidateId={subapps.installCandidateId}
+              onOpenFile={(path) => {
+                void run("打开文件", async () => { await invoke("file.open", { path }) })
+              }}
+              changes={changes}
+              touchedPaths={touchedPaths(snapshot)}
+              onEdited={() => setChangesRevision(value => value + 1)}
+              onRevert={async (path) => {
+                if (selected === undefined) return false
+                try {
+                  await invoke("file.revert", { conversationId: selected, path, round: changes.round })
+                  return true
+                } catch {
+                  return false
+                }
+              }}
+              onCopyPath={(path) => {
+                void run("复制路径", async () => { await invoke("clipboard.copy", { text: path }) })
+              }}
+            />,
+            <ApprovalBar
+              key="approvals"
+              pending={approvals.pending}
+              onRespond={(id, approved) => {
+                void run("审批", async () => {
+                  await approvals.respond(id, approved)
+                })
+              }}
+            />,
+            composer,
+          ])}
         </section>
         {browser.open && !subapps.workshopOpen && (browser.installationId === undefined ? subapps.activeId === undefined : browser.installationId === subapps.activeId) ? <Suspense fallback={null}><BrowserPanel
           state={browser.state}

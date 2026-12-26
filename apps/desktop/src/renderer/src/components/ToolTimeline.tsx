@@ -1,4 +1,5 @@
 import { useId, useState } from "react"
+import { LoaderCircle } from "lucide-react"
 import type { ComponentProps } from "react"
 
 import type { TimelineProcessItem, TimelineTool } from "../lib/conversationTimeline.ts"
@@ -58,7 +59,10 @@ export function ToolTimeline({ tools, onOpenFile, onCopyPath }: {
         <Icon name="tool" />
         <span className="pi-agent-disclosure-title">执行过程</span>
         <span className="pi-agent-disclosure-meta">{tools.length} {commands ? "条命令" : "项操作"}</span>
-        <span className={`pi-agent-status ml-auto ${failed ? "pi-agent-status-emphasis" : ""}`}>{status}</span>
+        <span className={`pi-agent-status ml-auto ${failed ? "pi-agent-status-emphasis" : ""}`}>
+          {active ? <LoaderCircle aria-hidden="true" className="workpi-spinner size-3" strokeWidth={1.75} /> : null}
+          {status}
+        </span>
         <Icon name="chevron" className="pi-agent-chevron size-3.5" />
       </summary>
       <div className="pi-agent-tool-list">
@@ -162,18 +166,6 @@ export function CompactionFailureNotice({ message }: { readonly message: string 
   return <FailureNotice ariaLabel="压缩失败" title="压缩失败" message={message} />
 }
 
-export function ThinkingDisclosure({ text, live }: { readonly text: string; readonly live: boolean }) {
-  return <details className="pi-agent-disclosure pi-agent-thinking min-w-0" aria-label="思考过程">
-    <summary className="pi-agent-disclosure-heading">
-      <Icon name="thinking" />
-      <span className="pi-agent-disclosure-title">思考过程</span>
-      <span className="pi-agent-status ml-auto">{live ? "正在思考" : "已结束"}</span>
-      <Icon name="chevron" className="pi-agent-chevron size-3.5" />
-    </summary>
-    <div className="pi-agent-thinking-content max-h-72 overflow-auto"><MarkdownText text={text} /></div>
-  </details>
-}
-
 export function ProcessDisclosure({ items, onOpenFile, onCopyPath }: {
   readonly items: readonly TimelineProcessItem[]
   readonly onOpenFile: (path: string) => void
@@ -184,6 +176,7 @@ export function ProcessDisclosure({ items, onOpenFile, onCopyPath }: {
   const commands = tools.every(tool => tool.name === "bash" || tool.name === "powershell")
   const active = tools.some(tool => tool.status === "pending" || tool.status === "running")
   const failed = tools.some(tool => tool.status === "failed")
+  const running = tools.some(tool => tool.status === "running") || thoughts.some(thought => thought.live)
   const status = active ? tools.some(tool => tool.status === "running") ? "执行中" : "等待中" : failed ? "有失败" : thoughts.some(thought => thought.live) ? "正在思考" : "已完成"
   // 摘要只保留稳定的概括信息；具体命令与参数隐藏在展开后的列表里，避免每条新命令先外露再收起造成跳动。
   const processTitle = tools.length === 0 ? "思考过程" : thoughts.length === 0 ? "执行过程" : "执行与思考"
@@ -197,7 +190,10 @@ export function ProcessDisclosure({ items, onOpenFile, onCopyPath }: {
       <Icon name={tools.length === 0 ? "thinking" : "tool"} />
       <span className="pi-agent-disclosure-title min-w-0 truncate">{processTitle}</span>
       <span className="pi-agent-disclosure-meta">{details.join(" · ")}</span>
-      <span className={`pi-agent-status ml-auto ${failed ? "pi-agent-status-emphasis" : ""}`}>{status}</span>
+      <span className={`pi-agent-status ml-auto ${failed ? "pi-agent-status-emphasis" : ""}`}>
+        {active || running ? <LoaderCircle aria-hidden="true" className="workpi-spinner size-3" strokeWidth={1.75} /> : null}
+        {status}
+      </span>
       <Icon name="chevron" className="pi-agent-chevron size-3.5" />
     </summary>
     <div className="pi-agent-process-content">

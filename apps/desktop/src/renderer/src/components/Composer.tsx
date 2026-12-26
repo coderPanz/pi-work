@@ -2,12 +2,14 @@
 import { useLayoutEffect, useRef, useState, useSyncExternalStore } from "react"
 import type { ClipboardEvent, ReactNode } from "react"
 import { imageDataUrl, isImageMimeType, MAX_CHAT_IMAGE_BYTES, MAX_CHAT_IMAGES, MAX_CHAT_IMAGES_BYTES } from "@pi/shared-types"
-import type { ChatImage, ConversationId, ImageMimeType, ModelSettingsView, ModelThinkingLevel } from "@pi/shared-types"
+import type { ApprovalMode, ChatImage, ConversationId, ImageMimeType, ModelSettingsView, ModelThinkingLevel } from "@pi/shared-types"
 
 import type { ChatDrafts, ImageRead } from "../lib/chatDrafts.ts"
 import { Icon } from "./Icon.tsx"
 import { ImagePreview } from "./MessageRow.tsx"
+import { ApprovalPicker } from "./ApprovalPicker.tsx"
 import { ModelPicker } from "./ModelPicker.tsx"
+import { TextCaret } from "./TextCaret.tsx"
 import { Button } from "./ui/Button.tsx"
 
 export type ComposerProps = {
@@ -28,11 +30,17 @@ export type ComposerProps = {
   readonly allowAbort?: boolean
   readonly allowThinking?: boolean
   readonly controls?: ReactNode
+  /** 审批模式选择器；宿主嵌入场景不传就不显示。 */
+  readonly approval?: {
+    readonly mode: ApprovalMode
+    readonly disabled: boolean
+    readonly onChange: (mode: ApprovalMode) => Promise<boolean>
+  }
   readonly placeholder?: string
   readonly maxLength?: number
 }
 
-export function Composer({ conversationId, drafts, disabled, running, modelOptions, modelId, thinkingLevel, modelDisabled, onModelChange, onThinkingChange, onSend, onAbort, allowImages = true, allowAbort = true, allowThinking = true, controls, placeholder, maxLength }: ComposerProps) {
+export function Composer({ conversationId, drafts, disabled, running, modelOptions, modelId, thinkingLevel, modelDisabled, onModelChange, onThinkingChange, onSend, onAbort, allowImages = true, allowAbort = true, allowThinking = true, controls, approval, placeholder, maxLength }: ComposerProps) {
   const { text: draft, images, sending, imageError } = useSyncExternalStore(drafts.subscribe, () => drafts.get(conversationId))
   const textarea = useRef<HTMLTextAreaElement>(null)
   const fileInput = useRef<HTMLInputElement>(null)
@@ -141,41 +149,45 @@ export function Composer({ conversationId, drafts, disabled, running, modelOptio
               <button type="button" aria-label={`移除图片 ${index + 1}`} disabled={sending} onClick={() => drafts.update(conversationId, value => ({ ...value, images: value.images.filter(item => item.id !== image.id), imageError: undefined }))} className="absolute -top-2 -right-2 rounded-full border border-divider bg-surface p-1 text-secondary shadow-sm hover:text-danger disabled:opacity-50"><Icon name="close" className="size-3" /></button>
             </div>)}
           </div>}
-          <textarea
-            ref={textarea}
-            aria-label="消息输入"
-            className="block max-h-[220px] min-h-[64px] w-full resize-none overflow-y-auto bg-transparent py-1 text-[14px] leading-6 text-primary outline-none placeholder:text-tertiary"
-            placeholder={disabled ? "先选一个会话…" : placeholder ?? "描述任务，交给 WorkPi…"}
-            rows={1}
-            maxLength={maxLength}
-            value={draft}
-            disabled={disabled || sending}
-            onChange={(event) => drafts.update(conversationId, value => ({ ...value, text: event.target.value }))}
-            onPaste={paste}
-            onKeyDown={(event) => {
-              if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
-                event.preventDefault()
-                void send()
-              }
-            }}
-          />
+          <div className="relative">
+            <textarea
+              ref={textarea}
+              aria-label="消息输入"
+              className="block max-h-[220px] min-h-[64px] w-full resize-none overflow-y-auto bg-transparent py-1 text-[14px] leading-6 text-primary outline-none placeholder:text-tertiary"
+              placeholder={disabled ? "先选一个会话…" : placeholder ?? "描述任务，交给 WorkPi…"}
+              rows={1}
+              maxLength={maxLength}
+              value={draft}
+              disabled={disabled || sending}
+              onChange={(event) => drafts.update(conversationId, value => ({ ...value, text: event.target.value }))}
+              onPaste={paste}
+              onKeyDown={(event) => {
+                if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
+                  event.preventDefault()
+                  void send()
+                }
+              }}
+            />
+            <TextCaret target={textarea} value={draft} disabled={disabled || sending} />
+          </div>
           {imageError === undefined ? null : <p role="alert" className="pb-1 text-[11px] text-danger">{imageError}</p>}
           <div className="flex min-w-0 items-center gap-2 pt-1">
             {allowImages ? <><input ref={fileInput} type="file" accept="image/png,image/jpeg,image/gif,image/webp" multiple className="hidden" tabIndex={-1} disabled={disabled || sending} onChange={event => {
               addImages(Array.from(event.currentTarget.files ?? []))
               event.currentTarget.value = ""
             }} />
-            <button type="button" aria-label="添加图片" data-tooltip="添加图片 · 支持粘贴或拖拽" disabled={disabled || sending} onClick={() => fileInput.current?.click()} className="flex size-7 shrink-0 items-center justify-center rounded-lg text-secondary hover:bg-hover hover:text-primary active:bg-selection">
-              <Icon name="attachment" className="size-[18px]" />
+            <button type="button" aria-label="添加图片" data-tooltip="添加图片 · 支持粘贴或拖拽" disabled={disabled || sending} onClick={() => fileInput.current?.click()} className="flex size-8 shrink-0 items-center justify-center rounded-full bg-subtle text-secondary hover:bg-hover hover:text-primary active:bg-selection">
+              <Icon name="attachment" className="size-[17px]" />
             </button></> : null}
-            <ModelPicker models={modelOptions} modelId={modelId} thinkingLevel={thinkingLevel} disabled={modelDisabled || sending} onModelChange={onModelChange} onThinkingChange={onThinkingChange} allowThinking={allowThinking} />
+            {approval === undefined ? null : <ApprovalPicker mode={approval.mode} disabled={approval.disabled} onChange={approval.onChange} />}
             {controls}
             <span role="status" className="pi-composer-status min-w-0 flex-1 truncate text-[11px] text-tertiary">{sending ? "正在发送…" : running ? allowAbort ? "新消息将排队" : "正在生成…" : ""}</span>
-            {running && allowAbort ? <Button variant="secondary" size="icon" aria-label="停止生成" onClick={onAbort} data-tooltip="停止生成">
+            <ModelPicker models={modelOptions} modelId={modelId} thinkingLevel={thinkingLevel} disabled={modelDisabled || sending} onModelChange={onModelChange} onThinkingChange={onThinkingChange} allowThinking={allowThinking} />
+            {running && allowAbort ? <Button variant="secondary" size="icon" className="pi-composer-round" aria-label="停止生成" onClick={onAbort} data-tooltip="停止生成">
               <Icon name="stop" className="size-3.5" />
             </Button> : null}
-            <Button variant="primary" size="icon" loading={sending} aria-label={sending ? "发送中" : "发送消息"} data-tooltip={running ? "发送并排队" : "发送消息"} disabled={disabled || (draft.trim() === "" && images.length === 0)} onClick={() => { void send() }}>
-              {sending ? null : <Icon name="arrow-up" className="size-4" />}
+            <Button variant="primary" size="icon" className="pi-composer-round pi-composer-send" loading={sending} aria-label={sending ? "发送中" : "发送消息"} data-tooltip={running ? "发送并排队" : "发送消息"} disabled={disabled || (draft.trim() === "" && images.length === 0)} onClick={() => { void send() }}>
+              {sending ? null : <Icon name="arrow-up" className="size-5" />}
             </Button>
           </div>
         </div>

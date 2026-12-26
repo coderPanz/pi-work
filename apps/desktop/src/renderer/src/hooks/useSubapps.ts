@@ -89,9 +89,7 @@ export function useSubapps(hostLoaded: boolean, onError: (message: string) => vo
       if (generation !== uiGeneration.current) return
       await bridge.openUi(installation.installationId)
       if (generation !== uiGeneration.current) return
-      if (installation.packageId === "knowledge-base") {
-        void window.pi?.invoke("app.perf", { stage: "knowledge-base-open", at: Date.now(), durationMs: Math.round(performance.now() - startedAt), detail: installation.installationId }).catch(() => {})
-      }
+      void window.pi?.invoke("app.perf", { stage: "subapp-open", at: Date.now(), durationMs: Math.round(performance.now() - startedAt), detail: installation.installationId }).catch(() => {})
       setWorkshopOpen(false)
       setActiveId(installation.installationId)
       refresh()
@@ -121,9 +119,7 @@ export function useSubapps(hostLoaded: boolean, onError: (message: string) => vo
     if (bridge === undefined || uninstallingId !== undefined) return
     const installation = installations?.find(item => item.installationId === id)
     const name = installation?.displayName ?? installation?.packageId ?? id
-    const retention = installation?.packageId === "knowledge-base"
-      ? "知识文档、Wiki、来源快照、图片和 Agent 检索数据保留不动；只移除知识库应用实例。"
-      : "卸载会删除安装实例、应用本地数据和后台任务。"
+    const retention = "卸载会删除该应用的安装实例、应用本地数据和后台任务；宿主级共享数据不会随应用卸载删除。"
     if (!window.confirm(`${retention}若能唯一确认工作区 subapps/ 中对应的源码目录，也会一并移入系统废纸篓（可恢复）。继续卸载“${name}”？`)) return
     setUninstallingId(id)
     void bridge.uninstallInstallation(id).then(removed => {

@@ -5,7 +5,7 @@
  * 文档 kind 定义在 `@pi/shared-types` 的 `DocKind`；这里只做「读到能用的形状」这一步
  */
 import { contentImages, DocKind, EntryKind } from "@pi/shared-types"
-import type { ChatImage, JsonObject, ModelThinkingLevel, ViewEntry, ViewSnapshot } from "@pi/shared-types"
+import type { ApprovalMode, ChatImage, JsonObject, ModelThinkingLevel, ViewEntry, ViewSnapshot } from "@pi/shared-types"
 
 function isObject(value: unknown): value is JsonObject {
   return typeof value === "object" && value !== null && !Array.isArray(value)
@@ -28,6 +28,11 @@ export function conversationThinking(snapshot: ViewSnapshot): ModelThinkingLevel
     case "minimal": case "low": case "medium": case "high": case "xhigh": case "max": return value
     default: return "off"
   }
+}
+
+/** `app.approval-mode` 文档里读审批模式；缺省或形状不对都按默认「自动批准」。 */
+export function approvalModeOf(value: JsonObject | undefined): ApprovalMode {
+  return value?.["mode"] === "ask" ? "ask" : "auto"
 }
 
 /** 从消息内容里取纯文本：可能是字符串，也可能是 `[{type:"text",text}]`。 */

@@ -1,35 +1,24 @@
 /**
  * 消息列表只画已提交条目与 live 文本；最终回答与同内容的流式片段不重复显示。
  */
-import { useEffect, useId, useState } from "react"
+import { useEffect, useState } from "react"
 
 import { EntryKind, imageDataUrl } from "@pi/shared-types"
 import type { ChangeSummaryView, SubappInstallation, ViewEntry, ViewSnapshot } from "@pi/shared-types"
 
 import type { QueuedItem, ToolSlot } from "../docs.ts"
 import { useStickToBottom } from "../hooks/useStickToBottom.ts"
-import { conversationTimeline, groupTimelineProcesses, liveAssistantBlocks } from "../lib/conversationTimeline.ts"
-import { subappProgress } from "../lib/subappProgress.ts"
+import { conversationView } from "../lib/conversationView.ts"
+import { liveAssistantBlocks } from "../lib/conversationTimeline.ts"
 import { AssistantAvatar } from "./AssistantAvatar.tsx"
 import { Icon } from "./Icon.tsx"
 import { ChangeSummaryCard } from "./ChangeSummaryCard.tsx"
 import { ImagePreview, MessageRow } from "./MessageRow.tsx"
 import { StreamingMarkdown } from "./StreamingMarkdown.tsx"
 import { SubappCreationProgress } from "./SubappCreationProgress.tsx"
-import { CompactionFailureNotice, GenerationFailureNotice, ProcessDisclosure, ThinkingDisclosure } from "./ToolTimeline.tsx"
+import { CompactionFailureNotice, GenerationFailureNotice, ProcessDisclosure } from "./ToolTimeline.tsx"
+import { WelcomeGreeting } from "./Welcome.tsx"
 import "../styles/agent-timeline.css"
-
-const SUGGESTIONS = [
-  { icon: "folder", title: "梳理项目", description: "了解结构与启动方式", prompt: "请查看当前工作区的目录结构和项目说明，概括项目的用途、主要模块和启动方式。" },
-  { icon: "search", title: "定位问题", description: "检查项目，找到原因", prompt: "请查看当前项目的检查与构建脚本，运行合适的检查，帮我定位发现的问题并提出修复建议。" },
-  { icon: "file", title: "整理文档", description: "写一份清晰的使用指南", prompt: "请阅读当前工作区的项目说明，整理一份简明的使用指南，包含启动步骤、常用命令和注意事项。" },
-] as const
-
-const SUBAPP_SUGGESTIONS = [
-  { icon: "app-window", title: "创建数据看板", description: "汇总指标，快速查看趋势", prompt: "请帮我创建一个数据看板应用，用来查看核心指标、趋势图和筛选结果。" },
-  { icon: "folder", title: "搭建管理工具", description: "管理记录、状态与负责人", prompt: "请帮我创建一个内部管理工具，用来维护记录、状态、负责人和操作历史。" },
-  { icon: "sparkles", title: "把流程做成应用", description: "把重复工作变成可操作界面", prompt: "我想把一套重复的工作流程做成应用：请先帮我梳理需要的页面、数据和关键操作。" },
-] as const
 
 export type MessageListProps = {
   readonly snapshot: ViewSnapshot | undefined
@@ -65,24 +54,15 @@ export type MessageListProps = {
     readonly setRound: (round: number) => void
   }
   readonly touchedPaths: readonly string[]
-  /** 将建议填入输入草稿；共享聊天可不提供此能力。 */
-  readonly onPrompt?: (prompt: string) => void
-  /** 从应用工坊发起时，空会话展示创建应用的专属引导。 */
-  readonly emptyVariant?: "default" | "subapp"
 }
 
 // 已提交历史 + 实时生成 + 实时工具状态 + 排队输入统一组织成对话区 UI 的组件
-export function MessageList({ snapshot, running, tools, queued, generationFailure, compactionFailure, installations, installCandidateId, onOpenFile, onCopyPath, onEdited, onRevert, changes, touchedPaths, onPrompt, emptyVariant = "default" }: MessageListProps) {
+export function MessageList({ snapshot, running, tools, queued, generationFailure, compactionFailure, installations, installCandidateId, onOpenFile, onCopyPath, onEdited, onRevert, changes, touchedPaths }: MessageListProps) {
   const [preview, setPreview] = useState<{ readonly id: number; readonly index: number } | null>(null)
-  const emptyTitleId = useId()
-  const progress = subappProgress(snapshot, tools, running, installations, installCandidateId)
-  const timeline = groupTimelineProcesses(conversationTimeline(snapshot, tools, progress.hiddenEntries, progress.hiddenCalls))
+  const { progress, timeline, empty } = conversationView({ snapshot, tools, running, queued, hasNotice: generationFailure !== undefined || compactionFailure !== undefined, installations, installCandidateId })
   const entries = snapshot?.entries ?? []
   // Runtime commits the final entry and removes the live partial in the same transaction.
   const liveBlocks = running ? liveAssistantBlocks(snapshot) : []
-  const empty = timeline.length === 0 && !running && queued.length === 0 && generationFailure === undefined && compactionFailure === undefined
-  const subappEmpty = emptyVariant === "subapp"
-  const suggestions = subappEmpty ? SUBAPP_SUGGESTIONS : SUGGESTIONS
   // 只有用户本来就在底部时才跟随流式内容；往上翻就不动，靠「回到最新」回去
   const { scroller, content, stuck, onScroll, follow } = useStickToBottom(snapshot?.conversation.id)
   const lastEntry = entries.at(-1)
@@ -99,25 +79,7 @@ export function MessageList({ snapshot, running, tools, queued, generationFailur
       {progress.tasks.length === 0 ? null : <SubappCreationProgress key={snapshot?.conversation.id} tasks={progress.tasks} />}
       <div ref={scroller} onScroll={onScroll} aria-label="会话内容" className="min-h-0 flex-1 overflow-y-auto">
         <div ref={content} className={`pi-agent-content mx-auto w-full max-w-[var(--pi-content-max)] px-6 py-10 ${empty ? "flex min-h-full flex-col items-center justify-center" : "pi-agent-transcript"}`}>
-          {empty ? (
-            <section className="pi-agent-empty" aria-labelledby={emptyTitleId}>
-              <span className="pi-agent-empty-mark"><Icon name={subappEmpty ? "app-window" : "sparkles"} className="size-5" /></span>
-              {subappEmpty ? <span className="pi-agent-empty-eyebrow">应用工坊 · 创建应用</span> : null}
-              <h2 id={emptyTitleId}>{subappEmpty ? "想创建什么应用？" : "今天，想完成什么？"}</h2>
-              <p>{snapshot === undefined ? "正在准备工作区…" : subappEmpty ? "描述要解决的问题、目标用户和关键功能，WorkPi 会协助设计、构建与验证。" : "把任务交给 WorkPi，一起把想法变成结果。"}</p>
-              {onPrompt === undefined ? null : (
-                <div className="pi-agent-suggestions" aria-label={subappEmpty ? "创建应用建议" : "任务建议"}>
-                  {suggestions.map(suggestion => (
-                    <button key={suggestion.title} type="button" className="pi-agent-suggestion" disabled={snapshot === undefined} onClick={() => onPrompt(suggestion.prompt)}>
-                      <Icon name={suggestion.icon} />
-                      <span><strong>{suggestion.title}</strong><span>{suggestion.description}</span></span>
-                      <Icon name="chevron" className="pi-agent-suggestion-arrow size-3.5" />
-                    </button>
-                  ))}
-                </div>
-              )}
-            </section>
-          ) : null}
+          {empty ? <WelcomeGreeting loading={snapshot === undefined} /> : null}
 
           {timeline.map(item => {
             const key = `${snapshot?.conversation.id ?? ""}:${item.key}`
@@ -127,13 +89,17 @@ export function MessageList({ snapshot, running, tools, queued, generationFailur
             return <MessageRow key={key} entry={entry} path={undefined} onOpenFile={onOpenFile} onCopyPath={onCopyPath} />
           })}
 
-          {liveBlocks.map(block => block.kind === "thinking"
-            ? <ThinkingDisclosure key={`live-${snapshot?.conversation.id}-${block.index}`} text={block.text} live />
-            : <div key={`live-${snapshot?.conversation.id}-${block.index}`} className="pi-agent-answer">
-              <p className="pi-agent-message-heading"><AssistantAvatar className="size-6" /><span>WorkPi</span><span className="pi-agent-status">正在生成</span></p>
-              <StreamingMarkdown text={block.text} />
-            </div>)}
-          {running && liveBlocks.length === 0 && !tools.some(tool => tool.status === "running" || tool.status === "pending") ? <p role="status" className="pi-agent-message-heading"><AssistantAvatar className="size-6" /><span>WorkPi</span><span className="pi-agent-status">正在处理…</span></p> : null}
+          {running ? (() => {
+            const liveTextBlocks = liveBlocks.filter(block => block.kind === "text")
+            return <div key={`live-${snapshot?.conversation.id}`} className="pi-agent-answer">
+              <p role="status" className="pi-agent-message-heading">
+                <AssistantAvatar className="size-6" />
+                <span>WorkPi</span>
+                <span className="pi-agent-status">{liveTextBlocks.length > 0 ? "正在生成" : "正在处理…"}</span>
+              </p>
+              {liveTextBlocks.map(block => <StreamingMarkdown key={block.index} text={block.text} />)}
+            </div>
+          })() : null}
 
           {generationFailure === undefined ? null : <GenerationFailureNotice key={generationFailure.message} {...generationFailure} />}
           {compactionFailure === undefined ? null : <CompactionFailureNotice key={compactionFailure} message={compactionFailure} />}

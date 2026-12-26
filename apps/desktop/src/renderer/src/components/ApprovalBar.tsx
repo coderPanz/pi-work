@@ -28,7 +28,6 @@ export function ApprovalBar({ pending, onRespond }: ApprovalBarProps) {
             <div className="mt-3 flex flex-wrap items-center gap-2">
               <button className="rounded-lg bg-accent px-3 py-1.5 text-[12px] font-medium text-white shadow-control hover:bg-accent-hover active:bg-accent-active" onClick={() => onRespond(request.id, true)}>允许</button>
               <button className="rounded-lg border border-control-border bg-surface/80 px-3 py-1.5 text-[12px] font-medium text-secondary hover:bg-surface active:bg-subtle" onClick={() => onRespond(request.id, false)}>拒绝</button>
-              <span className="text-[11px] leading-5 text-warning">不答会在超时后按拒绝处理；答复后才真正执行</span>
             </div>
           </div>
         </div>

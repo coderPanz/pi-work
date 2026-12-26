@@ -1,5 +1,5 @@
-import { Button, Feedback, Input, Select } from "./ui/index.ts"
-import { useYachSettings } from "../hooks/useYachSettings.ts"
+import { Button, Feedback, Input, Select } from "../../components/ui/index.ts"
+import { useYachSettings } from "./useYachSettings.ts"
 
 export function YachSettings({ disabled }: { readonly disabled: boolean }) {
   const { status, mode, setMode, executablePath, setExecutablePath, busy, error, configure, refreshStatus } = useYachSettings()

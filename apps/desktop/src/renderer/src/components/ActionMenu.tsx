@@ -86,3 +86,18 @@ export function ActionMenuItem(props: {
     </button>
   )
 }
+
+export function ActionMenuInfo(props: {
+  readonly icon: ComponentProps<typeof Icon>["name"]
+  readonly label: string
+  readonly value: string
+  readonly hint?: string
+}) {
+  return (
+    <div role="none" data-tooltip={props.hint} className="flex w-full items-center gap-2 px-2 py-1.5 text-[12px] text-tertiary">
+      <Icon name={props.icon} className="size-3.5" />
+      <span>{props.label}</span>
+      <span className="ml-auto font-mono text-[11px] text-secondary">{props.value}</span>
+    </div>
+  )
+}

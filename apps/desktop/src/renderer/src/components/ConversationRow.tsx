@@ -114,7 +114,7 @@ export function ConversationRow({ item, active, deletable, deleteBlockedReason, 
             className={`flex min-w-0 flex-1 items-center gap-2 py-1.5 pr-3 text-left text-primary group-hover:pr-9 group-focus-within:pr-9 ${branch === undefined ? "pl-3" : "pl-1"} ${menu === undefined ? "" : "pr-9"}`}
             onClick={() => actions.select(item.id)}
           >
-            <span className={`min-w-0 flex-1 truncate text-[14px] leading-5 ${active ? "font-semibold" : "font-medium"}`}>{item.title ?? `会话 #${item.id}`}</span>
+            <span className={`min-w-0 flex-1 truncate text-[14px] leading-5 ${active ? "font-semibold" : "font-medium"}`}>{item.title ?? "新会话"}</span>
             {item.pinned ? <Icon name="pin" className="size-3 text-tertiary" /> : null}
             {item.busy
               ? <LoaderCircle aria-hidden="true" className="workpi-spinner size-3.5 shrink-0 text-tertiary" strokeWidth={1.75} />
