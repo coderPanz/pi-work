@@ -1,4 +1,5 @@
-import { appendFile, mkdir, readFile, rename, writeFile } from "node:fs/promises"
+import { randomUUID } from "node:crypto"
+import { appendFile, mkdir, readFile, rename, unlink, writeFile } from "node:fs/promises"
 import path from "node:path"
 
 import type { ConnectorAuditRecord, ConnectorDefinition, ConnectorGrant } from "@pi/shared-types"
@@ -92,10 +93,7 @@ export class ConnectorStore {
   }
 
   async saveAll(connectors: readonly ConnectorDefinition[]): Promise<void> {
-    await mkdir(this.#root, { recursive: true })
-    const temp = `${this.#file}.tmp`
-    await writeFile(temp, `${JSON.stringify(connectors, null, 2)}\n`, "utf8")
-    await rename(temp, this.#file)
+    await this.#writeAtomically(this.#file, connectors)
   }
 
   async get(id: string): Promise<ConnectorDefinition | undefined> {
@@ -112,10 +110,18 @@ export class ConnectorStore {
   }
 
   async saveGrants(grants: readonly ConnectorGrant[]): Promise<void> {
+    await this.#writeAtomically(this.#grantsFile, grants)
+  }
+
+  async #writeAtomically(file: string, value: unknown): Promise<void> {
     await mkdir(this.#root, { recursive: true })
-    const temp = `${this.#grantsFile}.tmp`
-    await writeFile(temp, `${JSON.stringify(grants, null, 2)}\n`, "utf8")
-    await rename(temp, this.#grantsFile)
+    const temporary = `${file}.${randomUUID()}.tmp`
+    try {
+      await writeFile(temporary, `${JSON.stringify(value, null, 2)}\n`, { encoding: "utf8", mode: 0o600, flag: "wx" })
+      await rename(temporary, file)
+    } finally {
+      await unlink(temporary).catch(() => {})
+    }
   }
 
   async appendAudit(record: ConnectorAuditRecord): Promise<void> {

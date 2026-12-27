@@ -6,8 +6,17 @@ import { ConnectorError, ConnectorStore, validateConnectorDefinition } from "./s
 export class ConnectorService {
   readonly store: ConnectorStore
   readonly #listeners = new Set<() => void>()
+  #queue: Promise<void> = Promise.resolve()
 
   constructor(dataRoot: string) { this.store = new ConnectorStore(dataRoot) }
+
+  async #serial<T>(operation: () => Promise<T>): Promise<T> {
+    const previous = this.#queue
+    let release!: () => void
+    this.#queue = new Promise<void>(resolve => { release = resolve })
+    await previous
+    try { return await operation() } finally { release() }
+  }
 
   onChange(listener: () => void): () => void {
     this.#listeners.add(listener)
@@ -21,60 +30,70 @@ export class ConnectorService {
   async list(): Promise<readonly ConnectorDefinition[]> { return await this.store.list() }
 
   async prepare(value: unknown): Promise<ConnectorDefinition> {
-    const existing = await this.store.list()
-    const raw = typeof value === "object" && value !== null && !Array.isArray(value) ? value as Record<string, unknown> : {}
-    const id = typeof raw["id"] === "string" && raw["id"].length > 0 ? raw["id"] : this.#draftId(existing)
-    if (existing.some(connector => connector.id === id && connector.status !== "draft")) throw new ConnectorError("already_exists", "该连接器 ID 已存在。")
-    const parsed = validateConnectorDefinition({ ...raw, id, status: "draft", createdAt: existing.find(item => item.id === id)?.createdAt ?? Date.now(), updatedAt: Date.now() })
-    const next = existing.filter(connector => connector.id !== parsed.id).concat(parsed)
-    await this.store.saveAll(next)
-    this.#changed()
-    return parsed
+    return await this.#serial(async () => {
+      const existing = await this.store.list()
+      const raw = typeof value === "object" && value !== null && !Array.isArray(value) ? value as Record<string, unknown> : {}
+      const id = typeof raw["id"] === "string" && raw["id"].length > 0 ? raw["id"] : this.#draftId(existing)
+      if (existing.some(connector => connector.id === id && connector.status !== "draft")) throw new ConnectorError("already_exists", "该连接器 ID 已存在。")
+      const parsed = validateConnectorDefinition({ ...raw, id, status: "draft", createdAt: existing.find(item => item.id === id)?.createdAt ?? Date.now(), updatedAt: Date.now() })
+      const next = existing.filter(connector => connector.id !== parsed.id).concat(parsed)
+      await this.store.saveAll(next)
+      this.#changed()
+      return parsed
+    })
   }
 
   async confirm(connectorId: string): Promise<ConnectorDefinition> {
-    const connectors = await this.store.list()
-    const current = connectors.find(item => item.id === connectorId)
-    if (current === undefined) throw new ConnectorError("not_found", "连接器不存在。")
-    const confirmed = validateConnectorDefinition({ ...current, status: "active", updatedAt: Date.now() })
-    await this.store.saveAll(connectors.map(item => item.id === connectorId ? confirmed : item))
-    this.#changed()
-    return confirmed
+    return await this.#serial(async () => {
+      const connectors = await this.store.list()
+      const current = connectors.find(item => item.id === connectorId)
+      if (current === undefined) throw new ConnectorError("not_found", "连接器不存在。")
+      const confirmed = validateConnectorDefinition({ ...current, status: "active", updatedAt: Date.now() })
+      await this.store.saveAll(connectors.map(item => item.id === connectorId ? confirmed : item))
+      this.#changed()
+      return confirmed
+    })
   }
 
   async setEnabled(connectorId: string, enabled: boolean): Promise<ConnectorDefinition> {
-    const connectors = await this.store.list()
-    const current = connectors.find(item => item.id === connectorId)
-    if (current === undefined) throw new ConnectorError("not_found", "连接器不存在。")
-    if (current.status === "draft") throw new ConnectorError("not_confirmed", "草稿连接器需要先确认创建。")
-    const updated = validateConnectorDefinition({ ...current, status: enabled ? "active" : "disabled", updatedAt: Date.now() })
-    await this.store.saveAll(connectors.map(item => item.id === connectorId ? updated : item))
-    this.#changed()
-    return updated
+    return await this.#serial(async () => {
+      const connectors = await this.store.list()
+      const current = connectors.find(item => item.id === connectorId)
+      if (current === undefined) throw new ConnectorError("not_found", "连接器不存在。")
+      if (current.status === "draft") throw new ConnectorError("not_confirmed", "草稿连接器需要先确认创建。")
+      const updated = validateConnectorDefinition({ ...current, status: enabled ? "active" : "disabled", updatedAt: Date.now() })
+      await this.store.saveAll(connectors.map(item => item.id === connectorId ? updated : item))
+      this.#changed()
+      return updated
+    })
   }
 
   async remove(connectorId: string): Promise<void> {
-    const connectors = await this.store.list()
-    if (!connectors.some(item => item.id === connectorId)) throw new ConnectorError("not_found", "连接器不存在。")
-    await this.store.saveAll(connectors.filter(item => item.id !== connectorId))
-    const grants = await this.store.listGrants()
-    await this.store.saveGrants(grants.filter(grant => grant.connectorId !== connectorId))
-    this.#changed()
+    await this.#serial(async () => {
+      const connectors = await this.store.list()
+      if (!connectors.some(item => item.id === connectorId)) throw new ConnectorError("not_found", "连接器不存在。")
+      await this.store.saveAll(connectors.filter(item => item.id !== connectorId))
+      const grants = await this.store.listGrants()
+      await this.store.saveGrants(grants.filter(grant => grant.connectorId !== connectorId))
+      this.#changed()
+    })
   }
 
   async grants(): Promise<readonly ConnectorGrant[]> { return await this.store.listGrants() }
 
   async setGrant(grant: ConnectorGrant): Promise<readonly ConnectorGrant[]> {
-    const connector = await this.store.get(grant.connectorId)
-    if (connector === undefined) throw new ConnectorError("not_found", "连接器不存在。")
-    const validNames = new Set(connector.tools.map(tool => tool.name))
-    if (!Array.isArray(grant.tools) || grant.tools.some(tool => !validNames.has(tool))) throw new ConnectorError("invalid_grant", "授权包含连接器未声明的工具。")
-    const grants = await this.store.listGrants()
-    const next = grants.filter(item => !(item.installationId === grant.installationId && item.connectorId === grant.connectorId))
-    if (grant.tools.length > 0) next.push({ installationId: grant.installationId, connectorId: grant.connectorId, tools: [...new Set(grant.tools)] })
-    await this.store.saveGrants(next)
-    this.#changed()
-    return next
+    return await this.#serial(async () => {
+      const connector = await this.store.get(grant.connectorId)
+      if (connector === undefined) throw new ConnectorError("not_found", "连接器不存在。")
+      const validNames = new Set(connector.tools.map(tool => tool.name))
+      if (!Array.isArray(grant.tools) || grant.tools.some(tool => !validNames.has(tool))) throw new ConnectorError("invalid_grant", "授权包含连接器未声明的工具。")
+      const grants = await this.store.listGrants()
+      const next = grants.filter(item => !(item.installationId === grant.installationId && item.connectorId === grant.connectorId))
+      if (grant.tools.length > 0) next.push({ installationId: grant.installationId, connectorId: grant.connectorId, tools: [...new Set(grant.tools)] })
+      await this.store.saveGrants(next)
+      this.#changed()
+      return next
+    })
   }
 
   async audit(limit?: number): Promise<readonly ConnectorAuditRecord[]> { return await this.store.audit(limit) }
