@@ -67,7 +67,7 @@ export function ModelPicker({ models, modelId, thinkingLevel, disabled, onModelC
   // 选中滑块（白色胶囊）的落点：点选时过渡到档位中心，拖动时按指针横坐标连续跟随。
   const [thumb, setThumb] = useState<{ readonly left: number; readonly width: number } | undefined>(undefined)
   const [segmentDrag, setSegmentDrag] = useState<SegmentDrag | undefined>(undefined)
-  const [detailTop, setDetailTop] = useState(0)
+  const [detailPosition, setDetailPosition] = useState({ top: 0, left: 0 })
   const [placement, setPlacement] = useState<PickerPlacement>({ above: true, maxHeight: 420, detailSide: "left", detailWidth: DETAIL_MAX_WIDTH })
   const root = useRef<HTMLDivElement>(null)
   const trigger = useRef<HTMLButtonElement>(null)
@@ -291,7 +291,7 @@ export function ModelPicker({ models, modelId, thinkingLevel, disabled, onModelC
     dragging.current = false
     dragMode.current = false
     press.current = undefined
-    setDetailTop(0)
+    setDetailPosition({ top: 0, left: 0 })
   }, [open])
 
   // 底层选中档位跟上后，乐观选中态交还给 props；预览换模型则直接丢弃。
@@ -354,8 +354,12 @@ export function ModelPicker({ models, modelId, thinkingLevel, disabled, onModelC
     const row = rows.current.get(previewId)
     const panelRect = panel.current?.getBoundingClientRect()
     if (row === undefined || panelRect === undefined) return
-    setDetailTop(row.getBoundingClientRect().top - panelRect.top)
-  }, [open, previewId, query])
+    const rowRect = row.getBoundingClientRect()
+    const left = placement.detailSide === "right"
+      ? panelRect.right + 8
+      : panelRect.left - placement.detailWidth - 8
+    setDetailPosition({ top: rowRect.top, left })
+  }, [open, previewId, query, placement.detailSide, placement.detailWidth])
 
   // 选中档位确定后量一次按钮位置作为滑块落点；拖动中交给指针连续计算。
   useLayoutEffect(() => {
@@ -368,15 +372,20 @@ export function ModelPicker({ models, modelId, thinkingLevel, disabled, onModelC
     if (rect.width <= 0) return
     const next = { left: rect.left - trackRect.left, width: rect.width }
     setThumb(current => current !== undefined && Math.abs(current.left - next.left) < 0.5 && Math.abs(current.width - next.width) < 0.5 ? current : next)
-  }, [open, segmentDrag, shownLevel, previewLevels.length, previewId, detailTop, placement])
+  }, [open, segmentDrag, shownLevel, previewLevels.length, previewId, detailPosition, placement])
 
-  // 靠窗口下沿时把浮窗往上收，避免超出视口。
+  // 二级浮窗使用 top layer，避免被 SubApp 弹窗的 overflow: hidden 裁切。
   useLayoutEffect(() => {
     const element = detail.current
+    if (!open || preview === undefined || !allowThinking) return
     if (element === null) return
+    if (typeof element.showPopover === "function" && !element.matches(":popover-open")) element.showPopover()
     const overflow = element.getBoundingClientRect().bottom - (window.innerHeight - 8)
-    if (overflow > 0) setDetailTop(current => Math.max(0, current - overflow))
-  }, [detailTop, previewId, placement])
+    if (overflow > 0) setDetailPosition(current => ({ ...current, top: Math.max(0, current.top - overflow) }))
+    return () => {
+      if (typeof element.hidePopover === "function" && element.matches(":popover-open")) element.hidePopover()
+    }
+  }, [open, preview?.id, allowThinking, detailPosition, placement])
 
   const onSearchKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
     if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); close(true); return }
@@ -447,8 +456,9 @@ export function ModelPicker({ models, modelId, thinkingLevel, disabled, onModelC
       </div>
       {allowThinking && preview !== undefined ? <div
         ref={detail}
+        popover="manual"
         className={`pi-model-picker-detail is-${placement.detailSide}`}
-        style={{ top: `${detailTop}px`, width: `${placement.detailWidth}px` }}
+        style={{ top: `${detailPosition.top}px`, left: `${detailPosition.left}px`, width: `${placement.detailWidth}px` }}
         role="group"
         aria-label="思考强度"
         onMouseEnter={cancelDetailClose}

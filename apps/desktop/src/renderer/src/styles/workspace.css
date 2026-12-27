@@ -66,9 +66,8 @@ body.pi-browser-resizing { cursor: col-resize; user-select: none; }
 .pi-model-picker-search > svg { flex: none; }
 .pi-model-picker-search input { min-width: 0; flex: 1; padding: 6px 0; border: 0; outline: none; background: transparent; color: var(--pi-text); font: inherit; font-size: 12px; line-height: 18px; }
 .pi-model-picker-search input::placeholder { color: var(--pi-tertiary); }
-.pi-model-picker-detail { position: absolute; padding: 12px; border: 1px solid var(--pi-divider); border-radius: var(--pi-radius-dialog); background: var(--pi-surface); box-shadow: var(--pi-shadow-popover); }
-.pi-model-picker-detail.is-left { right: calc(100% + 8px); }
-.pi-model-picker-detail.is-right { left: calc(100% + 8px); }
+.pi-model-picker-detail { position: fixed; inset: auto; margin: 0; padding: 12px; border: 1px solid var(--pi-divider); border-radius: var(--pi-radius-dialog); background: var(--pi-surface); box-shadow: var(--pi-shadow-popover); }
+.pi-model-picker-detail:popover-open { display: block; }
 .pi-model-picker-detail-name { margin: 0; color: var(--pi-text); font-size: 14px; font-weight: 600; line-height: 20px; overflow-wrap: anywhere; }
 .pi-model-picker-detail-id { margin: 2px 0 0; color: var(--pi-tertiary); font-size: 11px; line-height: 16px; overflow-wrap: anywhere; }
 .pi-model-picker-detail-section { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--pi-divider); }

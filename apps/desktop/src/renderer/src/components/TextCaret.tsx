@@ -36,8 +36,11 @@ export function TextCaret({ target, value, disabled = false }: {
     const sync = () => {
       const start = input.selectionStart ?? 0
       const end = input.selectionEnd ?? start
+      // Shadow DOM 中 document.activeElement 指向宿主元素，需要读取所在根节点的 activeElement。
+      const root = input.getRootNode()
+      const activeElement = root instanceof ShadowRoot ? root.activeElement : document.activeElement
       // 未聚焦、禁用或框选了文字时用原生选区表现，不叠自绘光标。
-      if (disabled || document.activeElement !== input || start !== end) {
+      if (disabled || activeElement !== input || start !== end) {
         setBox(undefined)
         return
       }
@@ -72,6 +75,9 @@ export function TextCaret({ target, value, disabled = false }: {
     input.addEventListener("blur", sync)
     input.addEventListener("compositionupdate", sync)
     input.addEventListener("compositionend", sync)
+    input.addEventListener("keyup", sync)
+    input.addEventListener("click", sync)
+    input.addEventListener("select", sync)
     window.addEventListener("resize", sync)
     return () => {
       document.removeEventListener("selectionchange", sync)
@@ -81,6 +87,9 @@ export function TextCaret({ target, value, disabled = false }: {
       input.removeEventListener("blur", sync)
       input.removeEventListener("compositionupdate", sync)
       input.removeEventListener("compositionend", sync)
+      input.removeEventListener("keyup", sync)
+      input.removeEventListener("click", sync)
+      input.removeEventListener("select", sync)
       window.removeEventListener("resize", sync)
     }
   }, [target, disabled, value])
