@@ -54,7 +54,8 @@ export class SubappPlatform {
   readonly #sdk: SubappSdkBrokerDispatcher
   readonly aiSessions: SubappAiSessionManagerApi
   readonly #extensions: SubappExtensionRegistry
-  readonly #host: BrowserWindow
+  #host: BrowserWindow
+  readonly #rebindRuntimeHost?: (host: BrowserWindow) => void
   readonly #closeSubappBrowser?: (installationId: string) => void
   readonly #preload: string
   readonly #hostVersion: string
@@ -81,8 +82,9 @@ export class SubappPlatform {
   #closing = false
   #restoring = false
 
-  constructor(input: { host: BrowserWindow; closeSubappBrowser?: (installationId: string) => void; preload: string; hostVersion: string; dataRoot: string; workspaceRoot: string; buildWorker: string; packageWorker?: string; aiRunnerConfigured: () => boolean; aiModels: SubappAiModels; prepareLocalBuild?: () => Promise<{ sign: (hash: string) => SubappPackageSignature; trust: SubappPackageTrustStore }>; rotateLocalSigning?: () => Promise<void>; loadPackageTrust: () => Promise<SubappPackageTrustStore>; installations: SubappInstallationStore; runtimes: SubappRuntimeManager; eventBus: SubappEventBusApi; builder: SubappPackageBuilderApi; candidates: SubappInstallCandidateStore; installer: SubappInstaller; sdk: SubappSdkBrokerDispatcher; aiSessions: SubappAiSessionManagerApi; extensions: SubappExtensionRegistry; jobs: SubappJobSchedulerApi; jobResources: SubappJobResourceGovernor; diagnostics: SubappDiagnostics; migrations: SubappStorageMigrations }) {
+  constructor(input: { host: BrowserWindow; rebindRuntimeHost?: (host: BrowserWindow) => void; closeSubappBrowser?: (installationId: string) => void; preload: string; hostVersion: string; dataRoot: string; workspaceRoot: string; buildWorker: string; packageWorker?: string; aiRunnerConfigured: () => boolean; aiModels: SubappAiModels; prepareLocalBuild?: () => Promise<{ sign: (hash: string) => SubappPackageSignature; trust: SubappPackageTrustStore }>; rotateLocalSigning?: () => Promise<void>; loadPackageTrust: () => Promise<SubappPackageTrustStore>; installations: SubappInstallationStore; runtimes: SubappRuntimeManager; eventBus: SubappEventBusApi; builder: SubappPackageBuilderApi; candidates: SubappInstallCandidateStore; installer: SubappInstaller; sdk: SubappSdkBrokerDispatcher; aiSessions: SubappAiSessionManagerApi; extensions: SubappExtensionRegistry; jobs: SubappJobSchedulerApi; jobResources: SubappJobResourceGovernor; diagnostics: SubappDiagnostics; migrations: SubappStorageMigrations }) {
     this.#host = input.host
+    this.#rebindRuntimeHost = input.rebindRuntimeHost
     this.#closeSubappBrowser = input.closeSubappBrowser
     this.#preload = input.preload
     this.#hostVersion = input.hostVersion
@@ -362,6 +364,21 @@ export class SubappPlatform {
   async setAiModel(installationId: string, modelId: string | undefined): Promise<SubappInstallation> {
     return await this.#withInstallationOperation(installationId, async () => await this.#aiModels.set(installationId, modelId))
   }
+  /** 宿主窗口关闭后重建时，重新绑定窗口并停止挂在旧窗口上的 SubApp Runtime。 */
+  async rebindHostWindow(next: BrowserWindow): Promise<void> {
+    if (this.#host === next) return
+    if (this.#resizeListener !== undefined) this.#host.removeListener("resize", this.#resizeListener)
+    this.#host = next
+    if (this.#resizeListener !== undefined) this.#host.on("resize", this.#resizeListener)
+    this.#uiGeneration += 1
+    this.#requestedInstallationId = undefined
+    const visible = this.#visibleInstallationId
+    this.#visibleInstallationId = undefined
+    if (visible !== undefined) this.#closeSubappBrowser?.(visible)
+    this.#rebindRuntimeHost?.(next)
+    await this.runtimes.stopAll()
+  }
+
   /** 供 platform-bootstrap 等类外装配代码使用的内部编排钩子。 */
   isClosing(): boolean { return this.#closing }
   isRestoring(): boolean { return this.#restoring }

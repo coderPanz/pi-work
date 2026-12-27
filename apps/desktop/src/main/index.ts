@@ -98,7 +98,7 @@ if (!gotLock) {
     - webPreferences 定该页面的权限
     - loadFile(...) → 让这个页面开始加载，此时才有渲染进程；ready-to-show 后 show() 才画到屏幕上
   */
-  const createWindow = async (prepare?: () => Promise<void>): Promise<BrowserWindow> => {
+  const createWindow = async (): Promise<BrowserWindow> => {
     const created = new BrowserWindow({
       width: 1100,
       height: 760,
@@ -127,6 +127,13 @@ if (!gotLock) {
 
     // loadFile/loadURL 期间页面就会调用 IPC，发送方校验必须已经认识这个窗口
     mainWindow = created
+    browserController?.dispose()
+    const controller = registerBrowser({
+      host: created,
+      isTrustedSender,
+      isSubappVisible: installationId => subappPlatform?.isUiVisible(installationId) === true,
+    })
+    browserController = controller
     hostOverlay?.dispose()
     const overlay = registerHostOverlay({
       host: created,
@@ -138,7 +145,17 @@ if (!gotLock) {
     created.once("closed", () => {
       overlay.dispose()
       if (hostOverlay === overlay) hostOverlay = undefined
+      if (browserController === controller) {
+        controller.dispose()
+        browserController = undefined
+      }
+      if (mainWindow === created) mainWindow = undefined
     })
+    if (subappPlatform !== undefined) {
+      await subappPlatform.rebindHostWindow(created).catch(error => {
+        console.error("[main] SubApp 平台重新绑定窗口失败", error)
+      })
+    }
     created.once("ready-to-show", () => created.show())
 
     created.webContents.on("did-finish-load", () => {
@@ -158,8 +175,6 @@ if (!gotLock) {
       console.error("[main] 渲染进程退出", details)
     })
 
-    // 页面加载前只注册轻量 IPC；SubApp 平台初始化移到首屏之后，避免拖慢打开窗口。
-    await prepare?.()
     if (devServerUrl !== undefined) await created.loadURL(devServerUrl)
     else await created.loadFile(path.join(mainDir, "../renderer/index.html"))
 
@@ -169,7 +184,16 @@ if (!gotLock) {
   /** 首屏完成后再初始化 SubApp 平台；失败只影响子应用，不阻断 Agent 主对话。 */
   const ensureSubappPlatform = async (): Promise<SubappPlatform> => {
     if (subappPlatform !== undefined) return subappPlatform
-    if (subappInit === undefined) subappInit = initializeSubappPlatform()
+    if (subappInit === undefined) {
+      subappInit = initializeSubappPlatform().then(platform => {
+        if (platform === undefined) subappInit = undefined
+        return platform
+      }, error => {
+        subappInit = undefined
+        subappInitError = error
+        return undefined
+      })
+    }
     const platform = await subappInit
     if (platform === undefined) {
       throw subappInitError instanceof Error ? subappInitError : new Error("SubApp 平台不可用。")
@@ -343,16 +367,13 @@ ${JSON.stringify(args, null, 2)?.slice(0, 1600) ?? "null"}`,
       })
       console.log("[main] 运行时就绪", { dataDir: runtime.info.dataDir })
 
-      await createWindow(async () => {
-        const activeWindow = mainWindow!
-        browserController = registerBrowser({ host: activeWindow, isTrustedSender, isSubappVisible: installationId => subappPlatform?.isUiVisible(installationId) === true })
-        // 先注册 SubApp IPC：handler 内部按需等待平台初始化，页面不会抢在注册前发请求。
-        unregisterSubappIpc = registerSubappInstallIpc({
-          getPlatform: ensureSubappPlatform,
-          isTrustedSender,
-          hostDocumentUrl: devServerUrl ?? rendererFileUrl(path.join(mainDir, "../renderer/index.html")),
-        })
+      // 先注册 SubApp IPC：handler 内部按需等待平台初始化，页面不会抢在注册前发请求。
+      unregisterSubappIpc = registerSubappInstallIpc({
+        getPlatform: ensureSubappPlatform,
+        isTrustedSender,
+        hostDocumentUrl: devServerUrl ?? rendererFileUrl(path.join(mainDir, "../renderer/index.html")),
       })
+      await createWindow()
       // 首屏加载完成后再预热 SubApp 平台；不占用首屏渲染关键路径。
       setTimeout(() => {
         if (stopping === undefined) void ensureSubappPlatform().catch(() => undefined)
@@ -380,9 +401,7 @@ ${JSON.stringify(args, null, 2)?.slice(0, 1600) ?? "null"}`,
       focusExisting()
       return
     }
-    void createWindow().then(created => {
-      mainWindow = created
-    })
+    void createWindow().catch(error => console.error("[main] 重建窗口失败", error))
   })
 
   // 退出前先把 Harness 关干净

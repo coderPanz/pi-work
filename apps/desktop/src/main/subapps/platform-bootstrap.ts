@@ -112,6 +112,7 @@ const previewProjectPatch = (operations: readonly ProjectPatchOperation[]): stri
 
 /** 组装 SubApp 平台的依赖图；生命周期仍留在 SubappPlatform 内。 */
 export const openSubappPlatform = async (input: OpenSubappPlatformInput): Promise<SubappPlatform> => {
+  const hostRef = { current: input.host }
   configureSubappSharedChat(path.join(path.dirname(input.buildWorker), "shared-chat"))
   configureSubappSharedCapabilities(path.join(path.dirname(input.buildWorker), "capabilities"))
   installSubappProtocol()
@@ -160,7 +161,7 @@ export const openSubappPlatform = async (input: OpenSubappPlatformInput): Promis
     onOccurrenceFinished: event => { void jobResources.releaseJob(event.jobId, event.occurrenceId).catch(error => console.error("[subapp] 释放资源账本失败", error)) },
   })
   const workspaceWriter = new SubappAiWorkspaceWriter({ workspaceRoot, workspaceId, dataRoot: input.dataRoot, buildWorker: input.buildWorker, confirm: async request => {
-    const stillValid = (): boolean => !request.signal.aborted && !input.host.isDestroyed() && !platformRef.current!.isClosing() && !platformRef.current!.isInstallationBusy(request.installation.installationId)
+    const stillValid = (): boolean => !request.signal.aborted && !hostRef.current.isDestroyed() && !platformRef.current!.isClosing() && !platformRef.current!.isInstallationBusy(request.installation.installationId)
     const authorized = async (): Promise<boolean> => {
       if (!stillValid()) return false
       const current = await installations.get(request.installation.installationId)
@@ -173,7 +174,7 @@ export const openSubappPlatform = async (input: OpenSubappPlatformInput): Promis
     }
     if (!await authorized()) return undefined
     const replacing = request.expected !== undefined
-    const result = await dialog.showMessageBox(input.host, {
+    const result = await dialog.showMessageBox(hostRef.current, {
       type: "warning", title: replacing ? "确认替换工作区文件" : "确认创建工作区文件", message: `${request.installation.packageId} 的 AI 请求${replacing ? "替换现有文件" : "创建新文件"}`,
       detail: replacing ? `路径：${request.relativePath}\n旧内容 SHA-256：${request.expectedHash}\n新内容 SHA-256：${request.contentHash}\n\n旧内容：\n${request.expected}\n\n新内容：\n${request.content}\n\n取消或中断时请检查文件；可能残留临时文件。` : `路径：${request.relativePath}\nSHA-256：${request.contentHash}\n\n文件内容：\n${request.content}\n\n只允许创建新文件，取消或中断时可能留下不完整文件。`,
       buttons: ["取消", replacing ? "替换文件" : "创建文件"], defaultId: 0, cancelId: 0, noLink: true, signal: request.signal,
@@ -181,7 +182,7 @@ export const openSubappPlatform = async (input: OpenSubappPlatformInput): Promis
     return result.response === 1 && await authorized() ? { revalidate: authorized, stillValid } : undefined
   } })
   const commandRunner = new SubappAiCommandRunner({ workspaceRoot, workspaceId, dataRoot: input.dataRoot, confirm: async request => {
-    const stillValid = (): boolean => !request.signal.aborted && !input.host.isDestroyed() && !platformRef.current!.isClosing() && !platformRef.current!.isInstallationBusy(request.installation.installationId)
+    const stillValid = (): boolean => !request.signal.aborted && !hostRef.current.isDestroyed() && !platformRef.current!.isClosing() && !platformRef.current!.isInstallationBusy(request.installation.installationId)
     const authorized = async (): Promise<boolean> => {
       if (!stillValid()) return false
       const current = await installations.get(request.installation.installationId)
@@ -193,7 +194,7 @@ export const openSubappPlatform = async (input: OpenSubappPlatformInput): Promis
       })
     }
     if (!await authorized()) return undefined
-    const result = await dialog.showMessageBox(input.host, {
+    const result = await dialog.showMessageBox(hostRef.current, {
       type: "warning", title: request.kind === "git-status" ? "确认读取 Git 状态" : "确认执行只读命令", message: `${request.installation.packageId} 的 AI 请求${request.kind === "git-status" ? "读取工作区 Git 状态" : "运行只读系统命令"}`,
       detail: request.kind === "git-status" ? "执行只读 Git 状态命令，结果会提供给该应用的 AI 会话。只检查已跟踪文件，命令不能联网。" : `程序：${request.program}\n参数（JSON）：${JSON.stringify(request.args)}\n\n输出会提供给该应用的 AI 会话。命令可读取获授权工作区范围和运行所需系统目录，不能联网或写入文件。`,
       buttons: ["取消", "允许本次读取"], defaultId: 0, cancelId: 0, noLink: true, signal: request.signal,
@@ -207,20 +208,20 @@ export const openSubappPlatform = async (input: OpenSubappPlatformInput): Promis
   const projectWorkspaces = new SubappProjectWorkspaces(input.dataRoot)
   const projectCheckpoints = new SubappProjectCheckpoints(input.dataRoot)
   const chooseProjectDirectory = async (): Promise<string | undefined> => {
-    const result = await dialog.showOpenDialog(input.host, {
+    const result = await dialog.showOpenDialog(hostRef.current, {
       title: "选择项目工作区目录",
       properties: ["openDirectory", "createDirectory"],
     })
     return result.canceled ? undefined : result.filePaths[0]
   }
   const confirmProjectBindPath = async (request: { installation: SubappInstallation; rootPath: string; detail: string; signal?: AbortSignal }): Promise<boolean> => {
-    if (input.host.isDestroyed() || platformRef.current?.isClosing() === true || platformRef.current?.isInstallationBusy(request.installation.installationId) === true) return false
+    if (hostRef.current.isDestroyed() || platformRef.current?.isClosing() === true || platformRef.current?.isInstallationBusy(request.installation.installationId) === true) return false
     const authorized = async (): Promise<boolean> => {
       const current = await installations.get(request.installation.installationId)
       return current?.state === "ready" && current.packageHash === request.installation.packageHash && current.grant.capabilities.includes("workspace.project")
     }
     if (!await authorized()) return false
-    const result = await dialog.showMessageBox(input.host, {
+    const result = await dialog.showMessageBox(hostRef.current, {
       type: "warning",
       title: "确认授权项目目录",
       message: `${request.installation.packageId} 请求访问本地项目目录`,
@@ -234,13 +235,13 @@ export const openSubappPlatform = async (input: OpenSubappPlatformInput): Promis
     return result.response === 1 && await authorized()
   }
   const confirmProjectOperation = async (request: { installation: SubappInstallation; binding: ProjectWorkspaceBinding; action: "revert" | "commit" | "branch" | "command" | "rollback"; detail: string; signal?: AbortSignal }): Promise<boolean> => {
-    if (input.host.isDestroyed() || platformRef.current?.isClosing() === true || platformRef.current?.isInstallationBusy(request.installation.installationId) === true) return false
+    if (hostRef.current.isDestroyed() || platformRef.current?.isClosing() === true || platformRef.current?.isInstallationBusy(request.installation.installationId) === true) return false
     const authorized = async (): Promise<boolean> => {
       const current = await installations.get(request.installation.installationId)
       return current?.state === "ready" && current.packageHash === request.installation.packageHash && current.grant.capabilities.includes("workspace.project")
     }
     if (!await authorized()) return false
-    const result = await dialog.showMessageBox(input.host, {
+    const result = await dialog.showMessageBox(hostRef.current, {
       type: "warning",
       title: request.action === "commit" ? "确认 Git 提交" : request.action === "branch" ? "确认 Git 分支操作" : request.action === "command" ? "确认运行项目命令" : request.action === "rollback" ? "确认回滚 AI 运行" : "确认回滚项目文件",
       message: `${request.installation.packageId} 的${request.action === "commit" ? " Git 提交" : request.action === "branch" ? " Git 分支" : request.action === "command" ? "项目命令" : request.action === "rollback" ? " AI 运行回滚" : "文件回滚"}操作`,
@@ -283,10 +284,10 @@ export const openSubappPlatform = async (input: OpenSubappPlatformInput): Promis
     const confirmInheritedHost = async (confirmation: InheritedHostConfirmation): Promise<boolean> => {
       confirmation.signal.throwIfAborted()
       const current = await installations.get(request.installation.installationId)
-      if (current?.state !== "ready" || current.packageHash !== request.installation.packageHash || input.host.isDestroyed()) return false
+      if (current?.state !== "ready" || current.packageHash !== request.installation.packageHash || hostRef.current.isDestroyed()) return false
       const key = confirmation.kind === "shell" ? "shell" : "write"
       if (inheritedApproved.has(key)) return true
-      const result = await dialog.showMessageBox(input.host, {
+      const result = await dialog.showMessageBox(hostRef.current, {
         type: "warning",
         title: confirmation.kind === "shell" ? "确认执行本机命令" : confirmation.kind === "edit" ? "确认编辑本机文件" : "确认写入本机文件",
         message: `${request.installation.packageId} 的本机操作`,
@@ -309,8 +310,8 @@ export const openSubappPlatform = async (input: OpenSubappPlatformInput): Promis
       signal.throwIfAborted()
       await assertProjectAuthorized()
       if (category !== undefined && approvedForRun.has(category)) return
-      if (input.host.isDestroyed()) throw new SubappPackageError("主机窗口不可用，无法确认项目操作。")
-      const result = await dialog.showMessageBox(input.host, {
+      if (hostRef.current.isDestroyed()) throw new SubappPackageError("主机窗口不可用，无法确认项目操作。")
+      const result = await dialog.showMessageBox(hostRef.current, {
         type: "warning",
         title,
         message: `${request.installation.packageId} 的项目工作区操作`,
@@ -435,7 +436,7 @@ export const openSubappPlatform = async (input: OpenSubappPlatformInput): Promis
   const hostOperations: SubappHostOperations | undefined = input.hostOperations?.({
     installations,
     guards: {
-      isHostUsable: () => !input.host.isDestroyed(),
+      isHostUsable: () => !hostRef.current.isDestroyed(),
       isPlatformClosing: () => platformRef.current?.isClosing() === true,
       isInstallationBusy: installationId => platformRef.current?.isInstallationBusy(installationId) === true,
       isUiVisible: installationId => platformRef.current?.isUiVisible(installationId) === true,
@@ -515,38 +516,39 @@ export const openSubappPlatform = async (input: OpenSubappPlatformInput): Promis
     platformRef.current!.hostWindow().webContents.send("pi:subapps:browser-open", { installationId: installation.installationId, url })
   }, input.knowledge, storageProvider, projectWorkspaces, chooseProjectDirectory, confirmProjectOperation, projectCheckpoints, confirmProjectBindPath, hostOperations, aiSession)
   const onUiClose = { current: undefined as ((installationId: string) => void) | undefined }
+  const runtimeFactory = new ElectronSubappRuntimeFactory({
+    host: hostRef.current,
+    preload: input.preload,
+    resolvePackage: async installation => await resolvePackage(input.dataRoot, installation, await loadPackageTrust()),
+    dispatcher: sdk,
+    appRpc: () => platformRef.current!.appRpc,
+    eventBus: () => eventBusRef.current!,
+    // 只为获授权的子页面放宽嵌入限制，其余 CSP 仍由 Chromium 执行。
+    onServiceCrash: (installationId, message, runtime) => {
+      if (!runtimes.isCurrent(installationId, runtime) || platformRef.current!.isClosing()) return
+      platformRef.current!.markCrashed(installationId)
+      void jobs.pauseInstallation(installationId)
+      const wasVisible = platformRef.current!.visibleInstallationId() === installationId
+      try {
+        platformRef.current!.closeUi(installationId)
+        if (wasVisible && !platformRef.current!.hostWindow().isDestroyed()) platformRef.current!.hostWindow().webContents.send("pi:subapps:ui-closed", installationId)
+      } catch (error) {
+        console.error("[subapp] Service 崩溃后关闭界面失败", error)
+      }
+      void platformRef.current!.runInstallationOperation(installationId, async () => {
+        if (!runtimes.isCurrent(installationId, runtime)) return
+        await platformRef.current!.eventBus.suspend(installationId)
+        await platformRef.current!.appRpc.suspend(installationId)
+        await runtimes.fail(installationId, message, runtime)
+      })
+        .catch(error => console.error("[subapp] Service 崩溃处理失败", error))
+    },
+    onUiClose: installationId => onUiClose.current?.(installationId),
+  })
   const runtimes: SubappRuntimeManager = new SubappRuntimeManager({
     installations,
     onStopped: installationId => extensions.uninstall(installationId),
-    factory: new ElectronSubappRuntimeFactory({
-      host: input.host,
-      preload: input.preload,
-      resolvePackage: async installation => await resolvePackage(input.dataRoot, installation, await loadPackageTrust()),
-      dispatcher: sdk,
-      appRpc: () => platformRef.current!.appRpc,
-      eventBus: () => eventBusRef.current!,
-      // 只为获授权的子页面放宽嵌入限制，其余 CSP 仍由 Chromium 执行。
-      onServiceCrash: (installationId, message, runtime) => {
-        if (!runtimes.isCurrent(installationId, runtime) || platformRef.current!.isClosing()) return
-        platformRef.current!.markCrashed(installationId)
-        void jobs.pauseInstallation(installationId)
-        const wasVisible = platformRef.current!.visibleInstallationId() === installationId
-        try {
-          platformRef.current!.closeUi(installationId)
-          if (wasVisible && !platformRef.current!.hostWindow().isDestroyed()) platformRef.current!.hostWindow().webContents.send("pi:subapps:ui-closed", installationId)
-        } catch (error) {
-          console.error("[subapp] Service 崩溃后关闭界面失败", error)
-        }
-        void platformRef.current!.runInstallationOperation(installationId, async () => {
-          if (!runtimes.isCurrent(installationId, runtime)) return
-          await platformRef.current!.eventBus.suspend(installationId)
-          await platformRef.current!.appRpc.suspend(installationId)
-          await runtimes.fail(installationId, message, runtime)
-        })
-          .catch(error => console.error("[subapp] Service 崩溃处理失败", error))
-      },
-      onUiClose: installationId => onUiClose.current?.(installationId),
-    }),
+    factory: runtimeFactory,
   })
   const eventBus = createSubappEventBus({
     installations,
@@ -560,7 +562,8 @@ export const openSubappPlatform = async (input: OpenSubappPlatformInput): Promis
   sdk.bindEvents(eventBus)
   const candidates = new SubappInstallCandidateStore()
   const self = new SubappPlatform({
-    host: input.host,
+    host: hostRef.current,
+    rebindRuntimeHost: next => { hostRef.current = next; runtimeFactory.rebindHost(next) },
     closeSubappBrowser: input.closeSubappBrowser,
     preload: input.preload,
     hostVersion: input.hostVersion ?? "0.0.0",
@@ -598,10 +601,10 @@ export const openSubappPlatform = async (input: OpenSubappPlatformInput): Promis
       cancelJob: async jobId => await self.appRpc.cancelJob(jobId, "agent"),
     },
     confirm: async (request: SubappAgentWriteRequest): Promise<boolean> => {
-      if (self.isClosing() || input.host.isDestroyed()) return false
+      if (self.isClosing() || hostRef.current.isDestroyed()) return false
       const { method } = request
       const preview = JSON.stringify(request.input, null, 2) ?? "null"
-      const result = await dialog.showMessageBox(input.host, {
+      const result = await dialog.showMessageBox(hostRef.current, {
         type: "warning",
         title: "确认 Agent 写入应用数据",
         message: `允许主对话 Agent 写入「${method.displayName}」的记录集合 ${method.writeCollection ?? "（未声明）"}？`,

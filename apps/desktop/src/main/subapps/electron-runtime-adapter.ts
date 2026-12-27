@@ -310,7 +310,7 @@ const installPackageProtocol = (targetProtocol: Pick<typeof protocol, "handle">,
  * UI view 可挂到宿主窗口；Service view 以 1px 隐藏视图运行，页面关闭后仍可继续承载后续工具 RPC。
  */
 export class ElectronSubappRuntimeFactory implements SubappRuntimeFactory {
-  readonly #host: BrowserWindow
+  #host: BrowserWindow
   readonly #preload: string
   readonly #appRpc?: () => SubappAppRpc
   readonly #eventBus?: () => SubappEventBusApi
@@ -328,6 +328,10 @@ export class ElectronSubappRuntimeFactory implements SubappRuntimeFactory {
     this.#eventBus = input.eventBus
     this.#onServiceCrash = input.onServiceCrash
     this.#onUiClose = input.onUiClose
+  }
+
+  rebindHost(next: BrowserWindow): void {
+    this.#host = next
   }
 
   async create(installation: SubappInstallation): Promise<SubappRuntimeHandle> {
