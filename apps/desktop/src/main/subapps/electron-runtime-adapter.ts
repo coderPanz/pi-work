@@ -21,7 +21,6 @@ import { diagnosticMismatch } from "./diagnostic-assertions.ts"
 import { resolveSharedCapabilities, sharedCapabilityPrefix } from "../../capabilities/registry.ts"
 
 import { registerSubappScheme, subappScheme as scheme } from "./scheme.ts"
-import { HOST_UI_MAIN_FRAME_ONLY_OPERATIONS } from "../extensions/registry.ts"
 export { registerSubappScheme }
 import { createSubappRuntimeDiagnostic, restrictLocalSession, type SubappRuntimeDiagnosticCase, type SubappRuntimeDiagnosticResult, type SubappRuntimeDiagnosticUiResult, type SubappRuntimeDiagnosticUiServiceFailure, type SubappRuntimeDiagnosticUiStep } from "./runtime-diagnostic.ts"
 export type { SubappRuntimeDiagnosticAiFixture, SubappRuntimeDiagnosticCase, SubappRuntimeDiagnosticCaseResult, SubappRuntimeDiagnosticNetworkFixture, SubappRuntimeDiagnosticResult, SubappRuntimeDiagnosticUiResult, SubappRuntimeDiagnosticUiServiceFailure, SubappRuntimeDiagnosticUiStep } from "./runtime-diagnostic.ts"
@@ -239,8 +238,6 @@ export const installSubappProtocol = (): void => {
   ipcMain.handle("pi-subapp:sdk", async (event, request: unknown) => {
     const dispatch = sdkSenders.get(event.sender.id)
     if (dispatch === undefined || !isSdkRequest(request)) throw new SubappPackageError("不受信任或无效的 Subapp SDK 请求。")
-    if (HOST_UI_MAIN_FRAME_ONLY_OPERATIONS.has(request.operation) && event.senderFrame !== event.sender.mainFrame)
-      throw new SubappPackageError("仅本地 Subapp 主页面可以保存周报草稿。")
     if (request.operation.startsWith("events.") &&
         (event.senderFrame === null || event.senderFrame !== event.sender.mainFrame ||
           !/^pi-subapp:\/\/[a-zA-Z0-9_-]+\/(ui|service)\/index\.html$/.test(event.senderFrame.url.split(/[?#]/, 1)[0] ?? "")))

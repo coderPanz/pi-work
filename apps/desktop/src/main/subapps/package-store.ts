@@ -14,7 +14,6 @@ import { migrationCapabilities, validateMigrationPlan } from "./migration-plan.t
 
 import { resolveSharedCapabilities } from "../../capabilities/registry.ts"
 import { HOST_INHERITED_CAPABILITIES } from "./host-permissions.ts"
-import { validateHostManifestCapabilities } from "../extensions/registry.ts"
 
 const idPattern = /^[a-z][a-z0-9-]{0,63}$/
 const versionPattern = /^[0-9]+\.[0-9]+\.[0-9]+(?:-[a-z0-9.-]+)?$/
@@ -214,8 +213,6 @@ const validateManifest = (manifest: SubappPackageManifest): void => {
   }
   try { resolveSharedCapabilities(manifest) }
   catch (error) { throw new SubappPackageError(error instanceof Error ? error.message : "共享能力声明无效。") }
-  const hostCapabilityError = validateHostManifestCapabilities(manifest)
-  if (hostCapabilityError !== undefined) throw new SubappPackageError(hostCapabilityError)
   const embedOrigins = manifest.embedOrigins ?? []
   const redirectOrigins = manifest.embedRedirectOrigins ?? []
   const externalUi = manifest.externalUi

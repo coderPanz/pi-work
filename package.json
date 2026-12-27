@@ -60,7 +60,6 @@
     "m8:subapps:package-trust": "tsx apps/desktop/checks/subapp-m8-package-trust.ts",
     "m8:subapps:publisher-registry": "tsx apps/desktop/checks/subapp-m8-publisher-registry.ts",
     "m10:subapps:authoring-tool": "tsx apps/desktop/checks/subapp-m10-authoring-tool.ts",
-    "check:yach-connector": "tsx --tsconfig apps/desktop/tsconfig.json apps/desktop/checks/yach-connector.ts",
     "pii": "node packages/project-intelligence/src/cli.ts",
     "pii:mcp": "node packages/project-intelligence/src/mcp.ts"
   },

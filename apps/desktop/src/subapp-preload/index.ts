@@ -4,13 +4,11 @@ import type { SubappAiToolActivity, SubappAppCall, SubappAppCallResult, SubappAp
 import type { SubappConditionalBatchResult, SubappDataCall, SubappDataClient, SubappDataOperationName, SubappDataResult, SubappJobStatus, SubappKnowledgeClient, SubappRecordCondition, SubappRecordEventTransactionResult, SubappRecordMutation, SubappRecordPage, SubappRecordQuery, SubappRecordTransactionAction, SubappRecordTransactionResult, SubappSdkOperation, SubappStorageEventTransactionResult, SubappStorageTransactionAction, SubappStorageTransactionCondition, SubappStorageTransactionResult, SubappTransactionalEvent, ViewSnapshot } from "@pi/shared-types"
 
 import { runCallbackTransaction, runCallbackTransactionAndEmit } from "./callback-transaction.ts"
-import { createPreloadExtensions } from "./extensions/index.ts"
 import { createPreloadUuid } from "../preload/uuid.ts"
 
 /** 仅此处可见 ipcRenderer；Subapp bundle 只能调用固定、版本化 SDK。 */
 const invoke = async <T>(operation: SubappSdkOperation, payload: Record<string, unknown>): Promise<T> =>
   await ipcRenderer.invoke("pi-subapp:sdk", { operation, payload }) as T
-const preloadExtensions = createPreloadExtensions(invoke)
 
 type ToolHandler = (args: unknown, context: SubappToolContext) => Promise<{ output: string; structuredOutput: unknown }> | { output: string; structuredOutput: unknown }
 type JobHandler = (input: Record<string, unknown>, job: { id: string; occurrenceId: string; reportProgress: (progress: { current: number; total?: number; message?: string }) => Promise<void>; isCancelled: () => boolean; onCancel: (listener: () => void) => () => void }) => Promise<void> | void
@@ -142,7 +140,6 @@ let nextServiceCall = 0
 let nextAppCall = 0
 features.add("app.rpc")
 features.add("app.data")
-for (const feature of preloadExtensions.features) features.add(feature)
 const invokeAppRpc = async <T>(command: Record<string, unknown>): Promise<T> =>
   await ipcRenderer.invoke("pi-subapp:app-rpc", command) as T
 const invokeData = async <Value>(operation: SubappDataOperationName, request: SubappDataCall): Promise<SubappDataResult<Value>> =>
@@ -288,7 +285,6 @@ const api = Object.freeze({
   }),
   network: Object.freeze({ fetch: async (url: string, method = "GET"): Promise<unknown> => await invoke("network.fetch", { url, method }) }),
   browser: Object.freeze({ open: async (url: string): Promise<void> => await invoke("browser.open", { url }) }),
-  ...preloadExtensions.api,
   connectors: Object.freeze({
     list: async (): Promise<readonly { id: string; name: string; description: string; tools: readonly { name: string; description: string; effect: "read" | "write" }[] }[]> => await invoke("connectors.list", {}),
     invoke: async (connectorId: string, toolName: string, input: unknown, options?: { signal?: AbortSignal }): Promise<{ exitCode: number; stdout: string; stderr: string; json?: unknown }> => {

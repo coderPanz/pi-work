@@ -1,5 +1,4 @@
 import type { SubappCapabilityName, SubappGrant, SubappInstallation } from "@pi/shared-types"
-import { HOST_EXTENSION_CAPABILITIES } from "../extensions/registry.ts"
 
 /** 宿主所有可授予 SubApp 的能力；所有 SubApp 默认继承主应用权限。 */
 export const HOST_INHERITED_CAPABILITIES: readonly SubappCapabilityName[] = [
@@ -20,7 +19,6 @@ export const HOST_INHERITED_CAPABILITIES: readonly SubappCapabilityName[] = [
   "knowledge.organize",
   "system.notify",
   "jobs.manage",
-  ...HOST_EXTENSION_CAPABILITIES,
 ]
 
 /** 统一补全安装授权：SubApp 默认继承主应用全部权限，无需逐个应用单独授权。 */

@@ -182,12 +182,11 @@ if (!gotLock) {
     const startedAt = Date.now()
     try {
       // 重模块按需加载：不打开子应用时，SubApp 运行时不会进入主进程首屏加载图。
-      const [{ SubappPlatform }, { SubappPublisherRegistry }, { SubappLocalSigning }, { createSubappAuthoringExtension }, { createYachHostOperations }] = await Promise.all([
+      const [{ SubappPlatform }, { SubappPublisherRegistry }, { SubappLocalSigning }, { createSubappAuthoringExtension }] = await Promise.all([
         import("./subapps/platform.ts"),
         import("./subapps/publisher-registry.ts"),
         import("./subapps/local-signing.ts"),
         import("./subapps/authoring-tool.ts"),
-        import("./extensions/yach/index.ts"),
       ])
       // 生产环境默认拒绝 unsigned package；受信任 key 仅从 Host data dir 读取。
       const publishers = new SubappPublisherRegistry(activeRuntime.info.dataDir)
@@ -196,14 +195,7 @@ if (!gotLock) {
       const platform = await SubappPlatform.open({
         dataRoot: activeRuntime.info.dataDir,
         host: activeWindow,
-        hostOperations: ({ installations, guards }) => ({
-          ...createYachHostOperations({
-            installations,
-            guards,
-            saveWeeklyDraft: (draft, signal) => activeRuntime.saveSubappWeeklyDraft(draft, signal),
-          }),
-          ...(connectors === undefined ? {} : createConnectorHostOperations(connectors)),
-        }),
+        ...(connectors === undefined ? {} : { hostOperations: () => createConnectorHostOperations(connectors!) }),
         ...(activeRuntime.subappKnowledge === undefined ? {} : { knowledge: activeRuntime.subappKnowledge }),
         closeSubappBrowser: installationId => browserController?.closeForInstallation(installationId),
         preload: path.join(mainDir, "../preload/subapp.cjs"),

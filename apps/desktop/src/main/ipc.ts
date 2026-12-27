@@ -13,8 +13,6 @@ import { handleConnectorChannel } from "./connectors/ipc.ts"
 
 // 渲染进程调用命令白名单
 const CHANNEL_LIST = [
-  "yach.status",
-  "yach.configure",
   "connectors.list",
   "connectors.prepare",
   "connectors.confirm",
@@ -67,8 +65,6 @@ const HOST_OVERLAY_CHANNELS: ReadonlySet<string> = new Set([
   "model.get",
   "model.save",
   "model.clearKey",
-  "yach.status",
-  "yach.configure",
 ])
 
 function asObject(request: unknown): Record<string, unknown> {
@@ -76,22 +72,6 @@ function asObject(request: unknown): Record<string, unknown> {
   return request as Record<string, unknown>
 }
 
-async function handleYachChannel(runtime: DesktopRuntime, channel: "yach.status" | "yach.configure", request: unknown): Promise<IpcResult<IpcChannel>> {
-  try {
-    if (channel === "yach.status") {
-      asObject(request)
-      return { ok: true, value: await runtime.yachStatus() } as IpcResult<IpcChannel>
-    }
-    const input = asObject(request)
-    if (typeof input["enabled"] !== "boolean" || (input["mode"] !== "user" && input["mode"] !== "app") || (input["executablePath"] !== undefined && typeof input["executablePath"] !== "string")) {
-      throw new IpcError("INVALID_ARGUMENT", "知音楼连接设置无效。")
-    }
-    await runtime.configureYach(input["enabled"], input["mode"], input["executablePath"])
-    return { ok: true, value: {} } as IpcResult<IpcChannel>
-  } catch (error) {
-    return { ok: false, error: toIpcErrorPayload(error) }
-  }
-}
 
 export type RegisterIpcOptions = {
   readonly runtime: DesktopRuntime
@@ -160,7 +140,6 @@ export function registerIpc(options: RegisterIpcOptions): () => void {
           return { ok: false, error: toIpcErrorPayload(error) }
         }
       }
-      if (channel === "yach.status" || channel === "yach.configure") return await handleYachChannel(runtime, channel, request)
       if (channel.startsWith("connectors.")) {
         try {
           if (options.connectors === undefined) throw new IpcError("INVALID_ARGUMENT", "连接器服务未启用。")
