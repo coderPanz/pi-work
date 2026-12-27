@@ -39,7 +39,6 @@ import { ChatDrafts } from "./lib/chatDrafts.ts"
 import { conversationView } from "./lib/conversationView.ts"
 import { Button } from "./components/ui/Button.tsx"
 import { Dialog } from "./components/ui/Dialog.tsx"
-import { YachSettings } from "./extensions/yach/YachSettings.tsx"
 
 // 子应用相关界面按需加载：首屏只渲染对话工作区，不让工坊/安装/浏览器进入首屏 chunk。
 const SubappWorkshop = lazy(() => import("./components/SubappWorkshop.tsx").then(module => ({ default: module.SubappWorkshop })))
@@ -537,7 +536,6 @@ export function App() {
                 onCancelJob={subapps.cancelJob}
                 onClearCompletedJobs={subapps.clearCompletedJobs}
                 onRotateSigning={subapps.rotateSigning}
-                extensionSettings={<section className="rounded-2xl border border-divider bg-surface p-5"><YachSettings disabled={false} /></section>}
               />
             </Suspense>
           ) : (view.empty ? [

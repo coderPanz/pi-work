@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react"
+import { useState } from "react"
 import type { SubappCapabilityName, SubappDiagnosticEvent, SubappInstallation, SubappInstallationState, SubappJobSummary } from "@pi/shared-types"
 
 import { Icon } from "./Icon.tsx"
@@ -268,7 +268,6 @@ export function SubappWorkshop(props: {
   readonly onCancelJob: (jobId: string) => void
   readonly onClearCompletedJobs: (installationId: string) => void
   readonly onRotateSigning: () => void
-  readonly extensionSettings?: ReactNode
 }) {
   const [advancedOpen, setAdvancedOpen] = useState(false)
   const installations = props.installations ?? []
@@ -407,7 +406,6 @@ export function SubappWorkshop(props: {
                   {props.signingNotice === undefined ? null : <p role="status" className="mt-3 text-[11px] leading-5 text-secondary">{props.signingNotice}</p>}
                 </section>
               )}
-              {props.extensionSettings}
             </aside> : null}
           </div>
         </div>
