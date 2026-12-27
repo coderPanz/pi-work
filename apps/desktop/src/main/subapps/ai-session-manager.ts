@@ -5,7 +5,7 @@ import path from "node:path"
 import { BACKGROUND_CONTEXT, withAbortSignal } from "@earendil-works/chord/context"
 import { createModels, type Models } from "@earendil-works/pi-ai"
 import { defineExtension, defineTool, type ConversationId, type ModelRef, type Registry, type ToolRegistration } from "@earendil-works/pi-durable"
-import { RESOURCE_LIMITS } from "@pi/shared-types"
+import { RESOURCE_LIMITS, userFacingErrorMessage } from "@pi/shared-types"
 import type { ModelThinkingLevel, SubappAiProfile, SubappAiSessionHistory, SubappAiSessionInfo, SubappAiSessionMessage, SubappCapabilityName, SubappExtensionToolManifest, ViewSnapshot } from "@pi/shared-types"
 import { createPiRegistry, createStorage, HarnessHost, materializeView } from "@pi/core"
 import { Type } from "typebox"
@@ -200,25 +200,38 @@ export class SubappAiSessionManager {
   }
 
   async #readConfig(file: string): Promise<SessionConfig | undefined> {
+    let rawText: string
     try {
-      const raw: unknown = JSON.parse(await readFile(file, "utf8"))
-      if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return undefined
-      const value = raw as Record<string, unknown>
-      const profile = isAiProfile(value["profile"]) ? value["profile"] : "analysis"
-      const instructions = validateInstructions(value["instructions"])
-      const context = validateSessionContext(value["context"])
-      const modelId = validateModelId(value["modelId"])
-      const thinkingLevel = validateThinkingLevel(value["thinkingLevel"])
-      return {
-        profile,
-        ...(instructions === undefined ? {} : { instructions }),
-        ...(context === undefined ? {} : { context }),
-        ...(modelId === undefined ? {} : { modelId }),
-        ...(thinkingLevel === undefined ? {} : { thinkingLevel }),
-      }
+      rawText = await readFile(file, "utf8")
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined
-      return undefined
+      if (isMissing(error)) return undefined
+      throw error
+    }
+    let raw: unknown
+    try {
+      raw = JSON.parse(rawText)
+    } catch (error) {
+      throw new Error(`SubApp AI 会话配置文件损坏：${file}`, { cause: error })
+    }
+    if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
+      throw new Error(`SubApp AI 会话配置格式无效：${file}`)
+    }
+    const value = raw as Record<string, unknown>
+    const profileRaw = value["profile"]
+    if (profileRaw !== undefined && !isAiProfile(profileRaw)) {
+      throw new Error(`SubApp AI 会话配置 profile 无效：${file}`)
+    }
+    const profile = profileRaw ?? "analysis"
+    const instructions = validateInstructions(value["instructions"])
+    const context = validateSessionContext(value["context"])
+    const modelId = validateModelId(value["modelId"])
+    const thinkingLevel = validateThinkingLevel(value["thinkingLevel"])
+    return {
+      profile,
+      ...(instructions === undefined ? {} : { instructions }),
+      ...(context === undefined ? {} : { context }),
+      ...(modelId === undefined ? {} : { modelId }),
+      ...(thinkingLevel === undefined ? {} : { thinkingLevel }),
     }
   }
 
@@ -397,7 +410,12 @@ export class SubappAiSessionManager {
         if (input.signal.aborted) await opened.host.root.abort(BACKGROUND_CONTEXT)
         const settled = await submission.wait(BACKGROUND_CONTEXT)
         input.signal.throwIfAborted()
-        if (settled.status === "unanswered") throw new Error("Subapp AI 模型未产生回答；请检查独立模型配置与凭据。")
+        if (settled.status === "unanswered") {
+          const detail = typeof settled.detail === "string" ? settled.detail.trim() : ""
+          if (settled.reason === "no_model") throw new Error("当前没有可用的 AI 模型；请在宿主模型设置中检查模型配置与凭据后重试。")
+          if (settled.reason === "model_error") throw new Error(userFacingErrorMessage(detail, "模型调用失败，请稍后重试或切换模型。"))
+          throw new Error(`Subapp AI 模型未产生回答（${settled.reason}）${detail === "" ? "。" : `：${userFacingErrorMessage(detail)}`}`)
+        }
         const context = await opened.host.root.context(BACKGROUND_CONTEXT)
         input.signal.throwIfAborted()
         const runMessages = context.entries.flatMap((entry, index) => entry.id > afterEntry ? (context.contributions[index] ?? []) : [])
