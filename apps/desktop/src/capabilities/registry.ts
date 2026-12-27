@@ -23,7 +23,7 @@ export const richTextCapability = {
   name: "Tiptap 富文本编辑器",
   category: "editor",
   description: "面向本地 SubApp 和主窗口的 DOM 编辑器，提供标题、列表、任务列表、表格、代码块、链接、图片、撤销重做和 Markdown 往返。",
-  keywords: ["tiptap", "富文本", "编辑", "周报", "文档", "markdown", "表格", "任务列表", "图片", "rich text", "wysiwyg", "prosemirror"],
+  keywords: ["tiptap", "富文本", "编辑", "文档", "markdown", "表格", "任务列表", "图片", "rich text", "wysiwyg", "prosemirror"],
   version: "1.1.0",
   environment: "local-web-ui",
   specifier: "@workpi/capability-editor/v1",

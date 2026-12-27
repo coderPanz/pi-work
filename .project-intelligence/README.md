@@ -63,10 +63,9 @@ pnpm pii adr list
 Dashboard 为独立 SubApp，当前仅支持工作区本地安装：
 
 ```bash
-pii dashboard install --workspace <工作区目录> [--force]
 ```
 
-安装后在工作区通过应用工坊或 Agent 的 `prepare_subapp_install` 构建安装 `subapps/project-intelligence-dashboard`，并授予 `workspace.project` capability。Dashboard 绑定项目目录后读取 `.project-intelligence/`，支持项目概览、项目认知、知识中心、工程规范、架构决策、认知进化与 Agent 接入页面。
+工作区 SubApp 源码位于 `subapps/project-intelligence-dashboard`，通过应用工坊或 Agent 的 `prepare_subapp_install` 构建安装，并授予 `workspace.project` capability。Dashboard 绑定项目目录后读取 `.project-intelligence/`，支持项目概览、项目认知、知识中心、工程规范、架构决策、认知进化与 Agent 接入页面。
 
 ## 知识状态
 

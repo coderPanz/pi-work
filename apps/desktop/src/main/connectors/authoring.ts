@@ -18,8 +18,8 @@ export function createConnectorAuthoringExtension(service: ConnectorService): Ex
         "3. 参数模板使用 {{字段名}} 占位符，不经 shell；不要在模板里写 bash -c 或拼接任意命令。",
         "4. 调用 prepare_connector 创建草稿；草稿只保存不启用，用户需要在连接器页面确认后才会生效。",
         "5. 向用户说明连接器工具、读写权限、参数限制和使用范围，不要声称已经授权给某个 SubApp。",
-        "示例需求：我在本地安装了 yach-cli，我的研发周报 SubApp 需要调用 yach-cli 的能力，通过知音楼保存周报，帮我创建这个连接器。",
-        "对于 yach-cli，应只开放明确工具（例如搜索文档、读取文档、查询日程、读取周报草稿、保存周报草稿），不要提供通用任意命令执行工具。",
+        "示例需求：我在本地安装了一个命令行工具，我的 SubApp 需要调用它的能力，帮我创建这个连接器。",
+        "只开放业务需要的明确工具，不要提供通用任意命令执行工具；写操作必须声明 write 并保留用户确认。",
       ].join("\n"),
     }],
     tools: [defineTool({

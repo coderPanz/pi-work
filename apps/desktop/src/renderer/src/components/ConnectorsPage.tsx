@@ -66,7 +66,7 @@ function AgentChat(props: { readonly onConnectorsChanged: () => void }) {
     <div className="flex gap-2">
       <textarea
         className="min-h-[64px] flex-1 resize-none rounded-xl border border-divider bg-surface px-3 py-2 text-[13px] outline-none focus:border-control-border"
-        placeholder="例如：我在本地安装了 yach-cli，我的研发周报 SubApp 需要调用 yach-cli 的能力，通过知音楼保存周报，帮我创建这个连接器。"
+        placeholder="例如：我在本地安装了一个命令行工具，我的 SubApp 需要调用它的能力，帮我创建这个连接器。"
         value={input}
         onChange={event => setInput(event.target.value)}
         onKeyDown={event => { if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); void send() } }}
@@ -182,7 +182,7 @@ export function ConnectorsPage() {
           <p className="mx-auto mt-3 max-w-[560px] text-[13px] leading-6 text-secondary">连接器用于把本地 CLI、外部服务和业务系统接入 Workpi，为 Agent 与 SubApp 提供可复用、可授权、可审计的工具能力。</p>
           <p className="mx-auto mt-2 max-w-[560px] text-[12px] leading-6 text-tertiary">你不需要了解命令和参数，只需描述希望完成的事情，Agent 会检查本机环境并生成可确认的连接器草稿。</p>
           <Button className="mt-6" variant="primary" onClick={() => setAddOpen(true)}>添加连接器</Button>
-          <p className="mx-auto mt-6 max-w-[620px] rounded-xl bg-subtle/60 px-4 py-3 text-left text-[12px] leading-6 text-secondary">例如：我在本地安装了 yach-cli，我的研发周报 SubApp 需要调用 yach-cli 的能力，通过知音楼保存周报，帮我创建这个连接器。</p>
+          <p className="mx-auto mt-6 max-w-[620px] rounded-xl bg-subtle/60 px-4 py-3 text-left text-[12px] leading-6 text-secondary">例如：我在本地安装了一个命令行工具，我的 SubApp 需要调用它的能力，帮我创建这个连接器。</p>
         </section> : <div className="space-y-4">
           {connectors.map(connector => <ConnectorCard key={connector.id} connector={connector} installations={installations} grants={grants} onChanged={refresh} />)}
         </div>}

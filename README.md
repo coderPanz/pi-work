@@ -204,13 +204,12 @@ pnpm pii propose --file <proposal.json> # 创建知识变更提案（不直接�
 pnpm pii diff <proposal-id>             # 查看提案 Diff
 pnpm pii apply <proposal-id> --yes      # 应用提案（带冲突保护）
 pnpm pii rollback <proposal-id>         # 回滚已应用提案
-pnpm pii dashboard install --workspace <工作区目录>  # 安装本地 Dashboard SubApp 源码
 pnpm pii:mcp                            # 启动 MCP stdio Server
 ```
 
 - **Pi 扩展**：`@pi/ext-intelligence` 提供 `pi_context`、`pi_search`、`pi_module`、`pi_adr`、`pi_experience`、`pi_validate`、`pi_propose`、`pi_proposal` 工具与精简 PromptSection。
 - **MCP**：`pnpm pii:mcp` 提供 `get_project_overview`、`get_project_architecture`、`get_module_context`、`search_project_knowledge`、`search_experiences`、`get_related_adrs`、`assemble_task_context`、`propose_knowledge_update`、`validate_project_knowledge`。
-- **Dashboard**：独立 SubApp（`subapps/project-intelligence-dashboard`），经应用工坊或 Agent 的 `prepare_subapp_install` 安装并授予 `workspace.project`，绑定项目目录后查看项目概览、项目认知、知识中心、工程规范、架构决策、认知进化与 Agent 接入。
+- **Dashboard**：工作区 SubApp（`subapps/project-intelligence-dashboard`），经应用工坊或 Agent 的 `prepare_subapp_install` 安装并授予 `workspace.project`，绑定项目目录后查看项目概览、项目认知、知识中心、工程规范、架构决策、认知进化与 Agent 接入。
 - **知识状态**：`verified` 才能当作项目事实；`proposed` 是待确认推断；`deprecated` / `superseded` 不应作为当前实现依据。知识更新必须先生成提案、查看 Diff，再显式应用。
 
 ## 数据布局

@@ -2,7 +2,6 @@
 import path from "node:path"
 import process from "node:process"
 import { assembleTaskContext, searchKnowledge } from "./context.ts"
-import { installDashboard } from "./dashboard.ts"
 import { analyzeImpact } from "./impact.ts"
 import { applyProposal, createProposal, getProposal, proposalDiff, rejectProposal, rollbackProposal } from "./proposals.ts"
 import { initProject } from "./init.ts"
@@ -35,8 +34,6 @@ const HELP = `pii — Project Intelligence CLI
   pii apply <proposal-id> --yes            应用提案（需显式 --yes）
   pii reject <proposal-id>                 拒绝提案
   pii rollback <proposal-id>               回滚已应用提案
-  pii dashboard install --workspace <dir> [--force]
-                                           将 Dashboard SubApp 源码安装到工作区 subapps/
 
 通用选项：
   --root <dir>     指定项目根目录（默认当前目录）
@@ -402,17 +399,6 @@ async function main(): Promise<number> {
     return 0
   }
 
-
-  if (name === "dashboard") {
-    const sub = command[1] ?? "install"
-    if (sub !== "install") throw new Error(`未知 dashboard 子命令：${sub}`)
-    const workspace = requireArg(flagString(flags, "--workspace"), "pii dashboard install --workspace <dir>")
-    const result = await installDashboard(workspace, { force: flags.get("--force") === true })
-    if (asJson) { json(result); return 0 }
-    out(`Dashboard 源码已安装到：${result.target}`)
-    for (const step of result.nextSteps) out(`- ${step}`)
-    return 0
-  }
 
   throw new Error(`未知命令：${name}。执行 pii --help 查看用法。`)
 }

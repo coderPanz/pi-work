@@ -565,19 +565,21 @@ export class SubappPlatform {
 
   async enableInstallation(installationId: string, confirmedUpgrade?: StoredInstallation): Promise<void> {
     await this.#withInstallationOperation(installationId, async () => {
-      const installation = await this.installations.get(installationId)
+      let installation = await this.installations.get(installationId)
       if (installation === undefined) throw new SubappPackageError("installation 不存在。")
       if (installation.state !== "disabled" && installation.state !== "failed") throw new SubappPackageError("仅已停用或启动失败的应用可以重新启用。")
       if (installation.recovery !== undefined && installation.upgrade === undefined) throw new SubappPackageError(installation.recovery.message)
       if (installation.upgrade !== undefined) {
-        if (installation.upgrade.phase !== "recovery" || installation.recovery?.retryAllowed !== true) throw new SubappPackageError(installation.recovery?.message ?? "升级尚未完成，无法启动应用。")
+        const upgrade = installation.upgrade
+        if (upgrade.phase !== "recovery" || installation.recovery?.retryAllowed !== true) throw new SubappPackageError(installation.recovery?.message ?? "升级尚未完成，无法启动应用。")
         // A millisecond timestamp can be reused by two writes; bind confirmation to the entire reviewed state.
         if (confirmedUpgrade === undefined || JSON.stringify(confirmedUpgrade) !== JSON.stringify(installation))
           throw new SubappPackageError("重试升级前需要用户确认当前版本。")
         const manifest = (await this.#resolvePackage(installation)).manifest
+        installation = await this.#normalizeLegacyGrant(installation, manifest)
         this.#assertGrant(installation, manifest)
-        const targetSchema = installation.upgrade.targetSchemaVersion ?? installation.upgrade.schemaVersion
-        const expectedMarker = installation.upgrade.targetSchemaVersion ?? installation.upgrade.storageMarkerVersion
+        const targetSchema = upgrade.targetSchemaVersion ?? upgrade.schemaVersion
+        const expectedMarker = upgrade.targetSchemaVersion ?? upgrade.storageMarkerVersion
         if (await this.migrations.version(installationId) !== expectedMarker
           || (manifest.storageSchemaVersion ?? targetSchema) !== targetSchema)
           throw new SubappPackageError("应用数据 schema 已改变，无法安全继续升级。")
@@ -726,10 +728,11 @@ export class SubappPlatform {
   }
 
   async #startInstallation(installationId: string, options: { resumeJobs?: boolean; deferJobs?: boolean } = {}): Promise<void> {
-    const installation = await this.installations.get(installationId)
+    let installation = await this.installations.get(installationId)
     if (installation === undefined) throw new SubappPackageError("installation 不存在。")
     try {
       const manifest = (await this.#resolvePackage(installation)).manifest
+      installation = await this.#normalizeLegacyGrant(installation, manifest)
       this.#assertGrant(installation, manifest)
       if (installation.upgrade === undefined) await this.#storageUpgrade.complete(installationId, manifest.storageSchemaVersion ?? 0)
       await this.#sdk.configureRecordModels(installationId, manifest.recordModels ?? [])
@@ -753,6 +756,17 @@ export class SubappPlatform {
       await this.runtimes.fail(installationId, error instanceof Error ? error.message : String(error))
       throw error
     }
+  }
+
+  /** 清理旧版本继承但当前 package 与宿主都已不再声明/提供的授权，避免历史安装实例升级后无法启动。 */
+  async #normalizeLegacyGrant(installation: SubappInstallation, manifest: SubappPackageManifest): Promise<SubappInstallation> {
+    const requested = new Set(manifest.capabilities.map(capability => capability.name))
+    const inherited = new Set(HOST_INHERITED_CAPABILITIES)
+    const allowed = (name: string): boolean => requested.has(name as SubappCapabilityName) || inherited.has(name as SubappCapabilityName)
+    const capabilities = installation.grant.capabilities.filter(capability => allowed(capability))
+    const scopedCapabilities = installation.grant.scopedCapabilities.filter(capability => allowed(capability.name) && capabilities.includes(capability.name))
+    if (capabilities.length === installation.grant.capabilities.length && scopedCapabilities.length === installation.grant.scopedCapabilities.length) return installation
+    return await this.installations.updateGrant(installation.installationId, { ...installation.grant, capabilities, scopedCapabilities })
   }
 
   #assertGrant(installation: SubappInstallation, manifest: SubappPackageManifest): void {
