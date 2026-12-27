@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react"
 import { createRoot, type Root } from "react-dom/client"
-import { EntryKind, type ModelSettingsView, type ModelThinkingLevel, type SubappAiSessionEvent, type SubappAiSessionSendResult, type ViewSnapshot } from "@pi/shared-types"
+import { EntryKind, userFacingErrorMessage, type ModelSettingsView, type ModelThinkingLevel, type SubappAiSessionEvent, type SubappAiSessionSendResult, type ViewSnapshot } from "@pi/shared-types"
 
 import { Composer } from "../components/Composer.tsx"
 import { MessageList } from "../components/MessageList.tsx"
@@ -73,11 +73,8 @@ const NOOP = () => {}
 
 const isSessionState = (state: SharedChatBinding): state is SharedChatSessionState => "sessionId" in state
 
-const errorMessage = (error: unknown): string => {
-  const raw = error instanceof Error ? error.message : String(error ?? "")
-  const cleaned = raw.replace(/^[a-z_]+:\s*/i, "").replace(/\s+/g, " ").trim()
-  return cleaned === "" ? "AI 请求失败，请检查模型配置、应用授权与网络后重试。" : cleaned.slice(0, 200)
-}
+const errorMessage = (error: unknown): string =>
+  userFacingErrorMessage(error, "AI 请求失败，请检查模型配置、应用授权与网络后重试。")
 
 const buildSnapshot = (messages: readonly SharedChatMessage[], progress: ViewSnapshot | undefined, conversationId: number): ViewSnapshot => ({
   conversation: { id: conversationId },

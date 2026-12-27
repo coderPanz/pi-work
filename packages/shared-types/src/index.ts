@@ -68,7 +68,7 @@ export { failedInput, failedInputText, mergeSubmissionView, submissionFailure } 
 export { hostUnavailable, mergeHostStatus } from "./host-status.ts"
 
 export type { IpcErrorCode, IpcErrorPayload } from "./errors.ts"
-export { IpcError, toIpcErrorPayload } from "./errors.ts"
+export { IpcError, toIpcErrorPayload, userFacingErrorMessage } from "./errors.ts"
 
 export type {
   IpcChannel,
