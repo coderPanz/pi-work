@@ -7,13 +7,12 @@ import type { ConversationId, EntryId, OpenedView } from "./frame.ts"
 import type { ChatImage } from "./images.ts"
 import type { JsonObject } from "./json.ts"
 import type { InputSubmissionView } from "./submission.ts"
-import type { YachIpcMap } from "./extensions/yach.ts"
 import type { ConnectorIpcMap } from "./connectors.ts"
 
 /** 忙时策略：`followUp` 等当前轮结束、`steer` 插到工具轮边界、`reject` 直接拒。 */
 export type WhenBusy = "steer" | "followUp" | "reject"
 
-export type IpcMap = YachIpcMap & ConnectorIpcMap & {
+export type IpcMap = ConnectorIpcMap & {
   /** 应用与环境信息；也是「主进程已就绪」的探针。 */
   "app.info": {
     readonly request: Record<string, never>

@@ -1,7 +1,6 @@
 /** Subapp 平台的稳定公开契约；不得包含 Electron、Node 或宿主内部对象。 */
 
 import type { ChatImage } from "./images.ts"
-import type { YachWeeklyDraftSaveCapability } from "./extensions/yach.ts"
 import type { KnowledgeCard, KnowledgeDocument, KnowledgeFolder, KnowledgeItem, KnowledgeOrganizeJob, KnowledgeOrganizerUsage, KnowledgeSearchItem } from "./knowledge.ts"
 
 export type SubappCapabilityName =
@@ -25,7 +24,6 @@ export type SubappCapabilityName =
   | "knowledge.organize"
   | "system.notify"
   | "jobs.manage"
-  | YachWeeklyDraftSaveCapability
 
 export interface SubappCapabilityRequest {
   name: SubappCapabilityName
@@ -532,7 +530,7 @@ export interface SubappToolContext {
   readonly onCancel: (listener: () => void) => () => void
 }
 
-export type SubappSdkOperation = "storage.kv.get" | "storage.kv.set" | "storage.kv.delete" | "storage.transaction" | "storage.transactionAndEmit" | "storage.transaction.callback.version" | "storage.transaction.callback.commit" | "storage.transaction.callback.commitAndEmit" | "storage.transaction.callback.query" | "storage.records.get" | "storage.records.put" | "storage.records.list" | "storage.records.query" | "storage.records.batch" | "storage.records.conditionalBatch" | "storage.records.transaction" | "storage.records.transactionAndEmit" | "storage.blobs.put" | "storage.blobs.get" | "storage.blobs.delete" | "workspace.read" | "workspace.list" | "workspace.writeText" | "workspace.delete" | "workspace.project.list" | "workspace.project.bind" | "workspace.project.bindPath" | "workspace.project.remove" | "workspace.project.gitStatus" | "workspace.project.gitDiff" | "workspace.project.gitLog" | "workspace.project.revert" | "workspace.project.gitCommit" | "workspace.project.gitBranches" | "workspace.project.gitCreateBranch" | "workspace.project.gitSwitchBranch" | "workspace.project.commandsGet" | "workspace.project.commandsSave" | "workspace.project.runPreset" | "workspace.project.checkpointsList" | "workspace.project.rollbackCheckpoint" | "workspace.project.intelligence" | "workspace.project.intelligence.save" | "workspace.project.intelligence.proposal" | "system.notify" | "network.fetch" | "browser.open" | "ai.run" | "ai.models" | "service.call" | "connectors.list" | "connectors.invoke" | "jobs.enqueue" | "jobs.schedule" | "jobs.scheduleRecurring" | "jobs.emitEvent" | "jobs.get" | "jobs.list" | "jobs.cancel" | "jobs.delete" | YachWeeklyDraftSaveCapability
+export type SubappSdkOperation = "storage.kv.get" | "storage.kv.set" | "storage.kv.delete" | "storage.transaction" | "storage.transactionAndEmit" | "storage.transaction.callback.version" | "storage.transaction.callback.commit" | "storage.transaction.callback.commitAndEmit" | "storage.transaction.callback.query" | "storage.records.get" | "storage.records.put" | "storage.records.list" | "storage.records.query" | "storage.records.batch" | "storage.records.conditionalBatch" | "storage.records.transaction" | "storage.records.transactionAndEmit" | "storage.blobs.put" | "storage.blobs.get" | "storage.blobs.delete" | "workspace.read" | "workspace.list" | "workspace.writeText" | "workspace.delete" | "workspace.project.list" | "workspace.project.bind" | "workspace.project.bindPath" | "workspace.project.remove" | "workspace.project.gitStatus" | "workspace.project.gitDiff" | "workspace.project.gitLog" | "workspace.project.revert" | "workspace.project.gitCommit" | "workspace.project.gitBranches" | "workspace.project.gitCreateBranch" | "workspace.project.gitSwitchBranch" | "workspace.project.commandsGet" | "workspace.project.commandsSave" | "workspace.project.runPreset" | "workspace.project.checkpointsList" | "workspace.project.rollbackCheckpoint" | "workspace.project.intelligence" | "workspace.project.intelligence.save" | "workspace.project.intelligence.proposal" | "system.notify" | "network.fetch" | "browser.open" | "ai.run" | "ai.models" | "service.call" | "connectors.list" | "connectors.invoke" | "jobs.enqueue" | "jobs.schedule" | "jobs.scheduleRecurring" | "jobs.emitEvent" | "jobs.get" | "jobs.list" | "jobs.cancel" | "jobs.delete" 
   | "knowledge.list" | "knowledge.cards" | "knowledge.search" | "knowledge.read" | "knowledge.saveDocument" | "knowledge.deleteDocument" | "knowledge.folders" | "knowledge.createFolder" | "knowledge.saveImage" | "knowledge.readImage"
   | "knowledge.organizer.list" | "knowledge.organizer.enable" | "knowledge.organizer.onDemand" | "knowledge.organizer.configure" | "knowledge.organizer.enqueue" | "knowledge.organizer.apply" | "knowledge.organizer.dismiss"
   | "events.publish" | "events.transactionRecords" | "events.list" | "events.subscribe" | "events.unsubscribe"

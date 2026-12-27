@@ -1,5 +1,3 @@
-import { WEEKLY_DRAFT_LIMITS } from "./extensions/weekly-draft.ts"
-import { YACH_LIMITS } from "./extensions/yach.ts"
 
 /**
  * 全局资源预算的唯一来源。
@@ -94,9 +92,7 @@ export const RESOURCE_LIMITS = {
     snapshotEntries: 10_000,
     snapshotDepth: 128,
     uiBundleBytes: 20 * 1024 * 1024,
-    ...WEEKLY_DRAFT_LIMITS,
     commandOutputBytes: 64 * 1024,
-    ...YACH_LIMITS,
     promptMaxChars: 4_000,
   },
 } as const
