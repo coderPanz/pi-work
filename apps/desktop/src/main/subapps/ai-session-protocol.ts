@@ -7,7 +7,28 @@ export type AiSessionRpcMessage =
   | { kind: "response"; id: string; ok: false; error: { name: string; message: string } }
   | { kind: "notify"; method: string; args: unknown[] }
 
-export type AiProxyMethod = "readWorkspace" | "writeWorkspace" | "replaceWorkspace" | "gitStatus" | "runReadOnlyCommand" | "fetchNetwork" | "hostListDir" | "hostReadText" | "hostWriteText" | "hostEditText" | "hostRunShell"
+export const AI_PROXY_METHODS = [
+  "readWorkspace",
+  "writeWorkspace",
+  "replaceWorkspace",
+  "applyPatch",
+  "deleteFile",
+  "renameFile",
+  "listDir",
+  "searchProject",
+  "gitStatus",
+  "gitDiff",
+  "runReadOnlyCommand",
+  "runProjectCommand",
+  "fetchNetwork",
+  "hostListDir",
+  "hostReadText",
+  "hostWriteText",
+  "hostEditText",
+  "hostRunShell",
+] as const
+
+export type AiProxyMethod = (typeof AI_PROXY_METHODS)[number]
 
 export type AiRunPromptWireInput = {
   runId: string

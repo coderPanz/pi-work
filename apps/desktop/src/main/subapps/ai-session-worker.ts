@@ -74,14 +74,22 @@ const handleCall = async (method: string, args: unknown[]): Promise<unknown> => 
           if (method === "readWorkspace") proxies.readWorkspace = async (path, _signal) => await proxyFor(input.runId, method, signal)(path) as string
           else if (method === "writeWorkspace") proxies.writeWorkspace = async (path, content, _signal) => { await proxyFor(input.runId, method, signal)(path, content) }
           else if (method === "replaceWorkspace") proxies.replaceWorkspace = async (path, expected, content, _signal) => { await proxyFor(input.runId, method, signal)(path, expected, content) }
+          else if (method === "applyPatch") proxies.applyPatch = async (operations, _signal) => await proxyFor(input.runId, method, signal)(operations) as { changedFiles: readonly string[] }
+          else if (method === "deleteFile") proxies.deleteFile = async (path, _signal) => { await proxyFor(input.runId, method, signal)(path) }
+          else if (method === "renameFile") proxies.renameFile = async (from, to, _signal) => { await proxyFor(input.runId, method, signal)(from, to) }
+          else if (method === "listDir") proxies.listDir = async (path, _signal) => await proxyFor(input.runId, method, signal)(path) as readonly string[]
+          else if (method === "searchProject") proxies.searchProject = async (query, path, _signal) => await proxyFor(input.runId, method, signal)(query, path) as readonly string[]
           else if (method === "gitStatus") proxies.gitStatus = async (_signal) => await proxyFor(input.runId, method, signal)() as string
+          else if (method === "gitDiff") proxies.gitDiff = async (path, _signal) => await proxyFor(input.runId, method, signal)(path) as string
           else if (method === "runReadOnlyCommand") proxies.runReadOnlyCommand = async (program, cmdArgs, _signal) => await proxyFor(input.runId, method, signal)(program, cmdArgs) as { exitCode: number; stdout: string; stderr: string }
+          else if (method === "runProjectCommand") proxies.runProjectCommand = async (program, cmdArgs, _signal) => await proxyFor(input.runId, method, signal)(program, cmdArgs) as { exitCode: number; stdout: string; stderr: string }
           else if (method === "fetchNetwork") proxies.fetchNetwork = async (url, _signal) => await proxyFor(input.runId, method, signal)(url) as { status: number; body: string }
           else if (method === "hostListDir") proxies.hostListDir = async (path, _signal) => await proxyFor(input.runId, method, signal)(path) as readonly string[]
           else if (method === "hostReadText") proxies.hostReadText = async (path, _signal) => await proxyFor(input.runId, method, signal)(path) as string
           else if (method === "hostWriteText") proxies.hostWriteText = async (path, content, _signal) => { await proxyFor(input.runId, method, signal)(path, content) }
           else if (method === "hostEditText") proxies.hostEditText = async (path, oldText, newText, _signal) => { await proxyFor(input.runId, method, signal)(path, oldText, newText) }
           else if (method === "hostRunShell") proxies.hostRunShell = async (command, _signal) => await proxyFor(input.runId, method, signal)(command) as { exitCode: number; stdout: string; stderr: string }
+          else { const exhaustive: never = method; throw new Error(`未知的 AI 代理方法：${String(exhaustive)}`) }
         }
         const subappTools = input.subappTools === undefined ? undefined : {
           packageId: input.subappTools.packageId,

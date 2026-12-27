@@ -4,7 +4,7 @@ import type { UtilityProcess } from "electron"
 import type { GatewayRuntimeConfig } from "@pi/core"
 
 import { SubappAiSessionManager, type SubappAiRunPromptInput, type SubappAiSessionManagerApi, type SubappContextSnapshot } from "./ai-session-manager.ts"
-import type { AiProxyMethod, AiRunPromptWireInput, AiSessionRpcMessage } from "./ai-session-protocol.ts"
+import { AI_PROXY_METHODS, type AiProxyMethod, type AiRunPromptWireInput, type AiSessionRpcMessage } from "./ai-session-protocol.ts"
 import type { SubappToolRpcRequest } from "./extension-proxy.ts"
 import type { ScopedAiToolProxies } from "./scoped-tool-proxies.ts"
 import type { ViewSnapshot } from "@pi/shared-types"
@@ -36,7 +36,7 @@ class RemoteAiSessionManager implements SubappAiSessionManagerApi {
   #ensure(): Promise<void> {
     if (this.#spawned !== undefined) return this.#spawned
     if (this.#closing) return Promise.reject(new Error("SubApp AI 进程正在关闭。"))
-    this.#spawned = new Promise<void>((resolve, reject) => {
+    const spawned = new Promise<void>((resolve, reject) => {
       void import("electron").then(({ utilityProcess }) => {
         const child = utilityProcess.fork(this.#workerPath, [this.#dataRoot], { serviceName: "WorkPi SubApp AI", stdio: "pipe" })
         this.#child = child
@@ -58,7 +58,9 @@ class RemoteAiSessionManager implements SubappAiSessionManagerApi {
         })
       }).catch(reject)
     })
-    return this.#spawned
+    this.#spawned = spawned
+    void spawned.catch(() => { if (this.#spawned === spawned) this.#spawned = undefined })
+    return spawned
   }
 
   #post(message: AiSessionRpcMessage): void {
@@ -172,7 +174,7 @@ class RemoteAiSessionManager implements SubappAiSessionManagerApi {
     const context: RunContext = { input, callbackControllers: new Set() }
     this.#runs.set(runId, context)
     const proxyMethods: AiProxyMethod[] = []
-    for (const method of ["readWorkspace", "writeWorkspace", "replaceWorkspace", "gitStatus", "runReadOnlyCommand", "fetchNetwork", "hostListDir", "hostReadText", "hostWriteText", "hostEditText", "hostRunShell"] as const) {
+    for (const method of AI_PROXY_METHODS) {
       if (input[method] !== undefined) proxyMethods.push(method)
     }
     const wire: AiRunPromptWireInput = {
