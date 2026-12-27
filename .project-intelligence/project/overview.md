@@ -10,8 +10,8 @@ source:
   - README.md
   - pnpm-workspace.yaml
 created_at: 2026-12-25
-updated_at: 2026-12-25
-verified_at: 2026-12-25
+updated_at: 2026-12-27
+verified_at: 2026-12-27
 tags:
   - overview
 ---
@@ -21,6 +21,7 @@ tags:
 - 名称：`pi-work`
 - 版本：`0.1.0`
 - 定位：本机 Agent 工作台：对话、工具执行、知识沉淀、界面状态全部落在可恢复的本地存储里
+- 产品第一要义：**Agent-first**。能力、交互、架构与取舍优先围绕 Agent 设计；UI、SubApp 与连接器是 Agent 能力的承载与补充，不以传统应用为中心反向限制 Agent。
 - README 标题：Pi Agent Desktop
 - 包管理器：`pnpm@10.30.3`
 - 工作区模块数：11

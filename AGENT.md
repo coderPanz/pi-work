@@ -2,6 +2,7 @@
 
 ## 1. 事实
 
+- **产品第一要义：WorkPi 是 Agent-first 产品。** 能力、交互、架构与取舍优先围绕 Agent 设计；UI、SubApp 与连接器是 Agent 能力的承载与补充，不以传统应用为中心反向限制 Agent。
 - 本机 Agent 工作台。运行时：Node `>=22.19.0`、pnpm `>=10`；Electron 45 内置 Node 24。
 - `packages/core` 是纯 Node 运行时层；`apps/cli` 与 `apps/desktop` 的主进程共用它。
 - 依赖方向：`renderer → shared-types`；`main → core → shared-docs / shared-types`；`core → pi-durable / pi-ai / chord`。
