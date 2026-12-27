@@ -455,7 +455,7 @@ export function App() {
             onClick={openConnectors}
             data-tooltip="管理外部工具连接器"
           >
-            <Icon name="shield" className="size-4" />
+            <Icon name="link" className="size-4" />
             <span className="min-w-0 flex-1">连接器</span>
           </button>
           </nav>

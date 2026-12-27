@@ -1,6 +1,6 @@
 import {
   AppWindow, ArrowUp, BookOpen, Box, Check, ChevronRight, CircleAlert, CircleEllipsis, Clock3, Ellipsis, FileDiff, FileText, Folder, FolderOpen, GitBranch,
-  Globe, Hand, LayoutGrid, Minimize2, MessageSquare, Paperclip, Pencil, Pin, Plus,
+  Globe, Hand, LayoutGrid, Link, Minimize2, MessageSquare, Paperclip, Pencil, Pin, Plus,
   RefreshCcw, RotateCcw, Search, Settings, ShieldCheck, Sparkles, Square, SquarePen, TerminalSquare, Upload, Copy,
   Trash2, X,
 } from "lucide-react"
@@ -52,6 +52,7 @@ const ICONS = {
   gear: Settings,
   "panel-left": PanelLeftRounded,
   globe: Globe,
+  link: Link,
 } as const
 
 export type IconName = keyof typeof ICONS

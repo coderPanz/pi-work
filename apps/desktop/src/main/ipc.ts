@@ -22,6 +22,7 @@ const CHANNEL_LIST = [
   "connectors.grant",
   "connectors.audit",
   "connectors.test",
+  "connectors.createSession",
   "app.info", // 应用与环境信息；
   "app.status", // 宿主状态
   "app.restart", // 宿主失效后重启应用
@@ -76,6 +77,8 @@ function asObject(request: unknown): Record<string, unknown> {
 export type RegisterIpcOptions = {
   readonly runtime: DesktopRuntime
   readonly connectors?: ConnectorService
+  /** 创建连接器 Agent 专用隔离会话（不进入主聊天列表）。 */
+  readonly createConnectorSession?: () => Promise<{ readonly conversationId: number }>
   /** 检查是否为信任窗口发来的调用；不是就拒绝。 */
   readonly isTrustedSender: (event: IpcMainInvokeEvent) => boolean
   /** 原生 Host 覆盖层 sender；它只能调用 `HOST_OVERLAY_CHANNELS`。 */
@@ -136,6 +139,14 @@ export function registerIpc(options: RegisterIpcOptions): () => void {
           if (detail !== undefined && typeof detail !== "string") throw new IpcError("INVALID_ARGUMENT", "性能埋点详情无效。")
           options.onPerfMark?.({ stage, at, ...(typeof durationMs === "number" ? { durationMs } : {}), ...(typeof detail === "string" ? { detail } : {}) })
           return { ok: true, value: {} } as IpcResult<IpcChannel>
+        } catch (error) {
+          return { ok: false, error: toIpcErrorPayload(error) }
+        }
+      }
+      if (channel === "connectors.createSession") {
+        try {
+          if (options.createConnectorSession === undefined) throw new IpcError("INVALID_ARGUMENT", "连接器 Agent 会话未启用。")
+          return { ok: true, value: await options.createConnectorSession() } as IpcResult<IpcChannel>
         } catch (error) {
           return { ok: false, error: toIpcErrorPayload(error) }
         }

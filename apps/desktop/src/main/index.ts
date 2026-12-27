@@ -29,6 +29,7 @@ import { registerHostOverlay, rendererFileUrl, type HostOverlayController } from
 import { ConnectorService } from "./connectors/service.ts"
 import { createConnectorAuthoringExtension } from "./connectors/authoring.ts"
 import { createConnectorHostOperations } from "./connectors/host-operations.ts"
+import { HostConnectorTools } from "./connectors/host-tools.ts"
 
 // 输出管道断开时 Electron 默认会为每个 EPIPE 再弹一次错误框；这里只提示一次并强制退出。
 installFatalErrorHandlers(process, {
@@ -52,6 +53,7 @@ if (!gotLock) {
   let mainWindow: BrowserWindow | undefined // 主窗口
   let runtime: DesktopRuntime | undefined // 桌面端 harness 运行时
   let connectors: ConnectorService | undefined
+  let hostConnectorTools: HostConnectorTools | undefined
   let unregisterIpc: (() => void) | undefined // 注销 IPC 回调
   let subappPlatform: SubappPlatform | undefined
   let subappInit: Promise<SubappPlatform | undefined> | undefined
@@ -254,6 +256,8 @@ if (!gotLock) {
       console.log("[main] 开始收尾：停推送 → 结算审批 → 停帧 → 关 Harness")
       unregisterIpc?.() // 注销 IPC 回调，也就是注销 pi.invoke 的ipc监听
       unregisterIpc = undefined
+      await hostConnectorTools?.close().catch(() => undefined)
+      hostConnectorTools = undefined
       unregisterSubappIpc?.()
       unregisterSubappIpc = undefined
       hostOverlay?.dispose()
@@ -305,10 +309,31 @@ if (!gotLock) {
       })
 
       connectors = new ConnectorService(runtime.info.dataDir)
+      hostConnectorTools = new HostConnectorTools(runtime.registry, connectors, async ({ connector, tool, args }) => {
+        const result = await dialog.showMessageBox(mainWindow!, {
+          type: "warning",
+          title: "确认执行连接器写入",
+          message: `允许 WorkPi 主 Agent 调用「${connector.name}」的写入工具「${tool.description}」？`,
+          detail: `${connector.id} · ${tool.name}
+
+参数（JSON）：
+${JSON.stringify(args, null, 2)?.slice(0, 1600) ?? "null"}`,
+          buttons: ["取消", "允许本次调用"],
+          defaultId: 0,
+          cancelId: 0,
+          noLink: true,
+        })
+        return result.response === 1
+      })
+      await hostConnectorTools.refresh()
       runtime.registry.install(createConnectorAuthoringExtension(connectors))
       unregisterIpc = registerIpc({
         runtime,
         connectors,
+        createConnectorSession: async () => await runtime!.createAuxiliaryConversation({
+          extensions: runtime!.registry.snapshot().installed().map(extension => extension.name),
+          hidden: true,
+        }),
         isTrustedSender,
         isTrustedOverlaySender: event => hostOverlay?.isSender(event) === true,
         onPerfMark: mark => console.log("[main] perf", {

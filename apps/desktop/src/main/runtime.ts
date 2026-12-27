@@ -35,6 +35,7 @@ import { createCodingExtension } from "@pi/ext-coding"
 import { createKnowledgeExtension, KnowledgeStore } from "@pi/ext-kb"
 import { createIntelligenceExtension } from "@pi/ext-intelligence"
 import { createWebSearchExtension } from "@pi/ext-web"
+import { AppConversationVisibilityDoc } from "@pi/shared-docs"
 import { RESOURCE_LIMITS } from "@pi/shared-types"
 import type { HostInfo, PushMap, PushChannel, ViewFrame } from "@pi/shared-types"
 
@@ -210,6 +211,8 @@ export class DesktopRuntime {
       // 创建了 node 环境，用于执行 bash 命令
       env: createNodeEnvFactory({ workspace: paths.workspace }),
       settings: () => ({
+        // 连接器创建扩展只在连接器专用会话显式选择，默认主聊天不加载其提示词与工具。
+        extensions: registry.snapshot().installed().filter(extension => extension.name !== "connector-authoring"),
         progress: { partialIntervalMs: 100 },
         compaction: {
           enabled: true,
@@ -345,6 +348,23 @@ export class DesktopRuntime {
         return modelId === undefined ? undefined : { provider: PROVIDER_ID, modelId }
       },
     })
+  }
+
+  /** 创建不进入主聊天列表的辅助会话，并显式选择所需扩展。 */
+  async createAuxiliaryConversation(input: { readonly extensions: readonly string[]; readonly hidden?: boolean }): Promise<{ readonly conversationId: number }> {
+    const snapshot = this.registry.snapshot()
+    const extensions = input.extensions.flatMap(name => {
+      const extension = snapshot.extension(name)
+      return extension === undefined ? [] : [extension]
+    })
+    const conversation = await this.#manager.create(BACKGROUND_CONTEXT, { agent: { extensions } })
+    if (input.hidden === true) {
+      await this.host.harness.commit(async tx => {
+        const doc = await tx.doc(AppConversationVisibilityDoc, conversation.id)
+        doc.hidden = true
+      }, BACKGROUND_CONTEXT)
+    }
+    return { conversationId: conversation.id }
   }
 
   /** 幂等关闭：先停推送，再结算审批，然后停帧，最后关 Harness（连存储一起收）。 */

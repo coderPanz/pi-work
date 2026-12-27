@@ -26,6 +26,8 @@ export function validateConnectorDefinition(value: unknown, options: { draftId?:
   if (input["runtime"] !== "local-cli") throw new ConnectorError("invalid_definition", "第一版仅支持 local-cli 连接器。")
   const executable = typeof input["executable"] === "string" ? input["executable"].trim() : ""
   if (executable.length === 0 || executable.length > 2048 || executable.includes("\0") || executable.includes("\n")) throw new ConnectorError("invalid_definition", "连接器执行入口无效。")
+  const icon = input["icon"]
+  if (icon !== undefined && (typeof icon !== "string" || icon.length > 70_000 || !/^data:image\/(?:png|jpeg|webp|gif|svg\+xml);base64,/.test(icon))) throw new ConnectorError("invalid_definition", "连接器图标必须是有限的图片 data URL。")
   if (!Array.isArray(input["tools"]) || input["tools"].length === 0 || input["tools"].length > 32) throw new ConnectorError("invalid_definition", "连接器工具须为 1 至 32 个。")
   const seen = new Set<string>()
   const tools = input["tools"].map((raw): ConnectorDefinition["tools"][number] => {
@@ -58,7 +60,7 @@ export function validateConnectorDefinition(value: unknown, options: { draftId?:
   })
   const now = Date.now()
   return {
-    id, name, description, runtime: "local-cli", executable, tools,
+    id, name, description, runtime: "local-cli", executable, ...(typeof icon === "string" ? { icon } : {}), tools,
     status: input["status"] === "active" || input["status"] === "disabled" ? input["status"] : "draft",
     createdAt: typeof input["createdAt"] === "number" ? input["createdAt"] : now,
     updatedAt: typeof input["updatedAt"] === "number" ? input["updatedAt"] : now,

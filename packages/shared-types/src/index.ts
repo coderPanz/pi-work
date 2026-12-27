@@ -145,6 +145,15 @@ export type {
   SubappJob,
   SubappJobSummary,
   SubappJobStatus,
+  SubappAiProfile,
+  SubappAiSessionInfo,
+  SubappAiSessionMessage,
+  SubappAiSessionHistory,
+  SubappAiSessionOpenInput,
+  SubappAiSessionConfigureInput,
+  SubappAiSessionSendInput,
+  SubappAiSessionSendResult,
+  SubappAiSessionEvent,
   SubappAiToolActivity,
   SubappToolContext,
   SubappSdkOperation,
@@ -174,5 +183,6 @@ export type {
 } from "./subapps.ts"
 
 export type { ConnectorDefinition, ConnectorToolDefinition, ConnectorGrant, ConnectorAuditRecord, ConnectorInvokeResult, ConnectorIpcMap } from "./connectors.ts"
+export { HOST_CONNECTOR_CONSUMER } from "./connectors.ts"
 
 export type { KnowledgeItem, KnowledgeSearchItem, KnowledgeCitation, KnowledgeDocument, KnowledgeFolder, KnowledgeOrganizeJob, KnowledgeOrganizerUsage, KnowledgeCard, KnowledgeRelated } from "./knowledge.ts"

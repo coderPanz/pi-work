@@ -1,5 +1,8 @@
 /** 宿主级连接器：统一管理外部 CLI / 工具，并向 SubApp 和宿主 Agent 暴露受控工具。 */
 
+/** 连接器授予宿主主 Agent 时使用的内置 consumer 标识。 */
+export const HOST_CONNECTOR_CONSUMER = "host" as const
+
 export interface ConnectorToolDefinition {
   readonly name: string
   readonly description: string
@@ -16,6 +19,7 @@ export interface ConnectorDefinition {
   readonly description: string
   readonly runtime: "local-cli"
   readonly executable: string
+  readonly icon?: string
   readonly tools: readonly ConnectorToolDefinition[]
   readonly status: "draft" | "active" | "disabled"
   readonly createdAt: number
@@ -55,4 +59,5 @@ export type ConnectorIpcMap = {
   "connectors.grant": { readonly request: ConnectorGrant; readonly response: readonly ConnectorGrant[] }
   "connectors.audit": { readonly request: { readonly limit?: number }; readonly response: readonly ConnectorAuditRecord[] }
   "connectors.test": { readonly request: { readonly connectorId: string; readonly toolName: string; readonly input: unknown }; readonly response: ConnectorInvokeResult }
+  "connectors.createSession": { readonly request: Record<string, never>; readonly response: { readonly conversationId: number } }
 }

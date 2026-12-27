@@ -24,7 +24,7 @@ import {
   LiveDoc,
   ROOT_CONVERSATION_ID,
 } from "@earendil-works/pi-durable"
-import { AppActivityDoc, AppChangesDoc, AppPinsDoc, AppTitleDoc, AppTrashDoc } from "@pi/shared-docs"
+import { AppActivityDoc, AppChangesDoc, AppConversationVisibilityDoc, AppPinsDoc, AppTitleDoc, AppTrashDoc } from "@pi/shared-docs"
 import type { ChangeSummaryView } from "@pi/shared-types"
 import { createBaseline, filePatch, MAX_ROUNDS, revertFile, summary } from "../git/changes.ts"
 
@@ -204,6 +204,9 @@ export class SessionManager {
         // 「删除」只是从列表移除：记录仍在库里，这里不返回
         .filter(record => !hidden.has(record.id))
         .map(async record => {
+          // 辅助会话（例如连接器 Agent）不进入主聊天列表。
+          const visibility = await this.#harness.snapshot(AppConversationVisibilityDoc, record.id, context)
+          if (visibility?.hidden === true) return undefined
           // app.activity 没写过（新建还没说话、或这份文档上线前的旧会话）就没有时间节点
           const activity = await this.#harness.snapshot(AppActivityDoc, record.id, context)
           return {
@@ -218,7 +221,9 @@ export class SessionManager {
         }),
     )
     // 置顶的排最前；其余按活跃时间倒序，没有时间节点的排最后，彼此按 id 倒序（新的在上）。
-    return items.sort((left, right) => {
+    const visible: ConversationSummary[] = []
+    for (const item of items) if (item !== undefined) visible.push(item)
+    return visible.sort((left, right) => {
       if (left.pinned !== right.pinned) return left.pinned ? -1 : 1
       const byTime = (right.updatedAt ?? -1) - (left.updatedAt ?? -1)
       return byTime === 0 ? right.id - left.id : byTime
