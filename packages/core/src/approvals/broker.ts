@@ -1,6 +1,8 @@
 /**
  * 审批中枢：工具调用「询问审批环节」落到宿主身上
  */
+import { randomUUID } from "node:crypto"
+
 import type { Context } from "@earendil-works/chord"
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context"
 import type { ConversationId as DurableConversationId, Harness } from "@earendil-works/pi-durable"
@@ -57,7 +59,6 @@ export class ApprovalBroker {
   readonly #gates = new Map<string, Gate>()
   /** 会话 id → 该会话中待批请求的 id 的映射， */
   readonly #byConversation = new Map<number, string[]>()
-  #counter = 0 // 审批 id 生成器
   #closed = false
 
   constructor(options: ApprovalBrokerOptions) {
@@ -65,12 +66,7 @@ export class ApprovalBroker {
     this.#onChange = options.onChange // 待批集合一变就回调宿主，让宿主把「现在还有哪些待审批的请求」推给界面
     this.#timeoutMs = options.timeoutMs ?? DEFAULT_APPROVAL_TIMEOUT_MS
     this.#now = options.now ?? (() => Date.now())
-    this.#nextId =
-      options.nextId ??
-      (() => {
-        this.#counter += 1
-        return `a${String(this.#counter)}`
-      })
+    this.#nextId = options.nextId ?? (() => randomUUID())
   }
 
   /** 审批请求，返回 true 才执行 */
@@ -246,7 +242,9 @@ export class ApprovalBroker {
       BACKGROUND_CONTEXT,
     )
     const pending = stored?.pending ?? []
-    if (pending.length === live.length) return
+    const storedKey = pending.map(item => `${item.id}\u0000${item.callId}`).sort().join("\n")
+    const liveKey = live.map(item => `${item.id}\u0000${item.callId}`).sort().join("\n")
+    if (storedKey === liveKey) return
     await this.#commit(conversationId, doc => {
       doc.pending = live.map(view => ({
         id: view.id,
