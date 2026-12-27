@@ -142,7 +142,7 @@ renderer ──→ @pi/shared-types（禁止 import @pi/core）
 
 ## 相关文档
 
-- 架构与决策：[`docs/知识中心/技术方案.md`](../../docs/知识中心/技术方案.md) —— §4.1 文件结构、§5 关键设计决策（D1–D14）
-- 现状与待办：[`docs/知识中心/ROADMAP.md`](../../docs/知识中心/ROADMAP.md)
+- 架构与决策：[`docs/核心架构设计/技术方案.md`](../../docs/核心架构设计/技术方案.md) —— §4.1 文件结构、§5 关键设计决策（D1–D14）
+- 现状与待办：[`docs/核心架构设计/ROADMAP.md`](../../docs/核心架构设计/ROADMAP.md)
 - 原子笔记：[`docs/notes/durable/`](../../docs/notes/durable/) —— `ctx`、帧与 ops、watch、调用流程、`NodeExecutionEnv` 等
 - 工程约定：[`AGENT.md`](../../AGENT.md)

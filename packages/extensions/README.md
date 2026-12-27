@@ -5,12 +5,14 @@ Pi Agent Desktop 的**本机能力扩展集合**。扩展把工具、任务（Ta
 ## 当前状态
 | 包 | 状态 | 职责 |
 |---|---|---|
-| [`@pi/ext-coding`](./coding/) | ✅ 已接入 | 本机文件与 shell 工具、工作区路径边界、三档审批 |
+| [`@pi/ext-coding`](./coding/) | ✅ 已接入 | 本机文件、检索、补丁、Git 提交与 shell 工具，工作区路径边界、三档审批 |
 | [`@pi/ext-kb`](./kb/) | ✅ 已接入 | 本地文档、原文快照、Wiki、引用和词法检索 |
+| [`@pi/ext-intelligence`](./intelligence/) | ✅ 已接入 | Project Intelligence 的 Pi 工具与 PromptSection |
+| [`@pi/ext-web`](./web/) | ✅ 已接入 | 桌面主对话网页搜索 |
 | [`@pi/ext-toolsmith`](./toolsmith/) | 🚧 占位 | 工具自举：生成、校验、试跑、人工确认安装与热替换 |
 | [`@pi/ext-smartui`](./smartui/) | 🚧 占位 | 模型生成的界面；先实现 DSL 白名单校验，再实现渲染 |
 
-`coding` 和 `kb` 已被 CLI 与桌面运行时注册；`toolsmith`、`smartui` 仍是占位。内存模式不注册知识库，避免写入本地资料。
+`coding`、`kb`、`intelligence` 已被 CLI 与桌面运行时注册，`web` 仅注册在桌面主对话；`toolsmith`、`smartui` 仍是占位。内存模式不注册知识库，避免写入本地资料。
 
 ## 装配方式
 
@@ -45,15 +47,19 @@ const registry = createPiRegistry({
 |---|---|---|
 | `read` | 读取工作区内文件 | `safe` / 默认并发 |
 | `list_dir` | 列出工作区内目录 | `safe` / 默认并发 |
+| `grep` | 在工作区内按字面或正则检索 | `safe` / 默认并发 |
+| `glob` | 在工作区内按路径模式检索 | `safe` / 默认并发 |
 | `write` | 写入文件 | `unsafe` / 串行 |
 | `edit` | 精确替换编辑文件 | `unsafe` / 串行 |
+| `apply_patch` | 一次校验并执行多文件补丁 | `unsafe` / 串行 |
+| `git_commit` | 只提交显式点名的文件，不 push、不 amend | `unsafe` / 串行 |
 | `bash` | 从工作区起点运行 shell 命令 | `unsafe` / 串行 |
 
 ### 工作区边界
 
-`workspace` 是相对路径的解析基准。`read`、`list_dir`、`write`、`edit` 的路径会在调用前校验，越出工作区或通过软链接指向工作区外都会拒绝；`bash` 的起始 `cwd` 也必须在工作区内。
+`workspace` 是相对路径的解析基准。文件工具的路径会在调用前校验，越出工作区或通过软链接指向工作区外都会拒绝；`bash` 的起始 `cwd` 也必须在工作区内。
 
-这不是操作系统沙箱：shell 命令自身仍可能通过 `cd ..` 访问外部路径。因此有副作用或无法明确判定为只读的命令必须经过审批。
+默认策略信任工作区写入（`trustWorkspaceWrites: true`）和沙箱内命令（`trustBash: true`），危险命令仍直接拒绝；会话审批模式为 `ask` 时会临时切回逐次询问（写文件与有副作用的命令），超时或无答复按拒绝处理。这不是操作系统沙箱：`bash` 的边界由 macOS Seatbelt 约束，其他平台为应用层检查。
 
 ### 审批策略
 
@@ -61,11 +67,11 @@ const registry = createPiRegistry({
 
 | 判定 | 示例 | 行为 |
 |---|---|---|
-| `allow` | `read`、`list_dir`、受限的只读 shell 命令 | 直接执行 |
-| `ask` | `write`、`edit`、未知或有副作用的 shell 命令 | 调用 `approve`，超时或无答复即拒绝 |
+| `allow` | 只读检索、默认模式下的工作区写入、受限的只读 shell 命令 | 直接执行 |
+| `ask` | `ask` 审批模式下的 `write`/`edit`/`apply_patch`、未知或有副作用的 shell 命令 | 调用 `approve`，超时或无答复即拒绝 |
 | `deny` | 抹盘、根目录/家目录破坏性删除、关机重启、fork 炸弹等 | 不执行，并把拒绝说明返回给模型 |
 
-`approve` 可省略；省略时所有 `ask` 调用都按拒绝处理。默认审批超时为 120 秒，可用 `approvalTimeoutMs` 覆盖。
+`approve` 可省略；省略时所有 `ask` 调用都按拒绝处理。默认审批超时为 120 秒，可用 `approvalTimeoutMs` 覆盖。会话级审批模式由 `app.approval-mode` 控制。
 
 ## `@pi/ext-kb`
 
@@ -98,4 +104,4 @@ pnpm typecheck && pnpm lint && pnpm smoke && pnpm build
 - 根项目架构与工具审批说明：[`README.md`](../../README.md)
 - 共享运行时、注册表与装配入口：[`packages/core/README.md`](../core/README.md)
 - CLI 的审批交互：[`apps/cli/README.md`](../../apps/cli/README.md)
-- 长期设计：[`docs/知识中心/技术方案.md`](../../docs/知识中心/技术方案.md)
+- 长期设计：[`docs/核心架构设计/技术方案.md`](../../docs/核心架构设计/技术方案.md)
