@@ -1,6 +1,6 @@
-import type { Models } from "@earendil-works/pi-ai"
+import { getSupportedThinkingLevels, type Models } from "@earendil-works/pi-ai"
 import type { ModelRef } from "@earendil-works/pi-durable"
-import type { SubappInstallation } from "@pi/shared-types"
+import type { ModelThinkingLevel, SubappInstallation } from "@pi/shared-types"
 
 import { SubappPackageError } from "./package-store.ts"
 import type { SubappInstallationStore } from "./installation-store.ts"
@@ -11,15 +11,23 @@ export class SubappAiModels {
 
   #registry(): Models | undefined { return typeof this.models === "function" ? this.models() : this.models }
 
-  async list(installationId: string): Promise<{ models: readonly { id: string; name: string }[]; modelId?: string }> {
+  async list(installationId: string): Promise<{ models: readonly { id: string; name: string; thinkingLevels: readonly ModelThinkingLevel[] }[]; modelId?: string }> {
     const installation = await this.#installation(installationId)
     const fallback = this.defaultModel()
     const registry = this.#registry()
     const models = registry === undefined
-      ? fallback === undefined ? [] : [{ id: fallback.modelId, name: fallback.modelId }]
-      : registry.getModels(fallback?.provider ?? "gateway").map(model => ({ id: model.id, name: model.name }))
+      ? fallback === undefined ? [] : [{ id: fallback.modelId, name: fallback.modelId, thinkingLevels: ["off"] as readonly ModelThinkingLevel[] }]
+      : registry.getModels(fallback?.provider ?? "gateway").map(model => ({ id: model.id, name: model.name, thinkingLevels: getSupportedThinkingLevels(model) }))
     const modelId = installation.aiModelId ?? fallback?.modelId
     return { models, ...(modelId === undefined ? {} : { modelId }) }
+  }
+
+  async supportedThinkingLevels(installationId: string, requested?: string): Promise<readonly ModelThinkingLevel[]> {
+    const ref = await this.resolve(installationId, requested)
+    const registry = this.#registry()
+    if (registry === undefined) return ["off"]
+    const model = registry.getModel(ref.provider, ref.modelId)
+    return model === undefined ? ["off"] : getSupportedThinkingLevels(model)
   }
 
   async resolve(installationId: string, requested?: string): Promise<ModelRef> {

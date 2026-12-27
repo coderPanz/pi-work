@@ -53,6 +53,10 @@ const handleCall = async (method: string, args: unknown[]): Promise<unknown> => 
     case "readContextSnapshot": return await sessions.readContextSnapshot(args[0] as string, args[1] as string)
     case "openDefault": return await sessions.openDefault(args[0] as string, args[1] as SubappContextSnapshot | undefined)
     case "openSession": return await sessions.openSession(args[0] as Parameters<SubappAiSessionManager["openSession"]>[0])
+    case "configureSession": return await sessions.configureSession(args[0] as Parameters<SubappAiSessionManager["configureSession"]>[0])
+    case "sessionInfo": return await sessions.sessionInfo(args[0] as string, args[1] as string)
+    case "sessionHistory": return await sessions.sessionHistory(args[0] as string, args[1] as string, args[2] as number | undefined)
+    case "abortSession": await sessions.abortSession(args[0] as string, args[1] as string); return undefined
     case "closeSession": return await sessions.closeSession(args[0] as string, args[1] as string)
     case "closeInstallation": return await sessions.closeInstallation(args[0] as string)
     case "close": await sessions.close(); return undefined

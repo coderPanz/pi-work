@@ -1,6 +1,6 @@
 import { contextBridge, ipcRenderer } from "electron"
 
-import type { SubappAiToolActivity, SubappAppCall, SubappAppCallResult, SubappAppJobStatus, SubappAppMethod, SubappEventMessage, SubappEventSource, SubappEventTopic, SubappEventTransactionResult, SubappToolContext } from "@pi/shared-types"
+import type { SubappAiSessionConfigureInput, SubappAiSessionEvent, SubappAiSessionHistory, SubappAiSessionInfo, SubappAiSessionOpenInput, SubappAiSessionSendInput, SubappAiSessionSendResult, SubappAppCall, SubappAppCallResult, SubappAppJobStatus, SubappAppMethod, SubappEventMessage, SubappEventSource, SubappEventTopic, SubappEventTransactionResult, SubappToolContext } from "@pi/shared-types"
 import type { SubappConditionalBatchResult, SubappDataCall, SubappDataClient, SubappDataOperationName, SubappDataResult, SubappJobStatus, SubappKnowledgeClient, SubappRecordCondition, SubappRecordEventTransactionResult, SubappRecordMutation, SubappRecordPage, SubappRecordQuery, SubappRecordTransactionAction, SubappRecordTransactionResult, SubappSdkOperation, SubappStorageEventTransactionResult, SubappStorageTransactionAction, SubappStorageTransactionCondition, SubappStorageTransactionResult, SubappTransactionalEvent, ViewSnapshot } from "@pi/shared-types"
 
 import { runCallbackTransaction, runCallbackTransactionAndEmit } from "./callback-transaction.ts"
@@ -110,9 +110,23 @@ for (const type of ["dragenter", "dragover", "drop"] as const)
 const lifecycleListeners = new Set<(event: { type: "shown" | "hidden" }) => void>()
 const themeListeners = new Set<(theme: "light" | "dark") => void>()
 const aiProgressListeners = new Map<string, (snapshot: ViewSnapshot) => void>()
+const aiSessionEventListeners = new Map<string, Set<(event: SubappAiSessionEvent) => void>>()
+const emitAiSessionEvent = (sessionId: string, event: SubappAiSessionEvent): void => {
+  for (const listener of aiSessionEventListeners.get(sessionId) ?? []) {
+    try { listener(event) } catch { /* 应用回调不能中断 IPC。 */ }
+  }
+}
 ipcRenderer.on("pi-subapp:ai-progress", (_event, value: { callId?: unknown; snapshot?: ViewSnapshot }) => {
   if (typeof value?.callId !== "string" || value.snapshot === undefined) return
   try { aiProgressListeners.get(value.callId)?.(value.snapshot) } catch { /* 应用回调不能中断 IPC。 */ }
+})
+ipcRenderer.on("pi-subapp:ai-session-event", (_event, value: unknown) => {
+  if (typeof value !== "object" || value === null) return
+  const event = value as { sessionId?: unknown; type?: unknown; snapshot?: unknown }
+  if (typeof event.sessionId !== "string" || event.type !== "progress" || event.snapshot === undefined) return
+  for (const listener of aiSessionEventListeners.get(event.sessionId) ?? []) {
+    try { listener(event as SubappAiSessionEvent) } catch { /* 应用回调不能中断 IPC。 */ }
+  }
 })
 ipcRenderer.on("pi-subapp:lifecycle", (_event, value: unknown) => {
   if (typeof value !== "object" || value === null || ((value as { type?: unknown }).type !== "shown" && (value as { type?: unknown }).type !== "hidden")) return
@@ -135,7 +149,7 @@ ipcRenderer.on("pi-subapp:event", (_event, value: unknown) => {
   try { listener(message) } catch { /* 应用回调不能中断 IPC。 */ }
 })
 
-const features = new Set(["storage.kv", "storage.kv.delete", "storage.transaction", "storage.transactionAndEmit", "storage.transaction.callback", "storage.transaction.callback.query", "storage.transaction.callback.emit", "storage.records", "storage.records.get", "storage.records.query", "storage.records.query.numeric-range", "storage.records.batch", "storage.records.conditionalBatch", "storage.records.transaction", "storage.records.transactionAndEmit", "storage.records.models", "storage.records.models.indexes", "storage.blobs", "workspace", "workspace.files", "workspace.project", "workspace.project.intelligence", "network.fetch", "browser.open", "knowledge.query", "knowledge.write", "knowledge.organize", "system.lifecycle", "system.theme", "tools", "jobs", "jobs.manage", "jobs.schedule", "jobs.scheduleRecurring", "jobs.emitEvent", "jobs.idempotency", "jobs.list", "jobs.delete", "ai.run", "ai.run.outputSchema", "ai.models", "ai.run.modelId", "ai.run.conversationId", "ai.run.toolContext", "connectors", "connectors.list", "connectors.invoke", "service.call", "service.call.aiProgress", "service.call.aiLong", "events", "events.publish", "events.transactionRecords", "events.list", "events.subscribe"])
+const features = new Set(["storage.kv", "storage.kv.delete", "storage.transaction", "storage.transactionAndEmit", "storage.transaction.callback", "storage.transaction.callback.query", "storage.transaction.callback.emit", "storage.records", "storage.records.get", "storage.records.query", "storage.records.query.numeric-range", "storage.records.batch", "storage.records.conditionalBatch", "storage.records.transaction", "storage.records.transactionAndEmit", "storage.records.models", "storage.records.models.indexes", "storage.blobs", "workspace", "workspace.files", "workspace.project", "workspace.project.intelligence", "network.fetch", "browser.open", "knowledge.query", "knowledge.write", "knowledge.organize", "system.lifecycle", "system.theme", "tools", "jobs", "jobs.manage", "jobs.schedule", "jobs.scheduleRecurring", "jobs.emitEvent", "jobs.idempotency", "jobs.list", "jobs.delete", "ai.models", "ai.session", "ai.session.open", "ai.session.configure", "ai.session.get", "ai.session.send", "ai.session.abort", "ai.session.history", "ai.session.close", "ai.session.events", "connectors", "connectors.list", "connectors.invoke", "service.call", "service.call.aiProgress", "service.call.aiLong", "events", "events.publish", "events.transactionRecords", "events.list", "events.subscribe"])
 let nextServiceCall = 0
 let nextAppCall = 0
 features.add("app.rpc")
@@ -295,8 +309,38 @@ const api = Object.freeze({
     },
   }),
   ai: Object.freeze({
-    models: async (): Promise<{ models: readonly { id: string; name: string }[]; modelId?: string }> => await invoke("ai.models", {}),
-    run: async (sessionName: string, profile: string, prompt: string, options?: { outputSchema?: Record<string, unknown>; modelId?: string; projectBindingId?: string; conversationId?: string; toolContext?: unknown }): Promise<{ output: string; activity?: SubappAiToolActivity }> => await invoke("ai.run", { sessionName, profile, prompt, ...(options?.outputSchema === undefined ? {} : { outputSchema: options.outputSchema }), ...(options?.modelId === undefined ? {} : { modelId: options.modelId }), ...(options?.projectBindingId === undefined ? {} : { projectBindingId: options.projectBindingId }), ...(options?.conversationId === undefined ? {} : { conversationId: options.conversationId }), ...(options?.toolContext === undefined ? {} : { toolContext: options.toolContext }) }),
+    models: async (): Promise<{ models: readonly { id: string; name: string; thinkingLevels?: readonly string[] }[]; modelId?: string }> => await invoke("ai.models", {}),
+    session: Object.freeze({
+      open: async (input: SubappAiSessionOpenInput): Promise<SubappAiSessionInfo> => await invoke("ai.session.open", { ...input }),
+      get: async (sessionId: string): Promise<SubappAiSessionInfo> => await invoke("ai.session.get", { sessionId }),
+      configure: async (input: SubappAiSessionConfigureInput): Promise<SubappAiSessionInfo> => await invoke("ai.session.configure", { ...input }),
+      send: async (input: SubappAiSessionSendInput): Promise<SubappAiSessionSendResult> => {
+        emitAiSessionEvent(input.sessionId, { sessionId: input.sessionId, type: "run.started" })
+        try {
+          const result = await invoke<SubappAiSessionSendResult>("ai.session.send", { ...input })
+          emitAiSessionEvent(input.sessionId, { sessionId: input.sessionId, type: "run.completed", result })
+          return result
+        } catch (error) {
+          emitAiSessionEvent(input.sessionId, { sessionId: input.sessionId, type: "run.failed", message: error instanceof Error ? error.message : String(error ?? "") })
+          throw error
+        }
+      },
+      abort: async (sessionId: string): Promise<void> => {
+        await invoke("ai.session.abort", { sessionId })
+        emitAiSessionEvent(sessionId, { sessionId, type: "run.aborted" })
+      },
+      history: async (sessionId: string, limit?: number): Promise<SubappAiSessionHistory> => await invoke("ai.session.history", { sessionId, ...(limit === undefined ? {} : { limit }) }),
+      close: async (sessionId: string): Promise<void> => { await invoke("ai.session.close", { sessionId }) },
+      subscribe: (sessionId: string, listener: (event: SubappAiSessionEvent) => void): (() => void) => {
+        const listeners = aiSessionEventListeners.get(sessionId) ?? new Set()
+        listeners.add(listener)
+        aiSessionEventListeners.set(sessionId, listeners)
+        return () => {
+          listeners.delete(listener)
+          if (listeners.size === 0) aiSessionEventListeners.delete(sessionId)
+        }
+      },
+    }),
   }),
   tools: Object.freeze({ handle: (name: string, handler: ToolHandler): void => { if (!/^[a-z][a-z0-9_]{0,63}$/.test(name)) throw new Error("Subapp Tool 名称无效。"); if (toolHandlers.has(name)) throw new Error("Subapp Tool 已注册。"); toolHandlers.set(name, handler) } }),
   jobs: Object.freeze({

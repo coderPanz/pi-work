@@ -80,7 +80,8 @@ const localContentPolicy = (installation: SubappInstallation): string => {
     "img-src 'self' data: blob: http: https:",
     "font-src 'self' data: http: https:",
     "media-src 'self' blob: http: https:",
-    "connect-src 'self' http: https: ws: wss:",
+    // 本地 SubApp 不能直接访问外部网络；所有网络能力必须走宿主 network.fetch / 浏览器代理。
+    "connect-src 'self'",
     `frame-src ${frames.length === 0 ? "'none'" : frames.join(" ")}`,
     "object-src 'none'",
     "base-uri 'none'",
@@ -286,7 +287,7 @@ const installPackageProtocol = (targetProtocol: Pick<typeof protocol, "handle">,
     }
     if (relative === "service/index.html") {
       const policy = access?.readOnlyInstallationId === undefined
-        ? "default-src 'self'; script-src 'self'; connect-src 'self' http: https: ws: wss:; object-src 'none'"
+        ? "default-src 'self'; script-src 'self'; connect-src 'self'; object-src 'none'"
         : "default-src 'self'; script-src 'self'; connect-src 'none'; frame-src 'none'; form-action 'none'; base-uri 'none'; object-src 'none'"
       return new Response('<!doctype html><script src="./index.js"></script>', {
         headers: { "content-type": "text/html; charset=utf-8", "content-security-policy": policy },
@@ -676,7 +677,13 @@ class ElectronSubappRuntime implements SubappRuntimeHandle {
       const lifetime = source === "ui" && request.operation === "events.publish"
         ? AbortSignal.any([this.#lifetime.signal, eventDocument.signal]) : this.#lifetime.signal
       const signal = job?.signal === undefined ? lifetime : AbortSignal.any([lifetime, job.signal])
-      const pending = this.#dispatcher.dispatch({ installation: this.#installation, source, request, uiStorageWritesAllowed: this.#uiStorageWritesAllowed, jobId: job?.jobId, occurrenceId: job?.occurrenceId, signal })
+      const onAiProgress = source === "ui" && request.operation === "ai.session.send" && typeof request.payload["sessionId"] === "string"
+        ? (snapshot: ViewSnapshot): void => {
+          if (this.#stopping || view.webContents.isDestroyed()) return
+          try { view.webContents.send("pi-subapp:ai-session-event", { sessionId: request.payload["sessionId"], type: "progress", snapshot }) } catch { /* UI 已关闭。 */ }
+        }
+        : undefined
+      const pending = this.#dispatcher.dispatch({ installation: this.#installation, source, request, uiStorageWritesAllowed: this.#uiStorageWritesAllowed, jobId: job?.jobId, occurrenceId: job?.occurrenceId, signal, ...(onAiProgress === undefined ? {} : { onAiProgress }) })
       this.#inflightSdk.add(pending)
       if (source === "service") this.#inflightServiceSdk.add(pending)
       try { return await pending } finally { this.#inflightSdk.delete(pending); this.#inflightServiceSdk.delete(pending) }
@@ -891,7 +898,7 @@ class ElectronSubappRuntime implements SubappRuntimeHandle {
         )) throw new SubappPackageError("后台事件只能读取和条件写入已声明的记录集合。")
         if (hostCall !== undefined && background === undefined && !readOnlyServiceOperations.has(request.operation) && !isDataRecordWrite(request, writeCollection))
           throw new SubappPackageError("此公开操作未获准执行该存储操作。")
-        const onAiProgress = ui === undefined || request.operation !== "ai.run" || aiProgress !== true ? undefined : (snapshot: ViewSnapshot): void => {
+        const onAiProgress = ui === undefined || aiProgress !== true || request.operation !== "ai.session.send" ? undefined : (snapshot: ViewSnapshot): void => {
           if (cancellation !== undefined || this.#activeServiceCall !== record || ui.webContents.isDestroyed() || !isServiceJson(snapshot)) return
           try { ui.webContents.send("pi-subapp:ai-progress", { callId, snapshot }) } catch { /* UI 已关闭。 */ }
         }

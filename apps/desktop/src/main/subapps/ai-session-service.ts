@@ -160,6 +160,10 @@ class RemoteAiSessionManager implements SubappAiSessionManagerApi {
   async readContextSnapshot(installationId: string, id: string): Promise<SubappContextSnapshot | undefined> { return await this.#call("readContextSnapshot", [installationId, id]) }
   async openDefault(installationId: string, contextSnapshot?: SubappContextSnapshot) { return await this.#call<Awaited<ReturnType<SubappAiSessionManagerApi["openDefault"]>>>("openDefault", [installationId, contextSnapshot]) }
   async openSession(input: Parameters<SubappAiSessionManagerApi["openSession"]>[0]) { return await this.#call<Awaited<ReturnType<SubappAiSessionManagerApi["openSession"]>>>("openSession", [input]) }
+  async configureSession(input: Parameters<SubappAiSessionManagerApi["configureSession"]>[0]) { return await this.#call<Awaited<ReturnType<SubappAiSessionManagerApi["configureSession"]>>>("configureSession", [input]) }
+  async sessionInfo(installationId: string, sessionId: string) { return await this.#call<Awaited<ReturnType<SubappAiSessionManagerApi["sessionInfo"]>>>("sessionInfo", [installationId, sessionId]) }
+  async sessionHistory(installationId: string, sessionId: string, limit?: number) { return await this.#call<Awaited<ReturnType<SubappAiSessionManagerApi["sessionHistory"]>>>("sessionHistory", [installationId, sessionId, limit]) }
+  async abortSession(installationId: string, sessionId: string): Promise<void> { await this.#call("abortSession", [installationId, sessionId]) }
   async closeSession(installationId: string, name: string): Promise<void> { await this.#call("closeSession", [installationId, name]) }
   async closeInstallation(installationId: string): Promise<void> { await this.#call("closeInstallation", [installationId]) }
 

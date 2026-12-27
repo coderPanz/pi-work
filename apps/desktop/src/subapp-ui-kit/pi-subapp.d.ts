@@ -47,8 +47,17 @@ interface PiSubappSdk {
     invoke(connectorId: string, toolName: string, input: unknown, options?: { signal?: AbortSignal }): Promise<{ exitCode: number; stdout: string; stderr: string; json?: unknown }>
   }
   ai?: {
-    models(): Promise<{ models: readonly { id: string; name: string }[]; modelId?: string }>
-    run(sessionName: string, profile: string, prompt: string, options?: { outputSchema?: Record<string, unknown>; modelId?: string; projectBindingId?: string; conversationId?: string; toolContext?: unknown }): Promise<{ output: string }>
+    models(): Promise<{ models: readonly { id: string; name: string; thinkingLevels?: readonly string[] }[]; modelId?: string }>
+    session?: {
+      open(input: { sessionKey: string; profile?: string; modelId?: string }): Promise<{ sessionId: string; sessionKey: string; profile: string; modelId?: string; thinkingLevel?: string; instructions?: string; context?: unknown; running: boolean }>
+      get(sessionId: string): Promise<{ sessionId: string; sessionKey: string; profile: string; modelId?: string; thinkingLevel?: string; instructions?: string; context?: unknown; running: boolean }>
+      configure(input: { sessionId: string; instructions?: string | null; context?: unknown; modelId?: string | null; thinkingLevel?: string | null }): Promise<{ sessionId: string; sessionKey: string; profile: string; modelId?: string; thinkingLevel?: string; instructions?: string; context?: unknown; running: boolean }>
+      send(input: { sessionId: string; input: string; modelId?: string; projectBindingId?: string; toolContext?: unknown }): Promise<{ sessionId: string; output: string; textOutput?: string; modelId: string; chargedTokens: number; activity?: { readFiles: readonly string[]; writtenFiles: readonly string[]; gitChangedFiles: readonly string[] } }>
+      abort(sessionId: string): Promise<void>
+      history(sessionId: string, limit?: number): Promise<{ sessionId: string; messages: readonly { id: string; role: "user" | "assistant"; content: string }[] }>
+      close(sessionId: string): Promise<void>
+      subscribe(sessionId: string, listener: (event: { sessionId: string; type: "run.started" | "run.aborted" } | { sessionId: string; type: "progress"; snapshot: unknown } | { sessionId: string; type: "run.completed"; result: unknown } | { sessionId: string; type: "run.failed"; message: string }) => void): () => void
+    }
   }
   tools?: {
     handle(name: string, handler: (args: unknown, context?: { runId?: string; sessionName?: string; profile?: string; conversationId?: string; toolContext?: unknown }) => unknown): void

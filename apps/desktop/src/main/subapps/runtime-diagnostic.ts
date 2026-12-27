@@ -228,20 +228,48 @@ export const createSubappRuntimeDiagnostic = (deps: {
       })
     }
     if ((input.temporaryStorage === true || diagnosticAi) && diagnosticRoot !== undefined) {
-      const aiRun = aiFixtures.size === 0 ? undefined : async (request: { sessionName: string; profile: string; prompt: string; modelId?: string; signal?: AbortSignal }): Promise<{ output: string; chargedTokens: number }> => {
-        request.signal?.throwIfAborted()
-        if (request.modelId !== undefined && request.modelId !== "diagnostic-model") throw new SubappPackageError("AI 诊断只能使用模拟模型。")
-        const key = JSON.stringify([request.sessionName, request.profile, request.prompt])
-        const result = aiFixtures.get(key)
-        if (result === undefined || aiFixtureRequests >= 32) throw new SubappPackageError("AI 诊断没有匹配的模拟响应或已达请求上限。")
-        aiFixtureRequests += 1
-        usedAiFixtures.add(key)
-        return { output: result, chargedTokens: 0 }
+      const diagnosticSessions = new Map<string, { sessionKey: string; profile: "analysis" | "coding-readonly" | "coding-workspace" | "coding-git" | "coding-networked" | "automation"; instructions?: string; context?: unknown; modelId?: string }>()
+      const sessionIdOf = (installationId: string, sessionKey: string): string => `subapp:${installationId}:${sessionKey}`
+      const sessionInfoOf = (sessionId: string) => {
+        const state = diagnosticSessions.get(sessionId)
+        if (state === undefined) throw new SubappPackageError("AI 诊断 Session 不存在。")
+        return { sessionId, sessionKey: state.sessionKey, profile: state.profile, ...(state.modelId === undefined ? {} : { modelId: state.modelId }), ...(state.instructions === undefined ? {} : { instructions: state.instructions }), ...(state.context === undefined ? {} : { context: state.context }), running: false }
       }
-      storage = new SubappSdkBrokerDispatcher(diagnosticRoot, { id: "diagnostic", root: diagnosticRoot }, aiRun, undefined, scheduler === undefined ? undefined : {
+      const aiSession = aiFixtures.size === 0 ? undefined : {
+        open: async ({ sessionKey, profile, modelId }: { sessionKey: string; profile: "analysis" | "coding-readonly" | "coding-workspace" | "coding-git" | "coding-networked" | "automation"; modelId?: string }) => {
+          if (modelId !== undefined && modelId !== "diagnostic-model") throw new SubappPackageError("AI 诊断只能使用模拟模型。")
+          const sessionId = sessionIdOf(installationId, sessionKey)
+          diagnosticSessions.set(sessionId, { sessionKey, profile, ...(modelId === undefined ? {} : { modelId }) })
+          return sessionInfoOf(sessionId)
+        },
+        configure: async ({ sessionId, instructions, context, modelId }: { sessionId: string; instructions?: string | null; context?: unknown; modelId?: string | null }) => {
+          const state = diagnosticSessions.get(sessionId)
+          if (state === undefined) throw new SubappPackageError("AI 诊断 Session 不存在。")
+          if (modelId !== undefined && modelId !== null && modelId !== "diagnostic-model") throw new SubappPackageError("AI 诊断只能使用模拟模型。")
+          if (instructions !== undefined) { if (instructions === null) delete state.instructions; else state.instructions = instructions }
+          if (context !== undefined) { if (context === null) delete state.context; else state.context = context }
+          if (modelId !== undefined) { if (modelId === null) delete state.modelId; else state.modelId = modelId }
+          return sessionInfoOf(sessionId)
+        },
+        send: async ({ sessionId, input, modelId }: { sessionId: string; input: string; modelId?: string }) => {
+          const state = diagnosticSessions.get(sessionId)
+          if (state === undefined) throw new SubappPackageError("AI 诊断 Session 不存在。")
+          if ((modelId ?? state.modelId) !== undefined && (modelId ?? state.modelId) !== "diagnostic-model") throw new SubappPackageError("AI 诊断只能使用模拟模型。")
+          const key = JSON.stringify([state.sessionKey, state.profile, input])
+          const result = aiFixtures.get(key)
+          if (result === undefined || aiFixtureRequests >= 32) throw new SubappPackageError("AI 诊断没有匹配的模拟响应或已达请求上限。")
+          aiFixtureRequests += 1
+          usedAiFixtures.add(key)
+          return { sessionId, output: result, modelId: "diagnostic-model", chargedTokens: 0 }
+        },
+        abort: async () => undefined,
+        history: async ({ sessionId }: { sessionId: string }) => ({ sessionId, messages: [] }),
+        close: async ({ sessionId }: { sessionId: string }) => { diagnosticSessions.delete(sessionId) },
+      }
+      storage = new SubappSdkBrokerDispatcher(diagnosticRoot, { id: "diagnostic", root: diagnosticRoot }, undefined, scheduler === undefined ? undefined : {
         scheduler, canEnqueue: async id => diagnosticReady && id === installationId,
         canDeliver: async id => diagnosticReady && id === installationId,
-      }, undefined, async () => aiFixtures.size === 0 ? { models: [] } : { models: [{ id: "diagnostic-model", name: "诊断模拟模型" }], modelId: "diagnostic-model" })
+      }, undefined, async () => aiFixtures.size === 0 ? { models: [] } : { models: [{ id: "diagnostic-model", name: "诊断模拟模型" }], modelId: "diagnostic-model" }, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, aiSession)
       if (input.temporaryStorage === true) {
         await storage.configureRecordModels(installationId, input.manifest.recordModels ?? [])
         storage.configureJobEvents(installationId, input.manifest.jobEvents ?? [])
@@ -277,7 +305,7 @@ export const createSubappRuntimeDiagnostic = (deps: {
             throw new SubappPackageError("网络诊断没有匹配的已声明模拟响应。")
           }
         }
-        if (storage !== undefined && ((input.temporaryStorage === true && diagnosticStorageOperations.has(request.request.operation)) || (input.temporaryStorage === true && (input.uiSteps?.length ?? 0) > 0 && ["jobs.get", "jobs.list"].includes(request.request.operation)) || (aiFixtures.size > 0 && request.request.operation === "ai.run") || (diagnosticAi && request.request.operation === "ai.models"))) {
+        if (storage !== undefined && ((input.temporaryStorage === true && diagnosticStorageOperations.has(request.request.operation)) || (input.temporaryStorage === true && (input.uiSteps?.length ?? 0) > 0 && ["jobs.get", "jobs.list"].includes(request.request.operation)) || (aiFixtures.size > 0 && (request.request.operation as string) === "ai.run") || (diagnosticAi && request.request.operation === "ai.models"))) {
           try { return await storage.dispatch(request) }
           catch (error) {
             if (error instanceof SubappPackageError || error instanceof StorageDeniedError || error instanceof StorageQuotaError || error instanceof SubappResourceQuotaError) deniedRequests += 1

@@ -1,5 +1,7 @@
 /** Subapp 平台的稳定公开契约；不得包含 Electron、Node 或宿主内部对象。 */
 
+import type { ModelThinkingLevel } from "./domain.ts"
+import type { ViewSnapshot } from "./frame.ts"
 import type { ChatImage } from "./images.ts"
 import type { KnowledgeCard, KnowledgeDocument, KnowledgeFolder, KnowledgeItem, KnowledgeOrganizeJob, KnowledgeOrganizerUsage, KnowledgeSearchItem } from "./knowledge.ts"
 
@@ -512,6 +514,74 @@ export interface SubappJob {
   error?: { code: string; message: string }
 }
 
+/** SubApp AI 会话权限档位；由宿主决定可用工具集合。 */
+export type SubappAiProfile = "analysis" | "coding-readonly" | "coding-workspace" | "coding-git" | "coding-networked" | "automation"
+
+/** 宿主统一管理的 SubApp AI 会话描述。 */
+export interface SubappAiSessionInfo {
+  readonly sessionId: string
+  readonly sessionKey: string
+  readonly profile: SubappAiProfile
+  readonly modelId?: string
+  readonly thinkingLevel?: ModelThinkingLevel
+  readonly instructions?: string
+  readonly context?: unknown
+  readonly running: boolean
+}
+
+export interface SubappAiSessionMessage {
+  readonly id: string
+  readonly role: "user" | "assistant"
+  readonly content: string
+}
+
+export interface SubappAiSessionHistory {
+  readonly sessionId: string
+  readonly messages: readonly SubappAiSessionMessage[]
+}
+
+export interface SubappAiSessionOpenInput {
+  readonly sessionKey: string
+  readonly profile?: SubappAiProfile
+  readonly modelId?: string
+}
+
+export interface SubappAiSessionConfigureInput {
+  readonly sessionId: string
+  /** 会话级专属提示词；null 清除。 */
+  readonly instructions?: string | null
+  /** 会话级业务上下文；null 清除。 */
+  readonly context?: unknown
+  /** 会话默认模型；null 清除。 */
+  readonly modelId?: string | null
+  /** 会话思考强度；null 清除。 */
+  readonly thinkingLevel?: ModelThinkingLevel | null
+}
+
+export interface SubappAiSessionSendInput {
+  readonly sessionId: string
+  readonly input: string
+  readonly modelId?: string
+  readonly projectBindingId?: string
+  readonly toolContext?: unknown
+}
+
+export type SubappAiSessionEvent =
+  | { readonly sessionId: string; readonly type: "run.started" }
+  | { readonly sessionId: string; readonly type: "progress"; readonly snapshot: ViewSnapshot }
+  | { readonly sessionId: string; readonly type: "run.completed"; readonly result: SubappAiSessionSendResult }
+  | { readonly sessionId: string; readonly type: "run.failed"; readonly message: string }
+  | { readonly sessionId: string; readonly type: "run.aborted" }
+
+export interface SubappAiSessionSendResult {
+  readonly sessionId: string
+  readonly output: string
+  readonly textOutput?: string
+  readonly modelId: string
+  readonly chargedTokens: number
+  readonly activity?: SubappAiToolActivity
+}
+
 /** Host 实际执行的 AI 文件/命令活动；用于从宿主事实而不是模型声明生成变更与检查结果。 */
 export interface SubappAiToolActivity {
   readonly readFiles: readonly string[]
@@ -530,7 +600,7 @@ export interface SubappToolContext {
   readonly onCancel: (listener: () => void) => () => void
 }
 
-export type SubappSdkOperation = "storage.kv.get" | "storage.kv.set" | "storage.kv.delete" | "storage.transaction" | "storage.transactionAndEmit" | "storage.transaction.callback.version" | "storage.transaction.callback.commit" | "storage.transaction.callback.commitAndEmit" | "storage.transaction.callback.query" | "storage.records.get" | "storage.records.put" | "storage.records.list" | "storage.records.query" | "storage.records.batch" | "storage.records.conditionalBatch" | "storage.records.transaction" | "storage.records.transactionAndEmit" | "storage.blobs.put" | "storage.blobs.get" | "storage.blobs.delete" | "workspace.read" | "workspace.list" | "workspace.writeText" | "workspace.delete" | "workspace.project.list" | "workspace.project.bind" | "workspace.project.bindPath" | "workspace.project.remove" | "workspace.project.gitStatus" | "workspace.project.gitDiff" | "workspace.project.gitLog" | "workspace.project.revert" | "workspace.project.gitCommit" | "workspace.project.gitBranches" | "workspace.project.gitCreateBranch" | "workspace.project.gitSwitchBranch" | "workspace.project.commandsGet" | "workspace.project.commandsSave" | "workspace.project.runPreset" | "workspace.project.checkpointsList" | "workspace.project.rollbackCheckpoint" | "workspace.project.intelligence" | "workspace.project.intelligence.save" | "workspace.project.intelligence.proposal" | "system.notify" | "network.fetch" | "browser.open" | "ai.run" | "ai.models" | "service.call" | "connectors.list" | "connectors.invoke" | "jobs.enqueue" | "jobs.schedule" | "jobs.scheduleRecurring" | "jobs.emitEvent" | "jobs.get" | "jobs.list" | "jobs.cancel" | "jobs.delete" 
+export type SubappSdkOperation = "storage.kv.get" | "storage.kv.set" | "storage.kv.delete" | "storage.transaction" | "storage.transactionAndEmit" | "storage.transaction.callback.version" | "storage.transaction.callback.commit" | "storage.transaction.callback.commitAndEmit" | "storage.transaction.callback.query" | "storage.records.get" | "storage.records.put" | "storage.records.list" | "storage.records.query" | "storage.records.batch" | "storage.records.conditionalBatch" | "storage.records.transaction" | "storage.records.transactionAndEmit" | "storage.blobs.put" | "storage.blobs.get" | "storage.blobs.delete" | "workspace.read" | "workspace.list" | "workspace.writeText" | "workspace.delete" | "workspace.project.list" | "workspace.project.bind" | "workspace.project.bindPath" | "workspace.project.remove" | "workspace.project.gitStatus" | "workspace.project.gitDiff" | "workspace.project.gitLog" | "workspace.project.revert" | "workspace.project.gitCommit" | "workspace.project.gitBranches" | "workspace.project.gitCreateBranch" | "workspace.project.gitSwitchBranch" | "workspace.project.commandsGet" | "workspace.project.commandsSave" | "workspace.project.runPreset" | "workspace.project.checkpointsList" | "workspace.project.rollbackCheckpoint" | "workspace.project.intelligence" | "workspace.project.intelligence.save" | "workspace.project.intelligence.proposal" | "system.notify" | "network.fetch" | "browser.open" | "ai.models" | "ai.session.open" | "ai.session.configure" | "ai.session.get" | "ai.session.send" | "ai.session.abort" | "ai.session.history" | "ai.session.close" | "service.call" | "connectors.list" | "connectors.invoke" | "jobs.enqueue" | "jobs.schedule" | "jobs.scheduleRecurring" | "jobs.emitEvent" | "jobs.get" | "jobs.list" | "jobs.cancel" | "jobs.delete" 
   | "knowledge.list" | "knowledge.cards" | "knowledge.search" | "knowledge.read" | "knowledge.saveDocument" | "knowledge.deleteDocument" | "knowledge.folders" | "knowledge.createFolder" | "knowledge.saveImage" | "knowledge.readImage"
   | "knowledge.organizer.list" | "knowledge.organizer.enable" | "knowledge.organizer.onDemand" | "knowledge.organizer.configure" | "knowledge.organizer.enqueue" | "knowledge.organizer.apply" | "knowledge.organizer.dismiss"
   | "events.publish" | "events.transactionRecords" | "events.list" | "events.subscribe" | "events.unsubscribe"

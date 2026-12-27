@@ -1,6 +1,6 @@
 import type { JsonValue } from "@earendil-works/chord"
 import { RESOURCE_LIMITS } from "@pi/shared-types"
-import type { SubappAiToolActivity, SubappInstallation, SubappJob, SubappJobEvent, SubappJobStatus, SubappRecordModel, SubappSdkRequest, SubappTransactionalEvent, ViewSnapshot } from "@pi/shared-types"
+import type { SubappInstallation, SubappJob, SubappJobEvent, SubappJobStatus, SubappRecordModel, SubappSdkRequest, SubappTransactionalEvent, ViewSnapshot } from "@pi/shared-types"
 import type { SubappJobResource } from "./job-resource-governor.ts"
 
 import { constants } from "node:fs"
@@ -12,7 +12,6 @@ import { StorageDeniedError, StorageQuotaError } from "./storage-broker.ts"
 import { createSubappStorageProvider, type AsyncStorageBroker, type SubappStorageProvider } from "./storage-service.ts"
 import type { SubappEventBusApi } from "./event-bus.ts"
 import { appCallerTarget } from "./installation-store.ts"
-import type { SubappAiProfile } from "./ai-session-manager.ts"
 import type { SubappSdkDispatcher } from "./electron-runtime-adapter.ts"
 import type { SubappJobSchedulerApi } from "./job-scheduler.ts"
 import { SubappResourceQuotaError } from "./job-resource-governor.ts"
@@ -22,7 +21,7 @@ import type { SubappKnowledgeGateway } from "./knowledge-gateway.ts"
 import { dispatchSubappKnowledge, knowledgeOperations } from "./knowledge-sdk.ts"
 import type { ProjectWorkspaceBinding, SubappProjectCheckpoints, SubappProjectWorkspaces } from "./project-workspace.ts"
 import { dispatchProjectWorkspaceOperation } from "./sdk-project-workspace.ts"
-import { dispatchAiOperation } from "./sdk-ai.ts"
+import { dispatchAiOperation, type AiSessionDispatchDeps } from "./sdk-ai.ts"
 import type { SubappHostOperations } from "./host-operations.ts"
 
 const maxNetworkRequestsPerInstallation = RESOURCE_LIMITS.subapp.sdkMaxNetworkRequestsPerInstallation
@@ -44,8 +43,8 @@ export class SubappSdkBrokerDispatcher implements SubappSdkDispatcher {
   readonly #requests = new Map<string, number>()
   readonly #workspace: { id: string; root: string }
   readonly #auditFile: string
-  readonly #aiRun?: (input: { installation: SubappInstallation; sessionName: string; profile: SubappAiProfile; prompt: string; modelId?: string; signal?: AbortSignal; jobId?: string; occurrenceId?: string; onProgress?: (snapshot: ViewSnapshot) => void; projectBindingId?: string; conversationId?: string; toolContext?: unknown }) => Promise<{ output: string; textOutput?: string; chargedTokens: number; activity?: SubappAiToolActivity }>
   readonly #aiModels?: (installation: SubappInstallation) => Promise<{ models: readonly { id: string; name: string }[]; modelId?: string }>
+  readonly #aiSession?: AiSessionDispatchDeps
   readonly #browserOpen?: (installation: SubappInstallation, url: string) => void
   readonly #charge?: (input: { installationId: string; jobId?: string; occurrenceId?: string; resource: SubappJobResource; amount: number; consumed?: boolean }) => void | Promise<void>
   readonly #jobs?: { scheduler: SubappJobSchedulerApi; canEnqueue: (installationId: string) => Promise<boolean>; canDeliver?: (installationId: string) => Promise<boolean> }
@@ -64,11 +63,11 @@ export class SubappSdkBrokerDispatcher implements SubappSdkDispatcher {
 
   bindEvents(events: SubappEventBusApi): void { this.#events = events }
 
-  constructor(dataRoot: string, workspace: { id: string; root: string }, aiRun?: (input: { installation: SubappInstallation; sessionName: string; profile: SubappAiProfile; prompt: string; modelId?: string; signal?: AbortSignal; jobId?: string; occurrenceId?: string; onProgress?: (snapshot: ViewSnapshot) => void; projectBindingId?: string }) => Promise<{ output: string; textOutput?: string; chargedTokens: number; activity?: SubappAiToolActivity }>, charge?: (input: { installationId: string; jobId?: string; occurrenceId?: string; resource: SubappJobResource; amount: number; consumed?: boolean }) => void | Promise<void>, jobs?: { scheduler: SubappJobSchedulerApi; canEnqueue: (installationId: string) => Promise<boolean>; canDeliver?: (installationId: string) => Promise<boolean> }, onJobRequest?: (jobId: string, occurrenceId: string) => () => void, aiModels?: (installation: SubappInstallation) => Promise<{ models: readonly { id: string; name: string }[]; modelId?: string }>, browserOpen?: (installation: SubappInstallation, url: string) => void, knowledge?: SubappKnowledgeGateway, storageProvider?: SubappStorageProvider, projectWorkspaces?: SubappProjectWorkspaces, chooseProjectDirectory?: () => Promise<string | undefined>, confirmProjectOperation?: (input: { installation: SubappInstallation; binding: ProjectWorkspaceBinding; action: "revert" | "commit" | "branch" | "command" | "rollback"; detail: string; signal?: AbortSignal }) => Promise<boolean>, projectCheckpoints?: SubappProjectCheckpoints, confirmProjectBindPath?: (input: { installation: SubappInstallation; rootPath: string; detail: string; signal?: AbortSignal }) => Promise<boolean>, hostOperations?: SubappHostOperations) {
+  constructor(dataRoot: string, workspace: { id: string; root: string }, charge?: (input: { installationId: string; jobId?: string; occurrenceId?: string; resource: SubappJobResource; amount: number; consumed?: boolean }) => void | Promise<void>, jobs?: { scheduler: SubappJobSchedulerApi; canEnqueue: (installationId: string) => Promise<boolean>; canDeliver?: (installationId: string) => Promise<boolean> }, onJobRequest?: (jobId: string, occurrenceId: string) => () => void, aiModels?: (installation: SubappInstallation) => Promise<{ models: readonly { id: string; name: string }[]; modelId?: string }>, browserOpen?: (installation: SubappInstallation, url: string) => void, knowledge?: SubappKnowledgeGateway, storageProvider?: SubappStorageProvider, projectWorkspaces?: SubappProjectWorkspaces, chooseProjectDirectory?: () => Promise<string | undefined>, confirmProjectOperation?: (input: { installation: SubappInstallation; binding: ProjectWorkspaceBinding; action: "revert" | "commit" | "branch" | "command" | "rollback"; detail: string; signal?: AbortSignal }) => Promise<boolean>, projectCheckpoints?: SubappProjectCheckpoints, confirmProjectBindPath?: (input: { installation: SubappInstallation; rootPath: string; detail: string; signal?: AbortSignal }) => Promise<boolean>, hostOperations?: SubappHostOperations, aiSession?: AiSessionDispatchDeps) {
     this.#workspace = { id: workspace.id, root: path.resolve(workspace.root) }
     this.#auditFile = path.join(path.resolve(dataRoot), "subapps", "audit", "sdk.jsonl")
-    this.#aiRun = aiRun
     this.#aiModels = aiModels
+    this.#aiSession = aiSession
     this.#browserOpen = browserOpen
     this.#hostOperations = hostOperations
     this.#knowledge = knowledge
@@ -181,11 +180,11 @@ export class SubappSdkBrokerDispatcher implements SubappSdkDispatcher {
       if (request.operation === "jobs.cancel") { await scheduler.cancel(jobId); return undefined }
       return jobStatus(job)
     }
-    if (request.operation === "ai.models" || request.operation === "ai.run") return await dispatchAiOperation(
+    if (request.operation === "ai.models" || request.operation.startsWith("ai.session.")) return await dispatchAiOperation(
       { installation, source: input.source, request, jobId: input.jobId, occurrenceId: input.occurrenceId, ...(input.signal === undefined ? {} : { signal: input.signal }), ...(input.onAiProgress === undefined ? {} : { onAiProgress: input.onAiProgress }) },
       {
-        ...(this.#aiRun === undefined ? {} : { aiRun: this.#aiRun }),
         ...(this.#aiModels === undefined ? {} : { aiModels: this.#aiModels }),
+        ...(this.#aiSession === undefined ? {} : { aiSession: this.#aiSession }),
         ...(this.#charge === undefined ? {} : { charge: this.#charge }),
         ...(this.#projectWorkspaces === undefined ? {} : { projectWorkspaces: this.#projectWorkspaces }),
       },

@@ -26,6 +26,8 @@ import { SubappAiModels } from "./ai-models.ts"
 import { SubappAiWorkspaceWriter } from "./ai-workspace-writer.ts"
 import { SubappAiCommandRunner } from "./ai-command-runner.ts"
 import { createIsolatedHarnessRunner, SubappAiService } from "./ai-service.ts"
+import { parseSubappAiSessionId } from "./ai-session-manager.ts"
+import type { AiSessionDispatchDeps } from "./sdk-ai.ts"
 import { SubappExtensionRegistry } from "./extension-registry.ts"
 import { grantedSubappExtensionTools, type SubappToolRpc } from "./extension-proxy.ts"
 import type { SubappHostOperations } from "./host-operations.ts"
@@ -439,7 +441,66 @@ export const openSubappPlatform = async (input: OpenSubappPlatformInput): Promis
       isUiVisible: installationId => platformRef.current?.isUiVisible(installationId) === true,
     },
   })
-  const sdk: SubappSdkBrokerDispatcher = new SubappSdkBrokerDispatcher(input.dataRoot, { id: workspaceId, root: workspaceRoot }, runSubappAi, async usage => await jobResources.charge(usage), {
+  const aiSession: AiSessionDispatchDeps = {
+    open: async ({ installation, sessionKey, profile, modelId }) => {
+      if (modelId !== undefined) await aiModels.resolve(installation.installationId, modelId)
+      const session = await aiSessions.openSession({ installationId: installation.installationId, name: sessionKey, profile, grantedCapabilities: installation.grant.capabilities })
+      if (modelId !== undefined) await aiSessions.configureSession({ installationId: installation.installationId, sessionId: session.sessionId, modelId })
+      return await aiSessions.sessionInfo(installation.installationId, session.sessionId)
+    },
+    get: async ({ installation, sessionId }) => await aiSessions.sessionInfo(installation.installationId, sessionId),
+    configure: async ({ installation, sessionId, instructions, context, modelId, thinkingLevel }) => {
+      if (typeof modelId === "string") await aiModels.resolve(installation.installationId, modelId)
+      if (thinkingLevel !== undefined && thinkingLevel !== null) {
+        const info = await aiSessions.sessionInfo(installation.installationId, sessionId)
+        const levels = await aiModels.supportedThinkingLevels(installation.installationId, typeof modelId === "string" ? modelId : info.modelId)
+        if (!levels.includes(thinkingLevel)) throw new SubappPackageError("当前模型不支持该思考强度。")
+      }
+      return await aiSessions.configureSession({
+        installationId: installation.installationId, sessionId,
+        ...(instructions === undefined ? {} : { instructions }),
+        ...(context === undefined ? {} : { context }),
+        ...(modelId === undefined ? {} : { modelId }),
+        ...(thinkingLevel === undefined ? {} : { thinkingLevel }),
+      })
+    },
+    send: async ({ installation, sessionId, input, modelId, projectBindingId, toolContext, signal, jobId, occurrenceId, onProgress }) => {
+      if (runSubappAi === undefined) throw new SubappPackageError("Host 未配置 Subapp AI runner。")
+      const info = await aiSessions.sessionInfo(installation.installationId, sessionId)
+      const resolvedModel = await aiModels.resolve(installation.installationId, modelId ?? info.modelId)
+      const sessionName = parseSubappAiSessionId(installation.installationId, sessionId)
+      const result = await runSubappAi({
+        installation,
+        sessionName,
+        profile: info.profile,
+        prompt: input,
+        modelId: resolvedModel.modelId,
+        ...(signal === undefined ? {} : { signal }),
+        ...(jobId === undefined ? {} : { jobId }),
+        ...(occurrenceId === undefined ? {} : { occurrenceId }),
+        ...(onProgress === undefined ? {} : { onProgress }),
+        ...(projectBindingId === undefined ? {} : { projectBindingId }),
+        ...(toolContext === undefined ? {} : { toolContext }),
+      })
+      return {
+        sessionId,
+        output: result.output,
+        ...(result.textOutput === undefined ? {} : { textOutput: result.textOutput }),
+        modelId: resolvedModel.modelId,
+        chargedTokens: result.chargedTokens,
+        ...(result.activity === undefined ? {} : { activity: result.activity }),
+      }
+    },
+    abort: async ({ installation, sessionId }) => {
+      await aiSessions.abortSession(installation.installationId, sessionId)
+    },
+    history: async ({ installation, sessionId, limit }) => await aiSessions.sessionHistory(installation.installationId, sessionId, limit),
+    close: async ({ installation, sessionId }) => {
+      const sessionName = parseSubappAiSessionId(installation.installationId, sessionId)
+      await aiSessions.closeSession(installation.installationId, sessionName)
+    },
+  }
+  const sdk: SubappSdkBrokerDispatcher = new SubappSdkBrokerDispatcher(input.dataRoot, { id: workspaceId, root: workspaceRoot }, async usage => await jobResources.charge(usage), {
     scheduler: jobs,
     canEnqueue: async (installationId): Promise<boolean> => {
       const installation = await installations.get(installationId)
@@ -452,7 +513,7 @@ export const openSubappPlatform = async (input: OpenSubappPlatformInput): Promis
   }, (jobId, occurrenceId) => jobResources.beginJobRequest(jobId, occurrenceId), async installation => await aiModels.list(installation.installationId), (installation, url) => {
     if (!platformRef.current!.isUiVisible(installation.installationId)) throw new SubappPackageError("只有当前可见的子应用可以打开浏览器。")
     platformRef.current!.hostWindow().webContents.send("pi:subapps:browser-open", { installationId: installation.installationId, url })
-  }, input.knowledge, storageProvider, projectWorkspaces, chooseProjectDirectory, confirmProjectOperation, projectCheckpoints, confirmProjectBindPath, hostOperations)
+  }, input.knowledge, storageProvider, projectWorkspaces, chooseProjectDirectory, confirmProjectOperation, projectCheckpoints, confirmProjectBindPath, hostOperations, aiSession)
   const onUiClose = { current: undefined as ((installationId: string) => void) | undefined }
   const runtimes: SubappRuntimeManager = new SubappRuntimeManager({
     installations,
