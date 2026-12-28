@@ -29,11 +29,6 @@ export function SubappInstallDialog({ candidateId, onClose, onInstalled }: Props
       ) : (
         <>
           <p className="text-[13px] leading-6 text-secondary">{review.manifest.description || "该应用已准备好。"}</p>
-          <div className="mt-4 rounded-xl border border-divider bg-subtle/60 px-4 py-3 text-[12px] leading-5 text-secondary">
-            {updating
-              ? <>将使用新版本更新当前应用，并保留已有数据和设置。</>
-              : <>安装后可随时在应用工坊中打开和管理。</>}
-          </div>
           {!updating && review.manifest.capabilities.length > 0 ? (
             <section className="mt-4 rounded-xl border border-divider px-4 py-3">
               <h3 className="text-[11px] font-semibold text-primary">本次授权</h3>
