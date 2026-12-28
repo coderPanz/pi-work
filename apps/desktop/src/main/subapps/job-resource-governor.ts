@@ -16,12 +16,11 @@ export class SubappJobResourceGovernor {
   readonly #jobRequests = new Map<string, number>()
   readonly #releasePending = new Map<string, { jobId: string; occurrenceId: string }>()
   readonly #completed = new Map<string, { installationId: string; values: Map<SubappJobResource, number> }>()
-  readonly #limits: Record<SubappJobResource, { installation: number; job: number }>
+  readonly #limits: Partial<Record<SubappJobResource, { installation: number; job: number }>>
   readonly #ledger?: AsyncResourceLedger
 
-  constructor(limits: Partial<Record<SubappJobResource, Partial<{ installation: number; job: number }>>> = {}, options: { dataRoot?: string; ledger?: AsyncResourceLedger } = {}) {
+  constructor(limits: Partial<Record<"networkBytes" | "blobBytes", Partial<{ installation: number; job: number }>>> = {}, options: { dataRoot?: string; ledger?: AsyncResourceLedger } = {}) {
     this.#limits = {
-      aiTokens: { installation: limits.aiTokens?.installation ?? RESOURCE_LIMITS.subapp.dailyAiTokens, job: limits.aiTokens?.job ?? RESOURCE_LIMITS.subapp.jobAiTokens },
       networkBytes: { installation: limits.networkBytes?.installation ?? RESOURCE_LIMITS.subapp.dailyNetworkBytes, job: limits.networkBytes?.job ?? RESOURCE_LIMITS.subapp.jobNetworkBytes },
       blobBytes: { installation: limits.blobBytes?.installation ?? RESOURCE_LIMITS.subapp.dailyBlobBytes, job: limits.blobBytes?.job ?? RESOURCE_LIMITS.subapp.jobBlobBytes },
     }
@@ -31,8 +30,8 @@ export class SubappJobResourceGovernor {
   async charge(input: { installationId: string; jobId?: string; occurrenceId?: string; resource: SubappJobResource; amount: number; consumed?: boolean }): Promise<void> {
     if (!Number.isSafeInteger(input.amount) || input.amount < 0) throw new Error("Subapp Job 资源用量无效。")
     const limit = this.#limits[input.resource]
-    const exceeded = (current: number): boolean => input.amount === 0 ? current >= limit.installation : current + input.amount > limit.installation
-    const jobExceeded = (current: number): boolean => input.jobId !== undefined && (input.amount === 0 ? current >= limit.job : current + input.amount > limit.job)
+    const exceeded = (current: number): boolean => limit !== undefined && (input.amount === 0 ? current >= limit.installation : current + input.amount > limit.installation)
+    const jobExceeded = (current: number): boolean => input.jobId !== undefined && limit !== undefined && (input.amount === 0 ? current >= limit.job : current + input.amount > limit.job)
     const check = (installation: number, job: number): void => {
       if (!input.consumed && exceeded(installation)) throw new SubappResourceQuotaError(`Subapp installation ${input.resource} 配额不足。`)
       if (!input.consumed && jobExceeded(job)) throw new SubappResourceQuotaError(`Subapp Job ${input.resource} 配额不足。`)
@@ -43,15 +42,15 @@ export class SubappJobResourceGovernor {
       check(current.installation, current.job)
       this.#set(this.#installation, input.installationId, input.resource, current.installation + input.amount)
     } else {
-      current = await this.#ledger.charge(input, limit)
+      current = await this.#ledger.charge(input, limit ?? {})
     }
     if (input.jobId !== undefined) {
       this.#set(this.#job, input.jobId, input.resource, current.job + input.amount)
       this.#jobInstallation.set(input.jobId, input.installationId)
       this.#jobOccurrences.set(input.jobId, input.occurrenceId ?? input.jobId)
     }
-    if (exceeded(current.installation)) throw new SubappResourceQuotaError(`Subapp installation ${input.resource} 配额不足。`)
-    if (jobExceeded(current.job)) throw new SubappResourceQuotaError(`Subapp Job ${input.resource} 配额不足。`)
+    if (!input.consumed && exceeded(current.installation)) throw new SubappResourceQuotaError(`Subapp installation ${input.resource} 配额不足。`)
+    if (!input.consumed && jobExceeded(current.job)) throw new SubappResourceQuotaError(`Subapp Job ${input.resource} 配额不足。`)
   }
 
   async installationUsage(installationId: string): Promise<Readonly<Record<SubappJobResource, number>>> {

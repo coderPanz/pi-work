@@ -106,6 +106,9 @@ export function userFacingErrorMessage(error: unknown, fallback = "AI 请求失�
   const raw = error instanceof Error ? error.message : typeof error === "string" ? error : ""
   const cleaned = stripRemoteErrorPrefix(raw)
   if (cleaned === "") return fallback
+  if (/Subapp AI 并发 run|已有运行中的请求/i.test(cleaned) || cleaned.includes("ai_quota_exceeded") && /并发|运行中/i.test(cleaned))
+    return "当前应用已有 AI 请求正在处理中，请稍后重试。"
+  if (/Subapp AI run 超过时长配额/i.test(cleaned)) return "当前应用的 AI 请求超过时长限制，请稍后重试。"
   const payload = parseProviderPayload(cleaned)
   if (payload !== undefined) {
     const haystack = `${payload.code} ${payload.type} ${payload.message}`

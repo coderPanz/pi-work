@@ -121,7 +121,6 @@ async function dispatchAiSessionOperation(
       if (deps.projectWorkspaces === undefined || await deps.projectWorkspaces.get(installation.installationId, projectBindingId) === undefined) throw new SubappPackageError("项目工作区绑定不存在或已移除。")
     }
     const toolContext = validateToolContext(request.payload["toolContext"])
-    await deps.charge?.({ installationId: installation.installationId, jobId: input.jobId, occurrenceId: input.occurrenceId, resource: "aiTokens", amount: 0 })
     const result = await session.send({
       installation, sessionId, input: inputText,
       ...(modelId === undefined ? {} : { modelId }),

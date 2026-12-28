@@ -18,8 +18,8 @@ const serializeError = (error: unknown): { name: string; message: string } => ({
 })
 const check = (input: { amount: number; consumed?: boolean; resource: string }, limits: ResourceLimits) => (installation: number, job: number): void => {
   const exceeded = (current: number, limit: number): boolean => input.amount === 0 ? current >= limit : current + input.amount > limit
-  if (!input.consumed && exceeded(installation, limits.installation)) throw new SubappResourceQuotaError(`Subapp installation ${input.resource} 配额不足。`)
-  if (!input.consumed && exceeded(job, limits.job)) throw new SubappResourceQuotaError(`Subapp Job ${input.resource} 配额不足。`)
+  if (!input.consumed && limits.installation !== undefined && exceeded(installation, limits.installation)) throw new SubappResourceQuotaError(`Subapp installation ${input.resource} 配额不足。`)
+  if (!input.consumed && limits.job !== undefined && exceeded(job, limits.job)) throw new SubappResourceQuotaError(`Subapp Job ${input.resource} 配额不足。`)
 }
 
 parentPort.on("message", (event: { data: unknown }) => {

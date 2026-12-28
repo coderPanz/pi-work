@@ -3,7 +3,7 @@ import type { SubappJobResource } from "./job-resource-governor.ts"
 export type ResourceUsage = Record<SubappJobResource, number>
 export type ResourceJobRow = ResourceUsage & { installationId: string }
 export type ResourceJobKey = { jobId: string; occurrenceId: string; installationId: string }
-export type ResourceLimits = { installation: number; job: number }
+export type ResourceLimits = { installation?: number; job?: number }
 
 export const resourceLedgerMethods = ["charge", "usage", "jobUsage", "jobKeys", "releaseJob", "removeInstallation", "close"] as const
 export type ResourceLedgerMethod = (typeof resourceLedgerMethods)[number]
