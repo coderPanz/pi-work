@@ -234,7 +234,10 @@ function SessionSharedChat({ state, drafts, ids, onSendReady }: { readonly state
         thinkingLevels: model.thinkingLevels ?? current.find(item => item.id === model.id)?.thinkingLevels ?? [],
       })))
     }
-    if (state.modelId !== undefined) setModelId(state.modelId)
+    if (state.modelId !== undefined) {
+      setModelId(state.modelId)
+      setError(undefined)
+    }
     if (state.thinkingLevel !== undefined) setThinkingLevel(state.thinkingLevel)
   }, [state.models, state.modelId, state.thinkingLevel])
 
@@ -280,6 +283,7 @@ function SessionSharedChat({ state, drafts, ids, onSendReady }: { readonly state
 
   const abort = (): void => { void getAiBridge()?.session?.abort(sessionId).catch(() => {}) }
   const changeModel = async (next: string): Promise<void> => {
+    setError(undefined)
     setModelId(next)
     stateRef.current.onModelChange?.(next)
     const nextModel = models.find(model => model.id === next)
