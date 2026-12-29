@@ -2,7 +2,7 @@ import { spawn } from "node:child_process"
 import { appendFile, mkdir, mkdtemp, realpath, rm, stat, writeFile } from "node:fs/promises"
 import path from "node:path"
 
-import type { PermissionMode, SubappInstallation } from "@pi/shared-types"
+import { RESOURCE_LIMITS, type PermissionMode, type SubappInstallation } from "@pi/shared-types"
 import { SubappPackageError } from "./package-store.ts"
 
 type Approval = { revalidate: () => Promise<boolean>; stillValid: () => boolean }
@@ -74,7 +74,7 @@ export class SubappAiCommandRunner {
   async runReadOnly(input: { installation: SubappInstallation; program: string; args: readonly string[]; signal: AbortSignal; permissionMode?: PermissionMode }): Promise<{ exitCode: number; stdout: string; stderr: string }> {
     if (process.platform !== "darwin") throw new SubappPackageError("当前平台未启用 AI 命令沙箱。")
     const candidate = Object.hasOwn(readOnlyPrograms, input.program) ? readOnlyPrograms[input.program] : undefined
-    if (candidate === undefined || !Array.isArray(input.args) || input.args.length > 32 || input.args.some(arg => typeof arg !== "string" || Buffer.byteLength(arg, "utf8") > 1024 || hasUnsafeCharacters(arg)) || Buffer.byteLength(JSON.stringify(input.args), "utf8") > 8192) throw new SubappPackageError("只读命令或参数无效。")
+    if (candidate === undefined || !Array.isArray(input.args) || input.args.length > RESOURCE_LIMITS.subapp.maxReadOnlyCommandArgs || input.args.some(arg => typeof arg !== "string" || Buffer.byteLength(arg, "utf8") > RESOURCE_LIMITS.subapp.maxReadOnlyCommandArgBytes || hasUnsafeCharacters(arg)) || Buffer.byteLength(JSON.stringify(input.args), "utf8") > RESOURCE_LIMITS.subapp.maxReadOnlyCommandJsonBytes) throw new SubappPackageError("只读命令或参数无效。")
     const args = [...input.args]
     const grant = input.installation.grant
     const commandScopes = grant.scopedCapabilities.find(capability => capability.name === "command.run")?.scopes ?? []
@@ -122,7 +122,7 @@ export class SubappAiCommandRunner {
   async #readRoots(root: string, scopes: readonly string[]): Promise<string[]> {
     if (scopes.some(scope => scope.startsWith("workspace:") && scope !== `workspace:${this.#workspaceId}`)) throw new SubappPackageError("工作区读取授权无效。")
     const paths = scopes.filter(scope => !scope.startsWith("workspace:"))
-    if (paths.length > 16) throw new SubappPackageError("工作区读取范围过多。")
+    if (paths.length > RESOURCE_LIMITS.subapp.maxWorkspaceReadRoots) throw new SubappPackageError("工作区读取范围过多。")
     if (paths.length === 0) return [root]
     const resolved: string[] = []
     for (const value of paths) {
@@ -178,7 +178,7 @@ const runReadOnlyProgram = async (input: { root: string; job: string; profile: s
     if (input.signal.aborted) abort()
     const collect = (target: Buffer[], chunk: Buffer): void => {
       bytes += chunk.length
-      if (bytes > 65_536) { excessive = true; abort() }
+      if (bytes > RESOURCE_LIMITS.subapp.maxReadOnlyCommandOutputBytes) { excessive = true; abort() }
       else target.push(chunk)
     }
     child.stdout.on("data", (chunk: Buffer) => collect(stdout, chunk))
@@ -210,7 +210,7 @@ const runGit = async (input: { root: string; job: string; profile: string; param
     if (input.signal.aborted) abort()
     child.stdout.on("data", (chunk: Buffer) => {
       bytes += chunk.length
-      if (bytes > 65_536) { excessive = true; abort() }
+      if (bytes > RESOURCE_LIMITS.subapp.maxReadOnlyCommandOutputBytes) { excessive = true; abort() }
       else chunks.push(chunk)
     })
     child.once("error", () => { input.signal.removeEventListener("abort", abort); reject(new SubappPackageError("无法启动隔离 Git 命令。")) })

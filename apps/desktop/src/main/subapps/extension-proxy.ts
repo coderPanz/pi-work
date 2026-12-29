@@ -52,9 +52,7 @@ export interface SubappToolRpc {
 const packageIdPattern = /^[a-z][a-z0-9-]{0,63}$/
 const installationIdPattern = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/
 const toolNamePattern = /^[a-z][a-z0-9_]{0,63}$/
-const maxTools = 16
 const maxResultBytes = RESOURCE_LIMITS.subapp.toolResultBytes
-const maxToolTimeoutMs = 60_000
 
 const errorResult = (code: string, message: string) => ({
   isError: true,
@@ -166,14 +164,14 @@ export const createSubappExtensionProxy = (
 const validateManifest = (manifest: SubappExtensionManifest): void => {
   if (!packageIdPattern.test(manifest.packageId)) throw new Error("Subapp Extension Manifest packageId 无效。")
   if (!installationIdPattern.test(manifest.installationId)) throw new Error("Subapp Extension Manifest installationId 无效。")
-  if (manifest.tools.length === 0 || manifest.tools.length > maxTools)
-    throw new Error("Subapp Extension Manifest 的 tool 数量不在允许范围。")
+  if (manifest.tools.length === 0)
+    throw new Error("Subapp Extension Manifest 至少需要一个 tool。")
   const seen = new Set<string>()
   for (const tool of manifest.tools) {
     if (!toolNamePattern.test(tool.name) || seen.has(tool.name))
       throw new Error("Subapp Extension Manifest 包含无效或重复的 tool 名称。")
     if (tool.description.trim() === "") throw new Error("Subapp Extension Manifest tool 必须有描述。")
-    if (tool.timeoutMs !== undefined && (!Number.isInteger(tool.timeoutMs) || tool.timeoutMs < 1 || tool.timeoutMs > maxToolTimeoutMs))
+    if (tool.timeoutMs !== undefined && (!Number.isSafeInteger(tool.timeoutMs) || tool.timeoutMs < 1))
       throw new Error("Subapp Extension Manifest tool timeout 超出范围。")
     if (tool.maxResultBytes !== undefined && (!Number.isInteger(tool.maxResultBytes) || tool.maxResultBytes < 1 || tool.maxResultBytes > maxResultBytes))
       throw new Error("Subapp Extension Manifest tool 结果大小限制无效。")

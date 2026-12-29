@@ -40,7 +40,7 @@ export class SubappAiService {
 
   async run(request: { installationId: string; sessionName: string; profile: SubappAiProfile; model?: ModelRef; prompt: string; grantedCapabilities: readonly SubappCapabilityName[]; signal?: AbortSignal; onProgress?: (snapshot: ViewSnapshot) => void; conversationId?: string; toolContext?: unknown; subappTools?: SubappAiSubappTools } & ScopedAiToolProxies): Promise<{ output: string; textOutput?: string; chargedTokens: number; activity: SubappAiToolActivity }> {
     request.signal?.throwIfAborted()
-    if (request.prompt.length === 0 || request.prompt.length > RESOURCE_LIMITS.subapp.aiPromptBytes) throw new Error("Subapp AI prompt 无效或超过 32 KiB。")
+    if (request.prompt.length === 0 || request.prompt.length > RESOURCE_LIMITS.subapp.aiPromptBytes) throw new Error("Subapp AI prompt 无效或超过大小限制。")
     const sessionName = resolveAiSessionName(request.sessionName, request.conversationId)
     const lease = this.input.governor.acquire(request.installationId, sessionName)
     try {

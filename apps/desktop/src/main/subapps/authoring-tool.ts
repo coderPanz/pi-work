@@ -4,6 +4,7 @@ import path from "node:path"
 
 import { defineExtension, defineTool, type Extension, type ToolExecutionResult, type ToolRegistration } from "@earendil-works/pi-durable"
 import { Type } from "typebox"
+import { RESOURCE_LIMITS } from "@pi/shared-types"
 import type { SubappPlatform } from "./platform.ts"
 import { SubappPackageError } from "./package-store.ts"
 import { createSubappTemplate } from "./authoring-templates.ts"
@@ -41,7 +42,7 @@ const declarativeSchema = Type.Object({
   }, { additionalProperties: false }), { minItems: 1, maxItems: 8, description: "单个集合最多八个标量字段；文本最多 120 字符。" }),
 }, { additionalProperties: false })
 
-const diagnosticPathSchema = Type.Array(Type.Union([Type.String({ minLength: 1, maxLength: 128 }), Type.Integer({ minimum: 0, maximum: 10000 })]), { maxItems: 16 })
+const diagnosticPathSchema = Type.Array(Type.Union([Type.String({ minLength: 1, maxLength: 256 }), Type.Integer({ minimum: 0, maximum: 100000 })]), { maxItems: RESOURCE_LIMITS.subapp.maxDiagnosticPathSegments })
 const diagnosticBindingSchema = Type.Object({ from: Type.String({ pattern: "^[a-z][a-z0-9_]{0,63}$" }), sourcePath: diagnosticPathSchema, targetPath: diagnosticPathSchema })
 const diagnosticCaseSchema = Type.Object({
   method: Type.String({ pattern: "^[a-z][a-z0-9_]{0,63}$" }),
@@ -50,30 +51,30 @@ const diagnosticCaseSchema = Type.Object({
   expectedSubset: Type.Optional(Type.Any({ description: "可选的部分预期：对象只比较给定字段，可省略时间、随机 ID 等动态字段；数组长度和顺序精确匹配；不可与 expected 同时使用。" })),
   expectedError: Type.Optional(Type.Union([Type.Literal("invalid_argument"), Type.Literal("undeclared"), Type.Literal("execution_failed")], { description: "预期 Service 错误码，与输出预期及 saveAs 互斥；execution_failed 不区分具体业务异常。" })),
   saveAs: Type.Optional(Type.String({ pattern: "^[a-z][a-z0-9_]{0,63}$", description: "保存成功的临时结果供后续用例引用，不返回结果内容。" })),
-  bindings: Type.Optional(Type.Array(diagnosticBindingSchema, { maxItems: 8, description: "将先前成功结果中的值填入本用例已有的输入路径；空路径代表整个值。" })),
+  bindings: Type.Optional(Type.Array(diagnosticBindingSchema, { maxItems: RESOURCE_LIMITS.subapp.maxDiagnosticBindings, description: "将先前成功结果中的值填入本用例已有的输入路径；空路径代表整个值。" })),
 })
 
 const runtimeDiagnosticSchema = Type.Object({
   sourceDirectory: schema.properties.sourceDirectory,
-  setupCases: Type.Optional(Type.Array(diagnosticCaseSchema, { maxItems: 4, description: "在 Job 前顺序执行的 Service 用例，可用于准备临时数据；与 cases 合计最多四个。" })),
-  cases: Type.Optional(Type.Array(diagnosticCaseSchema, { maxItems: 4, description: "Job 后顺序执行的 Service 用例；与 setupCases 合计最多四个。" })),
+  setupCases: Type.Optional(Type.Array(diagnosticCaseSchema, { maxItems: RESOURCE_LIMITS.subapp.maxDiagnosticCases, description: "在 Job 前顺序执行的 Service 用例，可用于准备临时数据；与 cases 合计最多 100 个。" })),
+  cases: Type.Optional(Type.Array(diagnosticCaseSchema, { maxItems: RESOURCE_LIMITS.subapp.maxDiagnosticCases, description: "Job 后顺序执行的 Service 用例；与 setupCases 合计最多 100 个。" })),
   uiSteps: Type.Optional(Type.Array(Type.Object({
     action: Type.Union([Type.Literal("fill"), Type.Literal("click"), Type.Literal("exists"), Type.Literal("textIncludes")]),
-    selector: Type.String({ minLength: 1, maxLength: 256, description: "页面内 CSS 选择器。" }),
-    value: Type.Optional(Type.String({ maxLength: 512, description: "fill 的输入值或 textIncludes 的预期文本；其他操作不得提供。" })),
-  }), { minItems: 1, maxItems: 8, description: "可选页面交互和断言，按准备 Service 用例之后、Job 与结果用例之前执行；启用时允许最多 16 次页面 Service 调用。" })),
+    selector: Type.String({ minLength: 1, maxLength: 1024, description: "页面内 CSS 选择器。" }),
+    value: Type.Optional(Type.String({ maxLength: 4096, description: "fill 的输入值或 textIncludes 的预期文本；其他操作不得提供。" })),
+  }), { minItems: 1, maxItems: RESOURCE_LIMITS.subapp.maxDiagnosticUiSteps, description: "可选页面交互和断言，按准备 Service 用例之后、Job 与结果用例之前执行；启用时允许最多 200 次页面 Service 调用。" })),
   temporaryStorage: Type.Optional(Type.Boolean({ description: "可选地使用独立空的临时 KV、records 和 Blob 存储；不会访问真实应用数据。" })),
   networkFixtures: Type.Optional(Type.Array(Type.Object({
-    url: Type.String({ maxLength: 2048 }), method: Type.String({ minLength: 1, maxLength: 64 }),
-    status: Type.Integer({ minimum: 200, maximum: 599 }), body: Type.String({ maxLength: 65536 }),
-  }), { maxItems: 4, description: "仅返回这些模拟响应，不请求真实网络。" })),
+    url: Type.String({ maxLength: 8192 }), method: Type.String({ minLength: 1, maxLength: 64 }),
+    status: Type.Integer({ minimum: 200, maximum: 599 }), body: Type.String({ maxLength: 131072 }),
+  }), { maxItems: RESOURCE_LIMITS.subapp.maxDiagnosticFixtures, description: "仅返回这些模拟响应，不请求真实网络。" })),
   aiFixtures: Type.Optional(Type.Array(Type.Object({
     sessionName: Type.String({ pattern: "^[a-z][a-z0-9-]{0,63}$" }),
     profile: Type.Union([Type.Literal("analysis"), Type.Literal("coding-readonly"), Type.Literal("coding-workspace"), Type.Literal("coding-git"), Type.Literal("coding-networked"), Type.Literal("automation")]),
-    prompt: Type.String({ minLength: 1, maxLength: 32768 }), output: Type.String({ maxLength: 65536 }),
-  }), { maxItems: 4, description: "按会话名、profile 和 prompt 精确匹配的 AI 模拟响应；不调用真实模型，不运行 AI 工具。" })),
+    prompt: Type.String({ minLength: 1, maxLength: 131072 }), output: Type.String({ maxLength: 131072 }),
+  }), { maxItems: RESOURCE_LIMITS.subapp.maxDiagnosticFixtures, description: "按会话名、profile 和 prompt 精确匹配的 AI 模拟响应；不调用真实模型，不运行 AI 工具。" })),
   jobInput: Type.Optional(Type.Record(Type.String(), Type.Any(), { description: "可选通过独立临时调度器执行一次 jobs.handle，不使用生产任务队列。" })),
-  jobBindings: Type.Optional(Type.Array(diagnosticBindingSchema, { maxItems: 8, description: "将前置用例的结果填入 jobInput。" })),
+  jobBindings: Type.Optional(Type.Array(diagnosticBindingSchema, { maxItems: RESOURCE_LIMITS.subapp.maxDiagnosticBindings, description: "将前置用例的结果填入 jobInput。" })),
   expectedEventJobs: Type.Optional(Type.Integer({ minimum: 0, maximum: 4, description: "可选断言临时事务事件 Job 数量；需要临时存储和 jobs.manage，仅统计成功进入临时调度器的事务事件。" })),
 })
 
@@ -119,12 +120,13 @@ export const createSubappAuthoringExtension = (input: { platform: SubappPlatform
     name: "subapp-authoring",
     sections: [{
       key: "subapp_creation_progress",
-      render: () => "当用户要求创建或修改 SubApp 时，先确定 WorkPi 主工作区 subapps/ 下的源码目录（例如 subapps/weekly-report）并调用 report_subapp_progress 标记需求理解开始。当前会话若是任务工作区，主工作区 subapps 已默认内置读写授权，修改已有应用时请写入主工作区绝对路径，不要误写到任务工作区的临时副本。识别富文本、Markdown 或其他通用能力后，在写 UI 或选择依赖前调用 find_subapp_capabilities；优先采用匹配的共享模块，并使用返回的清单字段、类型与例子。没有匹配项时再选择源码快照内的实现。单集合记录管理需求可将业务字段整理为 create_declarative_subapp 的声明，自动生成模型、CRUD Service 和 Web 页面；其余需求可调用 create_subapp_template 创建 web、react 或 vue 模板，然后按需求修改 manifest、UI 和 Service。声明生成仅是起点；复杂规则、关系、后台任务或升级迁移应按需求补充，不能宣称自动覆盖。每个阶段开始、完成或失败时分别上报，phase 依次为 understanding、planning、building、verifying；同一任务始终使用相同的 sourceDirectory、应用名称和 packageId，修改已有应用时不得改 packageId，否则会被视为新应用。使用 inspect_subapp 检查源码；本地 UI 还可使用 diagnose_subapp，依次执行 setupCases、uiSteps、jobInput 和 cases，前后 Service 用例合计最多四个。uiSteps 可填入、点击、断言元素或文本，启用后页面可在临时 Runtime 中调用 Service；最多八步、16 次页面 Service 调用，每步最多三秒。可选择 temporaryStorage 使用独立空存储，jobInput 和事务事件通过独立临时调度器运行，共享该临时数据；networkFixtures 和 aiFixtures 只返回显式模拟响应，不访问真实服务或模型。编写用例前先核对 Service 的实际返回结构：expected 精确匹配全部字段和数值；含时间、随机 ID 等动态字段时使用 expectedSubset 只断言稳定字段，数组长度与顺序仍须完全匹配，勿用空字符串或占位符假装动态值。前置用例失败会跳过后续步骤，应先根据失败用例的代码和字段位置修正，不要重复相同断言。可用 saveAs 保存前一个成功用例的结果，并用 bindings 的 from、sourcePath、targetPath 将值填入已有输入路径；jobBindings 只能引用 setupCases。可用 expectedError 检查非法输入、未声明方法或执行失败，但 execution_failed 不能说明具体失败原因。根据结构化诊断修复，每类检查对每个源码目录最多三次失败，达到上限应停止修复并向用户报告。运行诊断没有真实授权、真实网络、模型或生产任务队列，跳过需要其他 capability 的用例，不能声称完整业务已验证。检查后调用 prepare_subapp_install；若 packageId 已存在，主窗口会提示更新原应用。普通对话无需调用该工具。",
+      render: () => "当用户要求创建或修改 SubApp 时，先确定 WorkPi 主工作区 subapps/ 下的源码目录（例如 subapps/weekly-report）并调用 report_subapp_progress 标记需求理解开始。当前会话若是任务工作区，主工作区 subapps 已默认内置读写授权，修改已有应用时请写入主工作区绝对路径，不要误写到任务工作区的临时副本。识别富文本、Markdown 或其他通用能力后，在写 UI 或选择依赖前调用 find_subapp_capabilities；优先采用匹配的共享模块，并使用返回的清单字段、类型与例子。没有匹配项时再选择源码快照内的实现。单集合记录管理需求可将业务字段整理为 create_declarative_subapp 的声明，自动生成模型、CRUD Service 和 Web 页面；其余需求可调用 create_subapp_template 创建 web、react 或 vue 模板，然后按需求修改 manifest、UI 和 Service。声明生成仅是起点；复杂规则、关系、后台任务或升级迁移应按需求补充，不能宣称自动覆盖。每个阶段开始、完成或失败时分别上报，phase 依次为 understanding、planning、building、verifying；同一任务始终使用相同的 sourceDirectory、应用名称和 packageId，修改已有应用时不得改 packageId，否则会被视为新应用。使用 inspect_subapp 检查源码；本地 UI 还可使用 diagnose_subapp，依次执行 setupCases、uiSteps、jobInput 和 cases，前后 Service 用例合计最多 100 个。uiSteps 可填入、点击、断言元素或文本，启用后页面可在临时 Runtime 中调用 Service；最多 100 步、200 次页面 Service 调用，每步最多三秒。可选择 temporaryStorage 使用独立空存储，jobInput 和事务事件通过独立临时调度器运行，共享该临时数据；networkFixtures 和 aiFixtures 只返回显式模拟响应，不访问真实服务或模型。编写用例前先核对 Service 的实际返回结构：expected 精确匹配全部字段和数值；含时间、随机 ID 等动态字段时使用 expectedSubset 只断言稳定字段，数组长度与顺序仍须完全匹配，勿用空字符串或占位符假装动态值。前置用例失败会跳过后续步骤，应先根据失败用例的代码和字段位置修正，不要重复相同断言。可用 saveAs 保存前一个成功用例的结果，并用 bindings 的 from、sourcePath、targetPath 将值填入已有输入路径；jobBindings 只能引用 setupCases。可用 expectedError 检查非法输入、未声明方法或执行失败，但 execution_failed 不能说明具体失败原因。根据结构化诊断修复，每类检查对每个源码目录最多三次失败，达到上限应停止修复并向用户报告。运行诊断没有真实授权、真实网络、模型或生产任务队列，跳过需要其他 capability 的用例，不能声称完整业务已验证。检查后调用 prepare_subapp_install；若 packageId 已存在，主窗口会提示更新原应用。普通对话无需调用该工具。",
     }, {
       key: "subapp_creation_runtime",
       render: () => [
         "SubApp 使用隔离的本地 Web UI 和按需 Service，不要假设可以启动 Node、Python、HTTP 服务器或访问 Node/Electron API。新应用优先使用 formatVersion: 2、apiVersion: 1，manifest 固定入口为 ui/index.html 和 service/index.js；源码中的 Service 入口是 service/index.ts。静态 UI 直接复制；ui/src/main.ts、main.tsx、main.js 或 main.jsx 启用固定 esbuild 构建，入口必须唯一，index.html 加载 ./app.js。内置固定 React、react-dom/client、react/jsx-runtime 和 Vue runtime；Vue 使用 JS/TS 渲染函数，不支持单文件组件。构建禁网且不安装依赖，其他源码依赖必须位于源码快照内。新模板包含 pi-controls.css 表单样式；React 模板还包含 ui/src/pi-select.tsx，可按需导入 Select，用 label、value、options、onChange 和 searchable 构建键盘可操作的自定义下拉框。无需的控件不要凭空添加。模板默认使用基础 Web / React / Vue 起点；需要结构化记录时可使用声明式生成或按需声明 storage.records 等最小权限，避免添加不必要的权限。",
         "所有 SubApp（包括使用本工具新建或 AI 生成的新应用）默认继承主应用全部权限：本机文件、命令、网络、存储与 AI 等运行时能力无需在 manifest capabilities 中逐项申请即可使用。capabilities 仅保留为同步共享模块和方法元数据声明；Service 方法仍应如实填写 requiredCapabilities，但不得以缺少权限为由限制新应用或提示用户逐项授权。",
+        "manifest.extension.tools 不设固定数量上限（名称为 ^[a-z][a-z0-9_]{0,63}$ 且全局唯一）；但为控制模型工具表规模，同类能力仍建议合并为一个工具并用参数区分，不要为每个动作各建一个 tool。",
         "模板还提供离线图标：React 可从 ui/src/pi-icon.tsx 导入 PiIcon，Web 可加载 ui/pi-icons.js 并使用 PiIcons.svg(name) 或 data-pi-icon 加 PiIcons.mount()；保留 ui/pi-icons-license.txt。图标按钮必须提供可访问名称。不要引入额外图标库或远程资源。",
         "普通 UI 和 Service 默认可使用浏览器 fetch、WebSocket（受目标服务 CORS 和应用自身 CSP 约束）；piSubapp.network.fetch(url, method) 是只接收地址和方法的宿主代理，支持重定向，不能传请求体或自定义请求头。临时诊断仅可用 networkFixtures，App RPC 的只读 Service 仅可加载本安装的包资源与内存资源。外部 iframe 和顶层外部 UI 仍需 external.embed 授权。",
         "如需用户浏览网页，可在当前可见的本地 UI 通过 supports(\"browser.open\") 检测并调用 window.piSubapp.browser.open(完整 HTTP 或 HTTPS 网址)。宿主在子应用旁打开独立浏览器，不暴露网页 DOM 或登录数据；Service 和后台任务不能调用。调用成功仅表示请求已接受，运行诊断只模拟调用，不能证明真实网页加载成功。旧宿主不可用时应提示用户。",

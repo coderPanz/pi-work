@@ -1,5 +1,6 @@
 import type { JsonValue } from "@earendil-works/chord"
 import type { SubappRecordCondition, SubappRecordFilter, SubappRecordMutation, SubappRecordQuery, SubappStorageTransactionAction, SubappStorageTransactionCondition } from "@pi/shared-types"
+import { RESOURCE_LIMITS } from "@pi/shared-types"
 import { isServiceJson } from "./service-schema.ts"
 import { StorageDeniedError } from "./storage-policy.ts"
 
@@ -26,7 +27,7 @@ export const assertBlobId = (value: string): void => {
 export const parseValue = (value: string): JsonValue => JSON.parse(value) as JsonValue
 
 export const parseRecordConditions = (input: unknown): readonly SubappRecordCondition[] => {
-  if (!Array.isArray(input) || input.length === 0 || input.length > 100) throw new StorageDeniedError("Records 条件须为 1 至 100 项。")
+  if (!Array.isArray(input) || input.length === 0 || input.length > RESOURCE_LIMITS.subapp.maxStorageOperations) throw new StorageDeniedError("Records 条件须为 1 至 1000 项。")
   for (const item of input) {
     if (typeof item !== "object" || item === null || Array.isArray(item)) throw new StorageDeniedError("Records 条件无效。")
     const { collection, key, exists } = item as Record<string, unknown>
@@ -40,7 +41,7 @@ export const parseRecordConditions = (input: unknown): readonly SubappRecordCond
 }
 
 export const parseRecordMutations = (input: unknown): readonly SubappRecordMutation[] => {
-  if (!Array.isArray(input) || input.length === 0 || input.length > 100 || !isServiceJson(input)) throw new StorageDeniedError("Records 批量操作须为 1 至 100 项，总大小不超过 64 KiB 的 JSON。")
+  if (!Array.isArray(input) || input.length === 0 || input.length > RESOURCE_LIMITS.subapp.maxStorageOperations || !isServiceJson(input)) throw new StorageDeniedError("Records 批量操作须为 1 至 1000 项，总大小不超过服务 JSON 限额。")
   for (const item of input) {
     if (typeof item !== "object" || item === null || Array.isArray(item)) throw new StorageDeniedError("Records 批量操作无效。")
     const { type, collection, key } = item as Record<string, unknown>
@@ -54,7 +55,7 @@ export const parseRecordMutations = (input: unknown): readonly SubappRecordMutat
 }
 
 export const parseTransactionConditions = (input: unknown, allowKv: boolean): readonly SubappStorageTransactionCondition[] => {
-  if (!Array.isArray(input) || input.length > 100) throw new StorageDeniedError("存储事务条件须为 0 至 100 项。")
+  if (!Array.isArray(input) || input.length > RESOURCE_LIMITS.subapp.maxStorageOperations) throw new StorageDeniedError("存储事务条件须为 0 至 1000 项。")
   for (const item of input as unknown[]) {
     if (allowKv && typeof item === "object" && item !== null && !Array.isArray(item) && (item as Record<string, unknown>)["type"] === "kv") {
       const condition = item as Record<string, unknown>
@@ -70,12 +71,12 @@ export const parseTransactionConditions = (input: unknown, allowKv: boolean): re
 
 export const parseCallbackTransaction = (revision: unknown, actions: unknown): { revision: number; actions: readonly SubappStorageTransactionAction[] } => {
   if (typeof revision !== "number" || !Number.isSafeInteger(revision) || revision < 0) throw new StorageDeniedError("存储事务版本无效。")
-  if (!Array.isArray(actions) || actions.length > 100 || actions.some(item => typeof item !== "object" || item === null || Array.isArray(item) || !["kv.set", "kv.delete", "put", "delete"].includes((item as Record<string, unknown>)["type"] as string))) throw new StorageDeniedError("回调事务仅支持 KV 和记录写入操作。")
+  if (!Array.isArray(actions) || actions.length > RESOURCE_LIMITS.subapp.maxStorageOperations || actions.some(item => typeof item !== "object" || item === null || Array.isArray(item) || !["kv.set", "kv.delete", "put", "delete"].includes((item as Record<string, unknown>)["type"] as string))) throw new StorageDeniedError("回调事务仅支持 KV 和记录写入操作。")
   return { revision, actions: actions as SubappStorageTransactionAction[] }
 }
 
 export const parseTransactionActions = (input: unknown, allowKv: boolean, allowEmpty = false): readonly SubappStorageTransactionAction[] => {
-  if (!Array.isArray(input) || (!allowEmpty && input.length === 0) || input.length > 100) throw new StorageDeniedError("Records 事务操作数量无效。")
+  if (!Array.isArray(input) || (!allowEmpty && input.length === 0) || input.length > RESOURCE_LIMITS.subapp.maxStorageOperations) throw new StorageDeniedError("Records 事务操作数量无效。")
   for (const item of input as unknown[]) {
     if (typeof item !== "object" || item === null || Array.isArray(item)) throw new StorageDeniedError("Records 事务操作无效。")
     const action = item as Record<string, unknown>
@@ -109,7 +110,7 @@ export const parseRecordQuery = (input: unknown): SubappRecordQuery => {
     if (Buffer.from(after, "utf8").toString("utf8") !== after) throw new StorageDeniedError("Records 查询游标无效。")
   }
   if (filters !== undefined) {
-    if (!Array.isArray(filters) || filters.length > 8) throw new StorageDeniedError("Records 查询最多支持 8 个过滤条件。")
+    if (!Array.isArray(filters) || filters.length > RESOURCE_LIMITS.subapp.maxStorageFilters) throw new StorageDeniedError("Records 查询最多支持 8 个过滤条件。")
     for (const filter of filters) {
       if (typeof filter !== "object" || filter === null || Array.isArray(filter)) throw new StorageDeniedError("Records 查询过滤条件无效。")
       const keys = Object.keys(filter)

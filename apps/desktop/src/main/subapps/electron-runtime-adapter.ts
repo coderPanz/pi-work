@@ -5,6 +5,7 @@ import { isDeepStrictEqual } from "node:util"
 
 import { ipcMain, nativeTheme, protocol, session, WebContentsView } from "electron"
 import type { BrowserWindow, WebContents } from "electron"
+import { RESOURCE_LIMITS } from "@pi/shared-types"
 import type { SubappAppCall, SubappAppCallerTarget, SubappAppCallSource, SubappDataOperationManifest, SubappDataOperationTarget, SubappInstallation, SubappPackageManifest, SubappSdkRequest, SubappServiceMethod, SubappServiceResult, ViewSnapshot } from "@pi/shared-types"
 import type { SubappJobExecutor } from "./job-scheduler.ts"
 import type { SubappToolRpc, SubappToolRpcResponse } from "./extension-proxy.ts"
@@ -40,7 +41,7 @@ const pendingServiceCalls = new Map<string, { senderId: number; resolve: (value:
 const pendingToolCalls = new Map<string, { installationId: string; resolve: (response: SubappToolRpcResponse) => void; timer: ReturnType<typeof setTimeout> }>()
 const activeJobByInstallation = new Map<string, { jobId: string; occurrenceId: string; signal: AbortSignal }>()
 const pendingJobs = new Map<string, { installationId: string; executionId: string; cancelled: boolean; finishCancellation: () => Promise<void>; resolve: () => void; reject: (error: Error) => void; reportProgress: (progress: { current: number; total?: number; message?: string }) => Promise<void> }>()
-const toolTimeoutMs = 60_000
+const toolTimeoutMs = RESOURCE_LIMITS.subapp.toolTimeoutMs
 const jobCancellationGraceMs = 500
 const installedProtocolSessions = new WeakSet<object>()
 
@@ -149,7 +150,7 @@ export const createElectronSubappToolRpc = (): SubappToolRpc => ({
     const service = serviceSenders.get(request.installationId)
     if (service === undefined || service.isDestroyed()) return { ok: false, code: "runtime_unavailable", message: "Subapp Service Runtime 未运行。" }
     if (signal?.aborted) return { ok: false, code: "cancelled", message: "Subapp Tool 调用已取消。" }
-    const timeoutMs = request.timeoutMs !== undefined && Number.isInteger(request.timeoutMs) && request.timeoutMs >= 1 && request.timeoutMs <= 60_000 ? request.timeoutMs : toolTimeoutMs
+    const timeoutMs = request.timeoutMs !== undefined && Number.isInteger(request.timeoutMs) && request.timeoutMs >= 1 && request.timeoutMs <= RESOURCE_LIMITS.subapp.serviceMaxTimeoutMs ? request.timeoutMs : toolTimeoutMs
     return await new Promise<SubappToolRpcResponse>(resolve => {
       let settled = false
       const handle: { timer?: ReturnType<typeof setTimeout>; onAbort?: () => void } = {}
@@ -667,7 +668,7 @@ class ElectronSubappRuntime implements SubappRuntimeHandle {
         if (this.#diagnostic && !this.#diagnosticUiCalls) return serviceError("denied", "诊断期间 UI 不自动调用 Service。")
         if (source !== "ui" || this.#externalUi !== undefined) return serviceError("denied", "仅本地 UI 可以调用 Service。")
         if (this.#diagnostic && this.#diagnosticUiClosed) { this.#recordDiagnosticUiServiceFailure(request.payload, "denied"); return serviceError("denied", "页面诊断交互阶段已结束。") }
-        if (this.#diagnostic && this.#diagnosticUiServiceCalls >= 16) { this.#recordDiagnosticUiServiceFailure(request.payload, "denied"); return serviceError("denied", "页面诊断的 Service 调用已达上限。") }
+        if (this.#diagnostic && this.#diagnosticUiServiceCalls >= RESOURCE_LIMITS.subapp.maxDiagnosticPageServiceCalls) { this.#recordDiagnosticUiServiceFailure(request.payload, "denied"); return serviceError("denied", "页面诊断的 Service 调用已达上限。") }
         if (this.#diagnostic) this.#diagnosticUiServiceCalls += 1
         if (this.#diagnostic) await this.#uiReady
         if (this.#stopping) return serviceError("runtime_unavailable", "Subapp Runtime 正在停止。")
@@ -767,7 +768,7 @@ class ElectronSubappRuntime implements SubappRuntimeHandle {
         const rpc = action === "call" && isAppCall(request) ? request : undefined
         const data = action === "data.call" ? readDataCall(command["operation"], request) : undefined
         if (rpc === undefined && data === undefined) return { requestId: randomUUID(), ...serviceError("invalid_argument", "应用调用参数无效。") }
-        if (pending.size >= 16 || pending.has(callId)) return { requestId: randomUUID(), ...serviceError("busy", "此应用的并发调用已达上限。") }
+        if (pending.size >= RESOURCE_LIMITS.subapp.maxServiceConcurrentSdkCalls || pending.has(callId)) return { requestId: randomUUID(), ...serviceError("busy", "此应用的并发调用已达上限。") }
         const controller = new AbortController()
         pending.set(callId, controller)
         const signal = AbortSignal.any([controller.signal, this.#lifetime.signal])
@@ -837,7 +838,7 @@ class ElectronSubappRuntime implements SubappRuntimeHandle {
     } : data === undefined ? this.#methods.get(method) : { ...data, inputSchema: dataServiceInput(data) }
     if (declaration === undefined || !declaration.allowedCallers.includes(hostCall?.source ?? "ui")) return serviceError("undeclared", "Service 方法未声明或未向调用方公开。")
     if (aiProgress !== undefined && (ui === undefined || aiProgress !== true || !this.#installation.grant.capabilities.includes("ai.run"))) return serviceError("invalid_argument", "AI 进度仅可用于已继承 ai.run 权限的 Service 方法。")
-    const maxTimeout = hostCall?.queued === true || declaration.requiredCapabilities.includes("ai.run") || this.#installation.grant.capabilities.includes("ai.run") ? 300_000 : 30_000
+    const maxTimeout = hostCall?.queued === true || declaration.requiredCapabilities.includes("ai.run") || this.#installation.grant.capabilities.includes("ai.run") ? RESOURCE_LIMITS.subapp.serviceMaxTimeoutMs : RESOURCE_LIMITS.subapp.serviceDefaultTimeoutMs
     if (timeoutMs !== undefined && (!Number.isInteger(timeoutMs) || typeof timeoutMs !== "number" || timeoutMs < 1 || timeoutMs > maxTimeout)) return serviceError("invalid_argument", `Service 调用超时必须为 1 至 ${maxTimeout} 毫秒。`)
     if (!isServiceJson(input) || !matchesServiceSchema(input, declaration.inputSchema)) return serviceError("invalid_argument", "Service 方法输入不符合声明。")
     if (declaration.requiredCapabilities.some(capability => capability !== "network.fetch" && capability !== "network.directFetch" && !this.#installation.grant.capabilities.includes(capability))) return serviceError("denied", "Service 方法所需能力未获授权。")
@@ -871,7 +872,7 @@ class ElectronSubappRuntime implements SubappRuntimeHandle {
     this.#activeServiceCall = record
     const abort = (): void => record.cancel("cancelled")
     hostCall?.signal.addEventListener("abort", abort, { once: true })
-    const timer = setTimeout(() => record.cancel("timeout"), typeof timeoutMs === "number" ? timeoutMs : hostCall?.queued === true ? maxTimeout : 30_000)
+    const timer = setTimeout(() => record.cancel("timeout"), typeof timeoutMs === "number" ? timeoutMs : hostCall?.queued === true ? maxTimeout : RESOURCE_LIMITS.subapp.serviceDefaultTimeoutMs)
     try {
       // 与常驻 Service 使用不同的内存 Session；销毁本次调用不应影响 Job 或 Tool。
       const partition = `subapp-${hostCall === undefined ? "rpc" : "host-rpc"}-${this.#installation.installationId}`

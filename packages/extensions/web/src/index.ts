@@ -50,7 +50,7 @@ export function createWebSearchExtension(): Extension<ToolRegistration> {
             const answer = response.providerErrors?.length && response.providerResponses
               ? response.providerResponses.map(item => `## ${item.provider}\n\n${item.answer}`).join("\n\n")
               : response.answer
-            responses.push({ query, provider: response.provider, answer: answer.slice(0, 12000), sources: response.results.slice(0, 20).map(source => ({ title: source.title.slice(0, 500), url: source.url, snippet: source.snippet.slice(0, 2000) })), ...(response.providerErrors?.length ? { providerErrors: response.providerErrors.map(failure => ({ provider: failure.provider, error: "搜索失败，请检查该服务的网络和配置。" })) } : {}) })
+            responses.push({ query, provider: response.provider, answer: answer.slice(0, 32000), sources: response.results.slice(0, 50).map(source => ({ title: source.title.slice(0, 1000), url: source.url, snippet: source.snippet.slice(0, 4000) })), ...(response.providerErrors?.length ? { providerErrors: response.providerErrors.map(failure => ({ provider: failure.provider, error: "搜索失败，请检查该服务的网络和配置。" })) } : {}) })
           } catch (error) {
             if (context.abortSignal?.aborted) throw error
             failures += 1

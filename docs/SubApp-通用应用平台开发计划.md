@@ -243,6 +243,7 @@ flowchart TB
 **交付**：Agent 可创建、验证并准备安装真实业务应用的端到端流程。
 **状态**：限定范围内的开发能力已接入；勾选仅表示开发接入，不代表行为或端到端验收通过。
 
+- [x] **Extension Tool 数量**：`manifest.extension.tools` 不再设置固定数量上限（保留非空、名称唯一、Schema/timeout/结果大小校验）；同类能力仍建议合并为带参数的工具以控制模型工具表规模。
 - [x] **受控模板和构建**：提供 `create_subapp_template` 创建 Web、React 和 Vue 基础模板，按需选择仅支持 Web 的任务清单业务起点，包含 records 模型、Service 和后台任务；宿主固定 esbuild、React 和 Vue 版本，在禁网沙箱中构建源码快照且不安装依赖。编译失败可报告有限的错误类别与源码位置，不回传原始编译器输出。Vue 使用 JS/TS 渲染函数，不支持单文件组件；TypeScript 不做类型检查。保留旧静态 UI 模式，新增构建能力和收紧后的沙箱尚未行为验证。
 - [x] **需求生成**：`create_declarative_subapp` 接受单集合及最多八个文本、数字或布尔字段，生成 Web 页面、CRUD Service、v3 模型和声明文件；不覆盖已有目录，不自动安装。已有模型升级、多集合关系、复杂业务及后台任务需继续编写源码。主对话 authoring 指引已覆盖 manifest、方法、数据模型、任务和最小权限，Agent 可基于模板修改源码，任务清单起点随桌面构建分发并仅在按需选择时声明数据和任务权限；尚未验证打包应用、模板生成或从自然语言自动生成并完整运行应用。
 - [x] **诊断与修复**：`inspect_subapp` 提供 manifest、构建和静态包的分阶段结构化诊断，声明 AI 时提示当前平台未配置 runner，但不验证凭证或服务；`diagnose_subapp` 使用临时内存 Session 检查本地 UI/Service 启动及最多四个 Service 用例。可选独立空 KV、records 和 Blob 存储、独立临时调度器中的手动 Job 与事务事件，以及最多四个网络模拟响应和四个精确匹配的 AI 模拟响应；AI 模拟复用 SDK 输出 Schema 校验，不调用模型或工具。可选择最多八步页面填值、点击和元素/文本断言，启用后页面在临时 Runtime 中最多发起 16 次 Service 调用，每步和调用最多三秒；启动调用完成后执行前置准备，再依次执行页面步骤、Job 和后续 Service 用例；页面步骤后等待临时事务事件。Job 与前置准备及后续 Service 用例按顺序共享临时存储；两组方法合计最多四个，准备或指定 Job 未完成时跳过后续步骤，临时调度器最多保留四个应用任务。用例可精确匹配或按对象字段匹配结果，可在内存中命名成功结果并绑定后续用例和 Job 的输入，也可断言临时事务事件任务数量及有限的预期错误码；通用执行失败码不能证明具体业务异常。缺少能力和常见错误提供提示，没有断言或提供的网络、AI 模拟响应未全部使用时标记诊断不完整。Job 不使用生产任务队列，网络不访问真实服务；其他能力被拒绝，外部 UI 不支持。启动限时 8 秒、用例及 Job 各限时 3 秒，每进程最多并发一次、总共 16 次；两类诊断各按扩展实例和源码目录限制 15 分钟内三次失败，成功清除。这些限制不是跨进程配额，异常退出可能遗留临时目录。安装候选仍需用户审核；页面交互诊断、临时诊断、生产队列与完整业务尚未行为验证。
@@ -288,3 +289,11 @@ flowchart TB
 | 兼容性 | 旧 manifest/SDK、现有 Tool 和 Job、外部 UI、旧数据与 grant |
 
 可复用根目录 [package.json](../package.json) 中的 `m1:subapps:runtime-e2e`、`m1:subapps:embed-e2e`、`m6:subapps:job-scheduler`、`m7:subapps:storage-migrations`、`m8:subapps:package-trust`、`m8:subapps:publisher-registry`、`m10:subapps:authoring-tool` 和 `verify:subapps`；新增能力使用现有检查与必要的手动验证。在受限环境无法启动 Electron 或本地 IPC 时应标记为未验证，不得报告为通过。
+
+
+## 限制治理原则
+
+- 安全边界（路径隔离、敏感文件、危险命令、超时/取消、包与输出上限）保留并集中到 `RESOURCE_LIMITS.subapp`。
+- 功能门槛型限制尽量去除或放宽：已取消 Extension Tool 数量上限、项目命令白名单、固定 60 秒工具超时、诊断/声明式/数据互联的低数量限制。
+- SubApp 默认继承主应用本机文件与命令能力；profile 用于收窄工作区/项目/网络工具集合，`host.read/write/shell` 对所有 profile 保留。
+- bash 工作区快照改为尽力快照：超过 20,000 文件或 1 GiB 时保留已复制部分，不阻塞命令执行。

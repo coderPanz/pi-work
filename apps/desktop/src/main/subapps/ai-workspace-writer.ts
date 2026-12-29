@@ -117,7 +117,7 @@ export class SubappAiWorkspaceWriter {
   }
 
   async #parent(relativePath: string, scopes: readonly string[]): Promise<string> {
-    if (typeof relativePath !== "string" || relativePath.length === 0 || relativePath.length > 1_024 || path.isAbsolute(relativePath) || containsUnsafeCharacters(relativePath, false) || relativePath.split(/[\\/]/).some(part => part === "" || part === "." || part === "..") || relativePath.includes("\\")) throw new SubappPackageError("文件路径必须是工作区内的相对路径。")
+    if (typeof relativePath !== "string" || relativePath.length === 0 || relativePath.length > 4_096 || path.isAbsolute(relativePath) || containsUnsafeCharacters(relativePath, false) || relativePath.split(/[\\/]/).some(part => part === "" || part === "." || part === "..") || relativePath.includes("\\")) throw new SubappPackageError("文件路径必须是工作区内的相对路径。")
     const target = path.resolve(this.#root, relativePath)
     const root = await realpath(this.#root)
     const parent = await realpath(path.dirname(target)).catch(() => { throw new SubappPackageError("目标目录不存在。") })

@@ -141,7 +141,7 @@ async function dispatchAiSessionOperation(
       ...(input.onAiProgress === undefined ? {} : { onProgress: input.onAiProgress }),
     })
     await deps.charge?.({ installationId: installation.installationId, jobId: input.jobId, occurrenceId: input.occurrenceId, resource: "aiTokens", amount: result.chargedTokens, consumed: true })
-    if (Buffer.byteLength(result.output, "utf8") > RESOURCE_LIMITS.subapp.aiOutputBytes) throw new SubappPackageError("AI 输出超过 64 KiB 限制。")
+    if (Buffer.byteLength(result.output, "utf8") > RESOURCE_LIMITS.subapp.aiOutputBytes) throw new SubappPackageError("AI 输出超过大小限制。")
     return result
   }
   if (request.operation === "ai.session.abort") {

@@ -1,4 +1,4 @@
-import { EntryKind, messageContentText, type JsonObject, type ViewSnapshot } from "@pi/shared-types"
+import { EntryKind, messageContentText, RESOURCE_LIMITS, type JsonObject, type ViewSnapshot } from "@pi/shared-types"
 
 const object = (value: unknown): Record<string, unknown> | undefined => typeof value === "object" && value !== null && !Array.isArray(value) ? value as Record<string, unknown> : undefined
 const text = (value: unknown, max: number): string => typeof value === "string" ? value.slice(0, max) : ""
@@ -11,7 +11,7 @@ export function subappAiProgress(snapshot: ViewSnapshot, afterEntry: number): Vi
     kind: entry.kind,
     model: (entry.model ?? []).flatMap(raw => {
       const message = object(raw)
-      if (message?.["role"] === "toolResult") return [{ role: "toolResult", toolCallId: text(message["toolCallId"], 128), toolName: text(message["toolName"], 128), isError: message["isError"] === true, content: [{ type: "text", text: messageContentText(message).slice(0, 2000) }] }]
+      if (message?.["role"] === "toolResult") return [{ role: "toolResult", toolCallId: text(message["toolCallId"], 128), toolName: text(message["toolName"], 128), isError: message["isError"] === true, content: [{ type: "text", text: messageContentText(message).slice(0, RESOURCE_LIMITS.subapp.aiProgressToolOutputChars) }] }]
       if (message?.["role"] !== "assistant") return []
       return [{ role: "assistant", content: blocks(message["content"]) }]
     }),
@@ -28,15 +28,15 @@ export function subappAiProgress(snapshot: ViewSnapshot, afterEntry: number): Vi
   const projected: JsonObject = { tools }
   if (message !== undefined) projected["generation"] = { message: { role: "assistant", content: blocks(message["content"]) } }
   const result: ViewSnapshot = { conversation: { id: snapshot.conversation.id }, entries, docs: { "pi.live": projected } }
-  // 单帧遵守 SDK 64 KiB 限额，优先保留当前生成和最近的工具结果。
-  const tooLarge = (): boolean => Buffer.byteLength(JSON.stringify(result), "utf8") > 60 * 1024
+  // 单帧遵守 SDK 进度限额，优先保留当前生成和最近的工具结果。
+  const tooLarge = (): boolean => Buffer.byteLength(JSON.stringify(result), "utf8") > RESOURCE_LIMITS.subapp.aiProgressMaxBytes
   while (entries.length > 0 && tooLarge()) entries.shift()
   while (tools.length > 0 && tooLarge()) tools.shift()
   if (tooLarge() && message !== undefined) {
     const limited = blocks(message["content"]).slice(-2).map(block => ({
       ...block,
-      ...(typeof block["text"] === "string" ? { text: block["text"].slice(0, 3000) } : {}),
-      ...(typeof block["thinking"] === "string" ? { thinking: block["thinking"].slice(0, 3000) } : {}),
+      ...(typeof block["text"] === "string" ? { text: block["text"].slice(0, RESOURCE_LIMITS.subapp.aiProgressBlockChars) } : {}),
+      ...(typeof block["thinking"] === "string" ? { thinking: block["thinking"].slice(0, RESOURCE_LIMITS.subapp.aiProgressBlockChars) } : {}),
     }))
     projected["generation"] = { message: { role: "assistant", content: limited } }
   }
@@ -44,7 +44,7 @@ export function subappAiProgress(snapshot: ViewSnapshot, afterEntry: number): Vi
 }
 
 function blocks(content: unknown): JsonObject[] {
-  if (typeof content === "string") return [{ type: "text", text: content.slice(0, 6000) }]
+  if (typeof content === "string") return [{ type: "text", text: content.slice(0, RESOURCE_LIMITS.subapp.aiProgressContentChars) }]
   if (!Array.isArray(content)) return []
   return content.slice(-12).flatMap<JsonObject>(raw => {
     const block = object(raw)

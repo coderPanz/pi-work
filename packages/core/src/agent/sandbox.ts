@@ -224,7 +224,7 @@ export function prepareSandbox(options: SandboxOptions): PreparedSandbox {
    * profile 在这里指沙箱策略文件——具体说是一个 .sb 文件，内容是「允许什么、拒绝什么」的策略文本，由 sandbox-exec -f 读取后交给内核。
    * 拼接策略文件路径， 每个 env 一份：WS / TMP / 网络策略都可能不同
    */
-  const extraRoots = (options.writableRoots ?? []).slice(0, 32).flatMap(target => {
+  const extraRoots = (options.writableRoots ?? []).flatMap(target => {
     try { return [realDirectory(target)] } catch { return [] }
   })
   const profile = path.join(directory, "profile.sb")

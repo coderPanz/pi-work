@@ -9,9 +9,9 @@ import type { SubappJob, SubappJobTrigger, SubappServiceResult } from "@pi/share
 const installationIdPattern = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/
 const jobIdPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 const maxInputBytes = RESOURCE_LIMITS.subapp.jobInputBytes
-const maxWakeDelayMs = 60_000
-const minRecurrenceMs = 60_000
-const maxRecurrenceMs = 30 * 24 * 60 * 60 * 1_000
+const maxWakeDelayMs = RESOURCE_LIMITS.subapp.maxJobWakeDelayMs
+const minRecurrenceMs = RESOURCE_LIMITS.subapp.minRecurrenceMs
+const maxRecurrenceMs = RESOURCE_LIMITS.subapp.maxRecurrenceMs
 
 export interface SubappJobExecutor {
   /** Electron 执行器会先销毁旧 Service 并等待在途操作，再结束被取消的任务。 */
@@ -72,7 +72,7 @@ export class SubappJobScheduler {
     if (input.eventDelivery !== undefined && (input.eventDelivery.subscriber.installationId !== input.installationId || input.origin !== undefined || input.rpc !== undefined || input.trigger !== "event" || input.jobId === undefined))
       throw new Error("互联事件投递的目标或触发方式无效。")
     if (input.scheduledAt !== undefined && (input.trigger !== "schedule" || !Number.isSafeInteger(input.scheduledAt) || input.scheduledAt < 0)) throw new Error("Subapp Job 计划时间无效。")
-    if (input.repeatEveryMs !== undefined && (input.origin !== "subapp" || input.trigger !== "schedule" || input.scheduledAt === undefined || !Number.isSafeInteger(input.repeatEveryMs) || input.repeatEveryMs < minRecurrenceMs || input.repeatEveryMs > maxRecurrenceMs)) throw new Error("Subapp Job 周期间隔必须为 1 分钟至 30 天的整数毫秒。")
+    if (input.repeatEveryMs !== undefined && (input.origin !== "subapp" || input.trigger !== "schedule" || input.scheduledAt === undefined || !Number.isSafeInteger(input.repeatEveryMs) || input.repeatEveryMs < minRecurrenceMs || input.repeatEveryMs > maxRecurrenceMs)) throw new Error("Subapp Job 周期间隔必须为 1 秒至 365 天的整数毫秒。")
     if (input.idempotencyKey !== undefined && (input.origin !== "subapp" || typeof input.idempotencyKey !== "string" || input.idempotencyKey.length === 0 || Buffer.byteLength(input.idempotencyKey, "utf8") > 128)) throw new Error("Subapp Job 幂等键必须是 1–128 字节的字符串。")
     if (input.idempotencyNamespace !== undefined && (input.trigger !== "event" || input.idempotencyKey === undefined)) throw new Error("Subapp Job 幂等键命名空间无效。")
     if ((input.jobId !== undefined || input.onAccepted !== undefined) && ((input.idempotencyNamespace !== "outbox" && input.eventDelivery === undefined) || input.jobId === undefined || !jobIdPattern.test(input.jobId))) throw new Error("Subapp 事务事件 Job ID 无效。")
@@ -85,7 +85,7 @@ export class SubappJobScheduler {
       if (this.#suspendedInstallations.has(input.installationId)) throw new Error("Subapp 已暂停，无法创建 Job。")
       const payload = input.input ?? {}
       const serialized = JSON.stringify(payload)
-      if (serialized === undefined || Buffer.byteLength(serialized, "utf8") > maxInputBytes + (input.rpc === undefined ? 0 : '{"value":}'.length)) throw new Error("Subapp Job 输入超过 64 KiB。")
+      if (serialized === undefined || Buffer.byteLength(serialized, "utf8") > maxInputBytes + (input.rpc === undefined ? 0 : '{"value":}'.length)) throw new Error("Subapp Job 输入超过大小限制。")
       const normalizedPayload = JSON.parse(serialized) as Record<string, unknown>
       let queued = 0
       let stored = 0
@@ -131,7 +131,7 @@ export class SubappJobScheduler {
 
   /** 调用方负责限制返回字段；运营面板不得返回 input 或 progress message。 */
   async list(input: { installationId?: string; limit?: number; origin?: "subapp"; clearableOnly?: boolean; activeFirst?: boolean } = {}): Promise<readonly SubappJob[]> {
-    const limit = Math.min(Math.max(input.limit ?? 100, 1), 500)
+    const limit = Math.min(Math.max(input.limit ?? 100, 1), RESOURCE_LIMITS.subapp.maxJobListLimit)
     const jobs: SubappJob[] = []
     const compare = (left: SubappJob, right: SubappJob): number => (input.activeFirst ? Number(isActive(right)) - Number(isActive(left)) : 0) || right.updatedAt - left.updatedAt || left.jobId.localeCompare(right.jobId)
     for await (const job of this.#jobs()) {
@@ -184,7 +184,7 @@ export class SubappJobScheduler {
   }
 
   async reportProgress(jobId: string, progress: NonNullable<SubappJob["progress"]>): Promise<void> {
-    if (!Number.isFinite(progress.current) || progress.current < 0 || (progress.total !== undefined && (!Number.isFinite(progress.total) || progress.total < progress.current)) || (progress.message !== undefined && (typeof progress.message !== "string" || progress.message.length > 500))) throw new Error("Subapp Job progress 无效。")
+    if (!Number.isFinite(progress.current) || progress.current < 0 || (progress.total !== undefined && (!Number.isFinite(progress.total) || progress.total < progress.current)) || (progress.message !== undefined && (typeof progress.message !== "string" || progress.message.length > RESOURCE_LIMITS.subapp.maxJobProgressMessageChars))) throw new Error("Subapp Job progress 无效。")
     await this.#mutate(jobId, job => {
       if (job?.state !== "running" || this.#running.get(jobId)?.signal.aborted || this.#cancelled.has(jobId)) throw new Error("仅运行中的 Subapp Job 可更新 progress。")
       return { ...job, progress, updatedAt: Date.now() }

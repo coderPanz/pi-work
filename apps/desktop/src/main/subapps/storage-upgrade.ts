@@ -167,7 +167,7 @@ const applySteps = (db: DatabaseSync, steps: readonly SubappStorageMigration[], 
     if (scopeConditions.length > 0) {
       // 记录、Blob 所在的 scope 也需要默认值；先冻结列表，避免前序删除改变目标集合。
       const rows = db.prepare(`SELECT DISTINCT scope FROM (SELECT scope FROM kv UNION ALL SELECT scope FROM records UNION ALL SELECT scope FROM blobs) WHERE ${scopeConditions.join(" OR ")} LIMIT 10001`).all() as unknown as { scope: string }[]
-      if (rows.length > 10_000) throw new Error("KV 迁移 scope 数量超过上限。")
+      if (rows.length > RESOURCE_LIMITS.subapp.maxMigrationScopes) throw new Error("KV 迁移 scope 数量超过上限。")
       for (const { scope } of rows) {
         if (scope.startsWith("workspace:")) {
           if (!validScopeId(scope.slice("workspace:".length))) throw new Error("KV 迁移遇到无效 workspace scope。")
@@ -197,7 +197,7 @@ const applySteps = (db: DatabaseSync, steps: readonly SubappStorageMigration[], 
           else {
             const encoded = JSON.stringify(operation.value)
             if (Number(insertKv.run(namespace, operation.key, encoded).changes) > 0) insertedKvBytes += Buffer.byteLength(encoded, "utf8")
-            if (insertedKvBytes > 16 * 1024 * 1024) throw new Error("KV 迁移新增内容超过 16 MiB 上限。")
+            if (insertedKvBytes > RESOURCE_LIMITS.subapp.maxMigrationBytes) throw new Error("KV 迁移新增内容超过 256 MiB 上限。")
           }
         }
         continue
@@ -224,7 +224,7 @@ const applySteps = (db: DatabaseSync, steps: readonly SubappStorageMigration[], 
           const maxBytes = operation.type === "spliceBlobBytes" ? RESOURCE_LIMITS.storage.blobBytesPerScope : RESOURCE_LIMITS.storage.jsonBlobBytes
           if (!Number.isSafeInteger(originalBytes) || originalBytes < 1 || originalBytes > maxBytes) throw new Error("Blob 迁移文件大小无效或超过上限。")
           processedBlobBytes += originalBytes
-          if (processedBlobBytes > 16 * 1024 * 1024) throw new Error("Blob 迁移内容超过 16 MiB 上限。")
+          if (processedBlobBytes > RESOURCE_LIMITS.subapp.maxMigrationBytes) throw new Error("Blob 迁移内容超过 256 MiB 上限。")
           const filename = path.join(blobDirectory, id)
           const { contents, identity } = readMigrationBlob(filename, originalBytes)
           let encoded: Buffer
@@ -235,7 +235,7 @@ const applySteps = (db: DatabaseSync, steps: readonly SubappStorageMigration[], 
             if (expected.byteLength === 0 || end > contents.byteLength || !contents.subarray(operation.offset, end).equals(expected)) throw new Error("二进制 Blob 迁移原字节不匹配。")
             if (expected.equals(replacement)) continue
             const nextBytes = contents.byteLength - expected.byteLength + replacement.byteLength
-            if (nextBytes > maxBytes || processedBlobBytes + nextBytes > 16 * 1024 * 1024) throw new Error("二进制 Blob 迁移内容超过上限。")
+            if (nextBytes > maxBytes || processedBlobBytes + nextBytes > RESOURCE_LIMITS.subapp.maxMigrationBytes) throw new Error("二进制 Blob 迁移内容超过上限。")
             encoded = Buffer.concat([contents.subarray(0, operation.offset), replacement, contents.subarray(end)], nextBytes)
           } else {
             const value = parseMigrationJsonBlob(contents)
@@ -255,7 +255,7 @@ const applySteps = (db: DatabaseSync, steps: readonly SubappStorageMigration[], 
             encoded = Buffer.from(JSON.stringify(value), "utf8")
           }
           processedBlobBytes += encoded.byteLength
-          if (processedBlobBytes > 16 * 1024 * 1024) throw new Error("Blob 迁移内容超过 16 MiB 上限。")
+          if (processedBlobBytes > RESOURCE_LIMITS.subapp.maxMigrationBytes) throw new Error("Blob 迁移内容超过 256 MiB 上限。")
           replaceMigrationBlob(filename, encoded, identity)
           updateBlob.run(encoded.byteLength, row.scope, id)
         }

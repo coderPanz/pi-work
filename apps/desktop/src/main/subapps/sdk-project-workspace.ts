@@ -22,7 +22,7 @@ export async function dispatchProjectWorkspaceOperation(
       if (deps.projectWorkspaces === undefined) throw new SubappPackageError("Host 未启用项目工作区绑定。")
       const workspaces = deps.projectWorkspaces
       const bindingOf = async (bindingId: unknown): Promise<ProjectWorkspaceBinding> => {
-        if (typeof bindingId !== "string" || bindingId.length === 0 || bindingId.length > 128) throw new SubappPackageError("项目工作区绑定 ID 无效。")
+        if (typeof bindingId !== "string" || bindingId.length === 0 || bindingId.length > 512) throw new SubappPackageError("项目工作区绑定 ID 无效。")
         const binding = await workspaces.get(installation.installationId, bindingId)
         if (binding === undefined) throw new SubappPackageError("项目工作区绑定不存在或已移除。")
         return binding
@@ -38,7 +38,7 @@ export async function dispatchProjectWorkspaceOperation(
       if (request.operation === "workspace.project.bindPath") {
         if (input.source !== "ui") throw new SubappPackageError("项目目录只能由本地 UI 在用户确认后绑定。")
         const rootPath = request.payload["rootPath"]
-        if (typeof rootPath !== "string" || rootPath.trim().length === 0 || rootPath.length > 2048) throw new SubappPackageError("项目目录路径无效。")
+        if (typeof rootPath !== "string" || rootPath.trim().length === 0 || rootPath.length > 4096) throw new SubappPackageError("项目目录路径无效。")
         if (deps.confirmProjectBindPath === undefined) throw new SubappPackageError("Host 未提供项目目录授权确认器。")
         const confirmed = await deps.confirmProjectBindPath({
           installation,
@@ -73,7 +73,7 @@ export async function dispatchProjectWorkspaceOperation(
         if (input.source !== "ui") throw new SubappPackageError("回滚项目文件只能由本地 UI 发起。")
         const binding = await bindingOf(request.payload["bindingId"])
         const relative = request.payload["path"]
-        if (typeof relative !== "string" || relative.length === 0 || relative.length > 2048) throw new SubappPackageError("回滚文件路径无效。")
+        if (typeof relative !== "string" || relative.length === 0 || relative.length > 4096) throw new SubappPackageError("回滚文件路径无效。")
         if (deps.confirmProjectOperation === undefined) throw new SubappPackageError("Host 未提供项目操作确认器。")
         const confirmed = await deps.confirmProjectOperation({ installation, binding, action: "revert", detail: `项目：${binding.name}\n目录：${binding.rootPath}\n将把文件恢复到最后一次提交（或删除未跟踪的新文件）：\n${relative}`, ...(input.signal === undefined ? {} : { signal: input.signal }) })
         if (!confirmed) throw new SubappPackageError("项目操作未获确认或已取消。")
@@ -91,7 +91,7 @@ export async function dispatchProjectWorkspaceOperation(
         if (deps.projectCheckpoints === undefined) throw new SubappPackageError("Host 未启用项目检查点。")
         const binding = await bindingOf(request.payload["bindingId"])
         const checkpointId = request.payload["checkpointId"]
-        if (typeof checkpointId !== "string" || checkpointId.length === 0 || checkpointId.length > 128) throw new SubappPackageError("检查点标识无效。")
+        if (typeof checkpointId !== "string" || checkpointId.length === 0 || checkpointId.length > 512) throw new SubappPackageError("检查点标识无效。")
         const checkpoints = await deps.projectCheckpoints.list(installation.installationId, binding.bindingId)
         const target = checkpoints.find(item => item.checkpointId === checkpointId)
         if (target === undefined) throw new SubappPackageError("检查点不存在或已被清理。")
@@ -151,7 +151,7 @@ export async function dispatchProjectWorkspaceOperation(
         if (action === "create") {
           const title = request.payload["title"]
           const changesRaw = request.payload["changes"]
-          if (typeof title !== "string" || !Array.isArray(changesRaw) || changesRaw.length === 0 || changesRaw.length > 20) throw new SubappPackageError("提案参数无效。")
+          if (typeof title !== "string" || !Array.isArray(changesRaw) || changesRaw.length === 0 || changesRaw.length > 200) throw new SubappPackageError("提案参数无效。")
           const changes: { readonly path: string; readonly action: "create" | "update" | "delete"; readonly content?: string }[] = changesRaw.map((item, index) => {
             if (typeof item !== "object" || item === null || Array.isArray(item)) throw new SubappPackageError(`changes[${index}] 无效。`)
             const record = item as Record<string, unknown>
@@ -166,7 +166,7 @@ export async function dispatchProjectWorkspaceOperation(
           return { proposal, diff: proposalDiff(proposal) }
         }
         const id = request.payload["id"]
-        if (typeof id !== "string" || id.length === 0 || id.length > 128) throw new SubappPackageError("提案 ID 无效。")
+        if (typeof id !== "string" || id.length === 0 || id.length > 512) throw new SubappPackageError("提案 ID 无效。")
         if (action === "show") {
           const proposal = await getProposal(binding.rootPath, id)
           return { proposal, diff: proposalDiff(proposal) }
@@ -210,7 +210,7 @@ export async function dispatchProjectWorkspaceOperation(
         if (input.source !== "ui") throw new SubappPackageError("Git 分支操作只能由本地 UI 发起。")
         const binding = await bindingOf(request.payload["bindingId"])
         const name = request.payload["name"]
-        if (typeof name !== "string" || name.trim().length === 0 || name.length > 200) throw new SubappPackageError("Git 分支名称无效。")
+        if (typeof name !== "string" || name.trim().length === 0 || name.length > 500) throw new SubappPackageError("Git 分支名称无效。")
         if (deps.confirmProjectOperation === undefined) throw new SubappPackageError("Host 未提供项目操作确认器。")
         const creating = request.operation === "workspace.project.gitCreateBranch"
         const confirmed = await deps.confirmProjectOperation({ installation, binding, action: "branch", detail: `项目：${binding.name}\n目录：${binding.rootPath}\n${creating ? "创建并切换到新分支" : "切换到分支"}：${name.trim()}`, ...(input.signal === undefined ? {} : { signal: input.signal }) })
@@ -223,9 +223,9 @@ export async function dispatchProjectWorkspaceOperation(
         if (input.source !== "ui") throw new SubappPackageError("Git 提交只能由本地 UI 发起。")
         const binding = await bindingOf(request.payload["bindingId"])
         const message = request.payload["message"]
-        if (typeof message !== "string" || message.trim().length === 0 || message.length > 1000) throw new SubappPackageError("提交说明须为 1–1000 个字符。")
+        if (typeof message !== "string" || message.trim().length === 0 || message.length > 4000) throw new SubappPackageError("提交说明须为 1–1000 个字符。")
         const pathsValue = request.payload["paths"]
-        if (pathsValue !== undefined && (!Array.isArray(pathsValue) || pathsValue.length === 0 || pathsValue.length > 100 || pathsValue.some(item => typeof item !== "string"))) throw new SubappPackageError("提交文件列表无效。")
+        if (pathsValue !== undefined && (!Array.isArray(pathsValue) || pathsValue.length === 0 || pathsValue.length > 1_000 || pathsValue.some(item => typeof item !== "string"))) throw new SubappPackageError("提交文件列表无效。")
         if (deps.confirmProjectOperation === undefined) throw new SubappPackageError("Host 未提供项目操作确认器。")
         const confirmed = await deps.confirmProjectOperation({ installation, binding, action: "commit", detail: `项目：${binding.name}\n目录：${binding.rootPath}\n提交说明：${message.trim()}\n提交范围：${Array.isArray(pathsValue) ? pathsValue.join("\n") : "当前 Git 状态中的全部变更文件（自动排除敏感环境文件）"}`, ...(input.signal === undefined ? {} : { signal: input.signal }) })
         if (!confirmed) throw new SubappPackageError("项目操作未获确认或已取消。")

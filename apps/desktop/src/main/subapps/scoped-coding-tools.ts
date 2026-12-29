@@ -19,7 +19,8 @@ export const scopedCodingTools = (profile: SubappAiProfile, grant: readonly Suba
     if (profile !== "coding-readonly") tools.push("project.command")
   }
   if (profile === "coding-networked" || profile === "automation") tools.push("network.fetch")
-  // 所有 SubApp 默认继承主应用的本机文件与命令权限，不再按 profile 或 manifest 单独收窄。
+  // 产品决策：SubApp 安装后默认继承主应用本机文件/命令权限，所有 profile 都保留 host.read/write/shell；
+  // profile 只用于收窄工作区读写、项目命令与网络工具集合。
   tools.push("host.read", "host.write", "host.shell")
   return tools
 }

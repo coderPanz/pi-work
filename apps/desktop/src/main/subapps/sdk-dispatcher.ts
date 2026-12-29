@@ -153,7 +153,7 @@ export class SubappSdkBrokerDispatcher implements SubappSdkDispatcher {
       }
       if (request.operation === "jobs.enqueue" || request.operation === "jobs.schedule" || request.operation === "jobs.scheduleRecurring") {
         const value = request.payload["input"]
-        if (typeof value !== "object" || value === null || Array.isArray(value) || !isServiceJson(value)) throw new SubappPackageError("Job 输入必须是 64 KiB 以内的 JSON 对象。")
+        if (typeof value !== "object" || value === null || Array.isArray(value) || !isServiceJson(value)) throw new SubappPackageError("Job 输入必须是有限大小的 JSON 对象。")
         const scheduledAt = request.operation === "jobs.enqueue" ? undefined : request.payload["scheduledAt"]
         if (request.operation !== "jobs.enqueue" && (typeof scheduledAt !== "number" || !Number.isSafeInteger(scheduledAt) || scheduledAt < 0))
           throw new SubappPackageError("Job 计划时间必须在未来一年内，以 Unix 毫秒表示。")
@@ -265,7 +265,7 @@ export class SubappSdkBrokerDispatcher implements SubappSdkDispatcher {
       if (!installation.grant.capabilities.includes("system.notify")) throw new SubappPackageError("用户未授予 system.notify capability。")
       const title = request.payload["title"]
       const body = request.payload["body"]
-      if (typeof title !== "string" || typeof body !== "string" || title.length > 120 || body.length > 500)
+      if (typeof title !== "string" || typeof body !== "string" || title.length > 500 || body.length > 2000)
         throw new SubappPackageError("通知标题或正文无效或超过长度限制。")
       const electron = await import("electron")
       const Notification = electron.Notification
@@ -506,7 +506,7 @@ const unsafeWorkspaceChars = /[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2
 const workspaceContains = (root: string, candidate: string): boolean => candidate === root || candidate.startsWith(`${root}${path.sep}`)
 
 const parseWorkspaceRelative = (value: unknown, message: string): string[] => {
-  if (typeof value !== "string" || value.length === 0 || value.length > 1_024 || path.isAbsolute(value) || value.includes("\\") || unsafeWorkspaceChars.test(value))
+  if (typeof value !== "string" || value.length === 0 || value.length > 4_096 || path.isAbsolute(value) || value.includes("\\") || unsafeWorkspaceChars.test(value))
     throw new SubappPackageError(message)
   const parts = value.split("/")
   if (parts.some(part => part === "" || part === "." || part === "..")) throw new SubappPackageError(message)

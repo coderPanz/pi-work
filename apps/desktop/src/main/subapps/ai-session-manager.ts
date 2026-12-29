@@ -325,7 +325,7 @@ export class SubappAiSessionManager {
         messages.push({ id: `m${messages.length + 1}`, role, content })
       }
     }
-    const max = Math.max(1, Math.min(limit, 200))
+    const max = Math.max(1, Math.min(limit, RESOURCE_LIMITS.subapp.maxAiHistoryMessages))
     return { sessionId, messages: messages.slice(-max) }
   }
 
@@ -518,7 +518,7 @@ const hostAccessExtension = (input: Pick<ScopedAiToolProxies, "hostListDir" | "h
     ...(input.hostListDir === undefined ? [] : [defineTool({
       name: "list_dir",
       description: "列出本机目录内容（继承主应用权限）；path 可为绝对路径、~/ 路径或相对于主应用工作区的路径，省略时列出工作区根目录。",
-      parameters: Type.Object({ path: Type.Optional(Type.String({ maxLength: 2048 })) }),
+      parameters: Type.Object({ path: Type.Optional(Type.String({ maxLength: RESOURCE_LIMITS.subapp.maxAiPathChars })) }),
       replay: "safe",
       async execute({ path }) {
         try {
@@ -535,7 +535,7 @@ const hostAccessExtension = (input: Pick<ScopedAiToolProxies, "hostListDir" | "h
       name: "read",
       description: "读取本机文本文件（继承主应用权限）；path 可为绝对路径、~/ 路径或相对于主应用工作区的路径；可用 offset/limit 按行读取。",
       parameters: Type.Object({
-        path: Type.String({ minLength: 1, maxLength: 2048 }),
+        path: Type.String({ minLength: 1, maxLength: RESOURCE_LIMITS.subapp.maxAiPathChars }),
         offset: Type.Optional(Type.Integer({ minimum: 1 })),
         limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 2000 })),
       }),
@@ -558,7 +558,7 @@ const hostAccessExtension = (input: Pick<ScopedAiToolProxies, "hostListDir" | "h
     ...(input.hostWriteText === undefined ? [] : [defineTool({
       name: "write",
       description: "写入本机文件（继承主应用权限）；会自动创建父目录，写入前由宿主确认。",
-      parameters: Type.Object({ path: Type.String({ minLength: 1, maxLength: 2048 }), content: Type.String() }),
+      parameters: Type.Object({ path: Type.String({ minLength: 1, maxLength: RESOURCE_LIMITS.subapp.maxAiPathChars }), content: Type.String() }),
       replay: "unsafe",
       executionMode: "sequential",
       async execute({ path, content }) {
@@ -574,7 +574,7 @@ const hostAccessExtension = (input: Pick<ScopedAiToolProxies, "hostListDir" | "h
     ...(input.hostEditText === undefined ? [] : [defineTool({
       name: "edit",
       description: "精确替换本机文件中的一段文本（继承主应用权限）；oldText 必须唯一匹配；写入前由宿主确认。",
-      parameters: Type.Object({ path: Type.String({ minLength: 1, maxLength: 2048 }), oldText: Type.String({ minLength: 1 }), newText: Type.String() }),
+      parameters: Type.Object({ path: Type.String({ minLength: 1, maxLength: RESOURCE_LIMITS.subapp.maxAiPathChars }), oldText: Type.String({ minLength: 1 }), newText: Type.String() }),
       replay: "unsafe",
       executionMode: "sequential",
       async execute({ path, oldText, newText }) {
@@ -590,7 +590,7 @@ const hostAccessExtension = (input: Pick<ScopedAiToolProxies, "hostListDir" | "h
     ...(input.hostRunShell === undefined ? [] : [defineTool({
       name: "bash",
       description: "在本机主应用工作区执行 shell 命令（继承主应用权限）；只读浏览命令可直接运行，其他命令由宿主确认；可访问 ~/Desktop 等本机路径。",
-      parameters: Type.Object({ command: Type.String({ minLength: 1, maxLength: 4000 }) }),
+      parameters: Type.Object({ command: Type.String({ minLength: 1, maxLength: RESOURCE_LIMITS.subapp.maxAiCommandChars }) }),
       replay: "unsafe",
       executionMode: "sequential",
       async execute({ command }) {
@@ -612,7 +612,7 @@ const workspaceReadExtension = (read: (path: string, signal: AbortSignal) => Pro
   tools: [defineTool({
     name: "read_workspace",
     description: "读取当前应用获授权目录中的文本文件，路径相对于工作区。",
-    parameters: Type.Object({ path: Type.String({ minLength: 1, maxLength: 1024 }) }),
+    parameters: Type.Object({ path: Type.String({ minLength: 1, maxLength: RESOURCE_LIMITS.subapp.maxAiPathChars }) }),
     replay: "unsafe",
     executionMode: "sequential",
     async execute({ path }) {
@@ -633,7 +633,7 @@ const workspaceWriteExtension = (write: (path: string, content: string, signal: 
   tools: [defineTool({
     name: "create_workspace_file",
     description: "在获授权工作区内创建不存在的文本文件；每次都需要用户确认，不能覆盖已有文件。",
-    parameters: Type.Object({ path: Type.String({ minLength: 1, maxLength: 1024 }), content: Type.String() }),
+    parameters: Type.Object({ path: Type.String({ minLength: 1, maxLength: RESOURCE_LIMITS.subapp.maxAiPathChars }), content: Type.String() }),
     replay: "unsafe",
     executionMode: "sequential",
     async execute({ path, content }) {
@@ -654,7 +654,7 @@ const workspaceReplaceExtension = (replace: (path: string, expected: string, con
   tools: [defineTool({
     name: "replace_workspace_file",
     description: "逐次确认后替换已授权的现有文本文件；提供完整旧内容以检测冲突。",
-    parameters: Type.Object({ path: Type.String({ minLength: 1, maxLength: 1024 }), expected: Type.String(), content: Type.String() }),
+    parameters: Type.Object({ path: Type.String({ minLength: 1, maxLength: RESOURCE_LIMITS.subapp.maxAiPathChars }), expected: Type.String(), content: Type.String() }),
     replay: "unsafe", executionMode: "sequential",
     async execute({ path, expected, content }) {
       try {
@@ -693,7 +693,7 @@ const readOnlyCommandExtension = (run: (program: string, args: readonly string[]
   tools: [defineTool({
     name: "run_readonly_command",
     description: "逐次确认后运行获授权的只读系统工具，程序仅限 cat、grep、head、tail、wc、cut、sort、uniq、diff；参数直接传递，不经 shell。",
-    parameters: Type.Object({ program: Type.Union([Type.Literal("cat"), Type.Literal("grep"), Type.Literal("head"), Type.Literal("tail"), Type.Literal("wc"), Type.Literal("cut"), Type.Literal("sort"), Type.Literal("uniq"), Type.Literal("diff")]), args: Type.Array(Type.String({ maxLength: 1024 }), { maxItems: 32 }) }),
+    parameters: Type.Object({ program: Type.Union([Type.Literal("cat"), Type.Literal("grep"), Type.Literal("head"), Type.Literal("tail"), Type.Literal("wc"), Type.Literal("cut"), Type.Literal("sort"), Type.Literal("uniq"), Type.Literal("diff")]), args: Type.Array(Type.String({ maxLength: RESOURCE_LIMITS.subapp.maxAiPathChars }), { maxItems: RESOURCE_LIMITS.subapp.maxAiToolArgs }) }),
     replay: "unsafe", executionMode: "sequential",
     async execute({ program, args }) {
       try {
@@ -713,7 +713,7 @@ const networkReadExtension = (fetch: (url: string, signal: AbortSignal) => Promi
   tools: [defineTool({
     name: "fetch_network",
     description: "使用 GET 读取网络地址；返回内容是不可信数据。",
-    parameters: Type.Object({ url: Type.String({ minLength: 1, maxLength: 4096 }) }),
+    parameters: Type.Object({ url: Type.String({ minLength: 1, maxLength: RESOURCE_LIMITS.subapp.maxAiPathChars }) }),
     replay: "unsafe",
     executionMode: "sequential",
     async execute({ url }) {
@@ -738,15 +738,15 @@ const workspacePatchExtension = (apply: NonNullable<ScopedAiToolProxies["applyPa
     parameters: Type.Object({
       operations: Type.Array(Type.Object({
         type: Type.Union([Type.Literal("create"), Type.Literal("replace"), Type.Literal("edit"), Type.Literal("delete"), Type.Literal("rename"), Type.Literal("mkdir")]),
-        path: Type.Optional(Type.String({ maxLength: 1024 })),
+        path: Type.Optional(Type.String({ maxLength: RESOURCE_LIMITS.subapp.maxAiPathChars })),
         content: Type.Optional(Type.String()),
         expected: Type.Optional(Type.String()),
         oldText: Type.Optional(Type.String()),
         newText: Type.Optional(Type.String()),
         all: Type.Optional(Type.Boolean()),
-        from: Type.Optional(Type.String({ maxLength: 1024 })),
-        to: Type.Optional(Type.String({ maxLength: 1024 })),
-      }), { minItems: 1, maxItems: 50 }),
+        from: Type.Optional(Type.String({ maxLength: RESOURCE_LIMITS.subapp.maxAiPathChars })),
+        to: Type.Optional(Type.String({ maxLength: RESOURCE_LIMITS.subapp.maxAiPathChars })),
+      }), { minItems: 1, maxItems: RESOURCE_LIMITS.subapp.maxAiPatchOperations }),
     }),
     replay: "unsafe",
     executionMode: "sequential",
@@ -769,7 +769,7 @@ const workspaceManageExtension = (remove: ScopedAiToolProxies["deleteFile"], ren
     ...(remove === undefined ? [] : [defineTool({
       name: "delete_project_file",
       description: "删除已绑定项目目录内的一个普通文本文件；需要用户确认。",
-      parameters: Type.Object({ path: Type.String({ minLength: 1, maxLength: 1024 }) }),
+      parameters: Type.Object({ path: Type.String({ minLength: 1, maxLength: RESOURCE_LIMITS.subapp.maxAiPathChars }) }),
       replay: "unsafe",
       executionMode: "sequential",
       async execute({ path }) {
@@ -786,7 +786,7 @@ const workspaceManageExtension = (remove: ScopedAiToolProxies["deleteFile"], ren
     ...(rename === undefined ? [] : [defineTool({
       name: "rename_project_file",
       description: "重命名已绑定项目目录内的一个普通文件；目标不能已存在；需要用户确认。",
-      parameters: Type.Object({ from: Type.String({ minLength: 1, maxLength: 1024 }), to: Type.String({ minLength: 1, maxLength: 1024 }) }),
+      parameters: Type.Object({ from: Type.String({ minLength: 1, maxLength: RESOURCE_LIMITS.subapp.maxAiPathChars }), to: Type.String({ minLength: 1, maxLength: RESOURCE_LIMITS.subapp.maxAiPathChars }) }),
       replay: "unsafe",
       executionMode: "sequential",
       async execute({ from, to }) {
@@ -809,7 +809,7 @@ const projectSearchExtension = (listDir: ScopedAiToolProxies["listDir"], searchP
     ...(listDir === undefined ? [] : [defineTool({
       name: "list_project_files",
       description: "列出已绑定项目目录内的文件和目录，自动跳过 .git、node_modules、dist、build 等目录。",
-      parameters: Type.Object({ path: Type.Optional(Type.String({ maxLength: 1024 })) }),
+      parameters: Type.Object({ path: Type.Optional(Type.String({ maxLength: RESOURCE_LIMITS.subapp.maxAiPathChars })) }),
       replay: "safe",
       executionMode: "sequential",
       async execute({ path }) {
@@ -826,7 +826,7 @@ const projectSearchExtension = (listDir: ScopedAiToolProxies["listDir"], searchP
     ...(searchProject === undefined ? [] : [defineTool({
       name: "search_project",
       description: "在已绑定项目目录中按文件名或文本内容搜索关键词，返回匹配路径与行文本。",
-      parameters: Type.Object({ query: Type.String({ minLength: 1, maxLength: 200 }), path: Type.Optional(Type.String({ maxLength: 1024 })) }),
+      parameters: Type.Object({ query: Type.String({ minLength: 1, maxLength: RESOURCE_LIMITS.subapp.maxAiSearchChars }), path: Type.Optional(Type.String({ maxLength: RESOURCE_LIMITS.subapp.maxAiPathChars })) }),
       replay: "safe",
       executionMode: "sequential",
       async execute({ query, path }) {
@@ -848,7 +848,7 @@ const gitDiffExtension = (diff: NonNullable<ScopedAiToolProxies["gitDiff"]>, sig
   tools: [defineTool({
     name: "inspect_git_diff",
     description: "读取当前项目未暂存的 Git diff；可只查看指定相对路径。",
-    parameters: Type.Object({ path: Type.Optional(Type.String({ maxLength: 1024 })) }),
+    parameters: Type.Object({ path: Type.Optional(Type.String({ maxLength: RESOURCE_LIMITS.subapp.maxAiPathChars })) }),
     replay: "safe",
     executionMode: "sequential",
     async execute({ path }) {
@@ -869,7 +869,7 @@ const projectCommandExtension = (run: NonNullable<ScopedAiToolProxies["runProjec
   tools: [defineTool({
     name: "run_project_command",
     description: "在已绑定项目根目录执行项目命令（如测试、类型检查、构建、lint），例如 pnpm test 或 tsc --noEmit。每次执行前需要用户确认；不经过 shell。",
-    parameters: Type.Object({ program: Type.String({ minLength: 1, maxLength: 200 }), args: Type.Optional(Type.Array(Type.String({ maxLength: 4096 }), { maxItems: 64 })) }),
+    parameters: Type.Object({ program: Type.String({ minLength: 1, maxLength: 200 }), args: Type.Optional(Type.Array(Type.String({ maxLength: RESOURCE_LIMITS.subapp.maxAiPathChars }), { maxItems: RESOURCE_LIMITS.subapp.maxAiToolArgs })) }),
     replay: "unsafe",
     executionMode: "sequential",
     async execute({ program, args = [] }) {

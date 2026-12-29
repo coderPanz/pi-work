@@ -1,5 +1,6 @@
 import type { SubappRecordModel } from "@pi/shared-types"
 
+import { RESOURCE_LIMITS } from "@pi/shared-types"
 import { validateJsonSchema } from "./service-schema.ts"
 
 const name = /^[a-z][a-z0-9_]{0,63}$/
@@ -7,7 +8,7 @@ const object = (value: unknown): value is Record<string, unknown> => typeof valu
 
 /** 仅接受静态 JSON Schema 子集和到记录键的引用，避免执行应用代码或拼接任意 SQL。 */
 export function validateRecordModels(value: unknown): asserts value is readonly SubappRecordModel[] {
-  if (!Array.isArray(value) || value.length === 0 || value.length > 32) throw new Error("recordModels 必须包含 1 至 32 个模型。")
+  if (!Array.isArray(value) || value.length === 0 || value.length > RESOURCE_LIMITS.subapp.maxRecordModels) throw new Error("recordModels 必须包含 1 至 256 个模型。")
   const collections = new Set<string>()
   for (const model of value as unknown[]) {
     if (!object(model) || Object.keys(model).some(key => !["collection", "schema", "keyField", "indexes", "references"].includes(key)) || typeof model.collection !== "string" || !name.test(model.collection) || collections.has(model.collection)) throw new Error("recordModels 集合名称无效或重复。")
@@ -23,7 +24,7 @@ export function validateRecordModels(value: unknown): asserts value is readonly 
       if (typeof model.keyField !== "string" || !name.test(model.keyField) || !object(field) || field.type !== "string" || !Array.isArray(model.schema["required"]) || !model.schema["required"].includes(model.keyField)) throw new Error("keyField 必须是必填的 string 字段。")
     }
     if (model.indexes !== undefined) {
-      if (!Array.isArray(model.indexes) || model.indexes.length > 8 || new Set(model.indexes).size !== model.indexes.length) throw new Error("记录索引声明无效。")
+      if (!Array.isArray(model.indexes) || model.indexes.length > RESOURCE_LIMITS.subapp.maxRecordIndexes || new Set(model.indexes).size !== model.indexes.length) throw new Error("记录索引声明无效。")
       for (const index of model.indexes) {
         const field = properties?.[index]
         if (typeof index !== "string" || !name.test(index) || !object(field) || !["string", "number", "integer", "boolean", "null"].includes(String(field.type))) throw new Error("记录索引只能用于已声明的标量字段。")
@@ -31,7 +32,7 @@ export function validateRecordModels(value: unknown): asserts value is readonly 
       }
     }
     if (model.references === undefined) continue
-    if (!Array.isArray(model.references) || model.references.length > 16) throw new Error("记录模型 references 无效。")
+    if (!Array.isArray(model.references) || model.references.length > RESOURCE_LIMITS.subapp.maxRecordReferences) throw new Error("记录模型 references 无效。")
     const fields = new Set<string>()
     for (const reference of model.references) {
       if (!object(reference) || Object.keys(reference).some(key => !["field", "collection"].includes(key)) || typeof reference.field !== "string" || !name.test(reference.field) || fields.has(reference.field) || typeof reference.collection !== "string" || !collections.has(reference.collection)) throw new Error("记录模型引用无效。")

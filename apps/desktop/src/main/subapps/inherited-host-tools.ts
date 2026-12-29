@@ -3,15 +3,15 @@ import { lstat, mkdir, readFile, readdir, writeFile } from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
 
-import { isSensitiveDotenvName, SENSITIVE_HOME_DIRECTORIES, type PermissionMode } from "@pi/shared-types"
+import { isSensitiveDotenvName, RESOURCE_LIMITS, SENSITIVE_HOME_DIRECTORIES, type PermissionMode } from "@pi/shared-types"
 
 import type { ScopedAiToolProxies } from "./scoped-tool-proxies.ts"
 
 export type InheritedHostToolProxies = Pick<ScopedAiToolProxies, "hostListDir" | "hostReadText" | "hostWriteText" | "hostEditText" | "hostRunShell">
 export type InheritedHostConfirmation = { kind: "write" | "edit" | "shell"; detail: string; signal: AbortSignal }
 
-const maxReadBytes = 2 * 1024 * 1024
-const maxShellOutputBytes = 128 * 1024
+const maxReadBytes = RESOURCE_LIMITS.subapp.maxHostReadBytes
+const maxShellOutputBytes = RESOURCE_LIMITS.subapp.maxHostShellOutputBytes
 const shellTimeoutMs = 120_000
 
 const expandHostPath = (workspaceRoot: string, raw: string | undefined): string => {
@@ -88,7 +88,7 @@ export const createInheritedHostToolProxies = (input: {
       const entries = await readdir(target, { withFileTypes: true })
       return entries
         .sort((left, right) => left.name.localeCompare(right.name))
-        .slice(0, 800)
+        .slice(0, RESOURCE_LIMITS.subapp.maxHostListEntries)
         .map(entry => `${entry.name}${entry.isDirectory() ? "/" : ""}`)
     },
     hostReadText: async (rawPath, signal) => {
@@ -131,7 +131,7 @@ export const createInheritedHostToolProxies = (input: {
     hostRunShell: async (command, signal) => {
       await assertAllowed(signal)
       const trimmed = command.trim()
-      if (trimmed.length === 0 || trimmed.length > 4000) throw new Error("命令须为 1–4000 个字符。")
+      if (trimmed.length === 0 || trimmed.length > RESOURCE_LIMITS.subapp.maxHostCommandChars) throw new Error(`命令须为 1–${RESOURCE_LIMITS.subapp.maxHostCommandChars} 个字符。`)
       const denied = dangerousShellReason(trimmed)
       if (denied !== undefined) throw new Error(denied)
       if (mode === "ask" && !isReadOnlyShellCommand(trimmed)) {

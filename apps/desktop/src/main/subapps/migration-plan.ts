@@ -12,7 +12,7 @@ const boundedBase64 = (value: unknown, allowEmpty: boolean): value is string => 
 
 /** 仅支持由 Host 执行的有限、声明式数据变更，不接受 SQL 或应用脚本。 */
 export function validateMigrationPlan(value: unknown, targetVersion: number): asserts value is readonly SubappStorageMigration[] {
-  if (!Array.isArray(value) || value.length === 0 || value.length > 32) throw new Error("storageMigrations 必须包含 1 至 32 个步骤。")
+  if (!Array.isArray(value) || value.length === 0 || value.length > RESOURCE_LIMITS.subapp.maxStorageMigrations) throw new Error("storageMigrations 必须包含 1 至 256 个步骤。")
   const versions = new Set<number>()
   let operationCount = 0
   for (const step of value as unknown[]) {
@@ -66,7 +66,7 @@ export const migrationSteps = (steps: readonly SubappStorageMigration[], from: n
     const step = steps.find(item => item.from === version && item.to === version + 1)
     if (step === undefined) throw new Error(`缺少从 schema ${version} 到 ${version + 1} 的迁移。`)
     selected.push(step)
-    if (selected.length > 32) throw new Error("数据迁移版本跨度过大。")
+    if (selected.length > RESOURCE_LIMITS.subapp.maxMigrationVersionSpan) throw new Error("数据迁移版本跨度过大。")
   }
   return selected
 }

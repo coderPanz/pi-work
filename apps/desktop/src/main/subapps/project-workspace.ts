@@ -3,6 +3,8 @@ import { spawn } from "node:child_process"
 import { chmod, lstat, mkdir, readFile, readdir, realpath, rename, stat, unlink, writeFile, rm } from "node:fs/promises"
 import path from "node:path"
 
+import { RESOURCE_LIMITS } from "@pi/shared-types"
+
 export type ProjectCommandPresetName = "test" | "typecheck" | "build" | "lint"
 export type ProjectCommandPresetConfig = Partial<Record<ProjectCommandPresetName, string>>
 export const projectCommandPresetNames: readonly ProjectCommandPresetName[] = ["test", "typecheck", "build", "lint"]
@@ -50,18 +52,17 @@ type ProjectCheckpointMeta = {
   files: Record<string, ProjectCheckpointFile>
 }
 
-const maxReadBytes = 4 * 1024 * 1024
-const maxWriteBytes = 4 * 1024 * 1024
+const maxReadBytes = RESOURCE_LIMITS.subapp.maxFileReadBytes
+const maxWriteBytes = RESOURCE_LIMITS.subapp.maxFileWriteBytes
 const skippedDirectories = new Set([".git", "node_modules", "dist", "build", "coverage", ".next", ".cache", "target", "vendor"])
 const sensitiveFile = /^\.env(?:\..*)?$/
-const allowedCommands = new Set(["pnpm", "npm", "yarn", "npx", "bun", "deno", "node", "tsc", "vitest", "jest", "pytest", "python3", "python", "cargo", "go", "make", "git"])
 const shellMetaOutsideQuotes = /[;&|<>`$()\n\r\0]/
 
 /** 解析项目命令预设为 argv，不经过 shell；拒绝命令替换、管道和重定向等操作符。 */
 export const parseProjectCommandLine = (value: string): { program: string; args: string[] } => {
   if (typeof value !== "string") throw new Error("项目命令必须是字符串。")
   const line = value.trim()
-  if (line.length === 0 || line.length > 500) throw new Error("项目命令须为 1–500 个字符。")
+  if (line.length === 0 || line.length > RESOURCE_LIMITS.subapp.maxProjectCommandChars) throw new Error("项目命令须为 1–4000 个字符。")
   const tokens: string[] = []
   let current = ""
   let quote: "'" | "\"" | undefined
@@ -90,9 +91,9 @@ export const parseProjectCommandLine = (value: string): { program: string; args:
   if (tokens.length === 0) throw new Error("项目命令不能为空。")
   const program = tokens[0]!
   const args = tokens.slice(1)
-  if (!allowedCommands.has(program)) throw new Error(`项目命令不在允许的工具列表中：${program}`)
-  if (args.length > 64 || args.some(arg => arg.length > 4096 || arg.includes("\0"))) throw new Error("项目命令参数无效或过长。")
-  if (Buffer.byteLength(JSON.stringify(args), "utf8") > 16 * 1024) throw new Error("项目命令参数超过大小限制。")
+  if (!/^[A-Za-z0-9._+-]+$/.test(program)) throw new Error("项目命令名称无效。")
+  if (args.length > RESOURCE_LIMITS.subapp.maxProjectCommandArgs || args.some(arg => arg.length > RESOURCE_LIMITS.subapp.maxProjectCommandArgChars || arg.includes("\0"))) throw new Error("项目命令参数无效或过长。")
+  if (Buffer.byteLength(JSON.stringify(args), "utf8") > RESOURCE_LIMITS.subapp.maxProjectCommandJsonBytes) throw new Error("项目命令参数超过大小限制。")
   return { program, args }
 }
 
@@ -320,7 +321,7 @@ export class ProjectWorkspace {
   }
 
   async applyPatch(operations: readonly ProjectPatchOperation[]): Promise<{ changedFiles: string[] }> {
-    if (!Array.isArray(operations) || operations.length === 0 || operations.length > 50) throw new Error("apply_patch 需要 1–50 个操作。")
+    if (!Array.isArray(operations) || operations.length === 0 || operations.length > RESOURCE_LIMITS.subapp.maxProjectPatchOperations) throw new Error("apply_patch 需要 1–500 个操作。")
     const changedFiles: string[] = []
     for (const raw of operations) {
       if (typeof raw !== "object" || raw === null) throw new Error("apply_patch 操作无效。")
@@ -368,7 +369,7 @@ export class ProjectWorkspace {
     return { changedFiles: [...new Set(changedFiles)] }
   }
 
-  async listTree(relative = "", maxEntries = 300): Promise<string[]> {
+  async listTree(relative = "", maxEntries = RESOURCE_LIMITS.subapp.maxProjectListEntries): Promise<string[]> {
     const root = await this.#root()
     const baseRelative = cleanRelative(relative, true)
     const base = baseRelative === "" ? root : (await this.#existing(baseRelative)).target
@@ -396,9 +397,9 @@ export class ProjectWorkspace {
     return entries
   }
 
-  async search(query: string, relative = "", maxResults = 100): Promise<string[]> {
+  async search(query: string, relative = "", maxResults = RESOURCE_LIMITS.subapp.maxProjectSearchResults): Promise<string[]> {
     const trimmed = query.trim()
-    if (trimmed.length === 0 || trimmed.length > 200) throw new Error("搜索关键词须为 1–200 字。")
+    if (trimmed.length === 0 || trimmed.length > RESOURCE_LIMITS.subapp.maxProjectSearchChars) throw new Error(`搜索关键词须为 1–${RESOURCE_LIMITS.subapp.maxProjectSearchChars} 字。`)
     const needle = trimmed.toLocaleLowerCase()
     const root = await this.#root()
     const baseRelative = cleanRelative(relative, true)
@@ -422,13 +423,13 @@ export class ProjectWorkspace {
         if (item.name.toLocaleLowerCase().includes(needle)) results.push(relativePath)
         if (results.length >= maxResults) return
         const info = await lstat(full).catch(() => undefined)
-        if (info === undefined || info.size > 512 * 1024) continue
+        if (info === undefined || info.size > RESOURCE_LIMITS.subapp.maxProjectSearchFileBytes) continue
         const buffer = await readFile(full).catch(() => undefined)
         if (buffer === undefined || buffer.includes(0)) continue
         const lines = buffer.toString("utf8").split(/\r?\n/)
         for (const [index, line] of lines.entries()) {
           if (!line.toLocaleLowerCase().includes(needle)) continue
-          results.push(`${relativePath}:${index + 1}: ${line.trim().slice(0, 240)}`)
+          results.push(`${relativePath}:${index + 1}: ${line.trim().slice(0, RESOURCE_LIMITS.subapp.maxProjectSearchSnippetChars)}`)
           if (results.length >= maxResults) return
         }
       }
@@ -608,7 +609,7 @@ export class ProjectWorkspace {
 
   async #validateBranchName(name: string, signal?: AbortSignal): Promise<{ root: string; git: string; name: string }> {
     const trimmed = typeof name === "string" ? name.trim() : ""
-    if (trimmed.length === 0 || trimmed.length > 200 || trimmed !== name || trimmed.startsWith("-") || /[\s\0~^:?*[\]\\]/.test(trimmed)) throw new Error("Git 分支名称无效。")
+    if (trimmed.length === 0 || trimmed.length > 500 || trimmed !== name || trimmed.startsWith("-") || /[\s\0~^:?*[\]\\]/.test(trimmed)) throw new Error("Git 分支名称无效。")
     const root = await this.#root()
     const git = await this.#gitExecutable()
     const check = await this.#run({ executable: git, args: ["--no-pager", "check-ref-format", "--branch", trimmed], signal, timeoutMs: 20_000, maxOutputBytes: 64 * 1024, cwd: root })
@@ -634,7 +635,7 @@ export class ProjectWorkspace {
 
   async gitCommit(message: string, paths?: readonly string[], signal?: AbortSignal): Promise<ProjectGitCommitResult> {
     const trimmed = typeof message === "string" ? message.trim() : ""
-    if (trimmed.length === 0 || trimmed.length > 1000) throw new Error("提交说明须为 1–1000 个字符。")
+    if (trimmed.length === 0 || trimmed.length > 4000) throw new Error("提交说明须为 1–4000 个字符。")
     const root = await this.#root()
     const git = await this.#gitExecutable()
     let files: string[]
@@ -642,7 +643,7 @@ export class ProjectWorkspace {
       const status = await this.gitStatus(signal)
       files = status.changedFiles.filter(file => !sensitiveFile.test(path.basename(file)))
     } else {
-      if (!Array.isArray(paths) || paths.length === 0 || paths.length > 100 || paths.some(item => typeof item !== "string")) throw new Error("提交文件列表无效。")
+      if (!Array.isArray(paths) || paths.length === 0 || paths.length > RESOURCE_LIMITS.subapp.maxProjectCommitFiles || paths.some(item => typeof item !== "string")) throw new Error("提交文件列表无效。")
       files = [...new Set(paths.map(item => cleanRelative(item)))]
       if (files.some(file => sensitiveFile.test(path.basename(file)))) throw new Error("拒绝提交敏感环境文件；请从变更中排除。")
     }
@@ -663,18 +664,18 @@ export class ProjectWorkspace {
   }
 
   async runCommand(program: string, args: readonly string[], signal?: AbortSignal): Promise<ProjectCommandResult> {
-    if (typeof program !== "string" || program.length === 0 || program.length > 200 || /[\s/\0]/.test(program) || !allowedCommands.has(program)) throw new Error("项目命令不在允许的工具列表中。")
-    if (!Array.isArray(args) || args.length > 64 || args.some(arg => typeof arg !== "string" || arg.length > 4096 || arg.includes("\0"))) throw new Error("命令参数无效或过长。")
-    if (Buffer.byteLength(JSON.stringify(args), "utf8") > 16 * 1024) throw new Error("命令参数超过大小限制。")
+    if (typeof program !== "string" || program.length === 0 || program.length > 200 || !/^[A-Za-z0-9._+-]+$/.test(program)) throw new Error("项目命令名称无效。")
+    if (!Array.isArray(args) || args.length > RESOURCE_LIMITS.subapp.maxProjectCommandArgs || args.some(arg => typeof arg !== "string" || arg.length > RESOURCE_LIMITS.subapp.maxProjectCommandArgChars || arg.includes("\0"))) throw new Error("命令参数无效或过长。")
+    if (Buffer.byteLength(JSON.stringify(args), "utf8") > RESOURCE_LIMITS.subapp.maxProjectCommandJsonBytes) throw new Error("命令参数超过大小限制。")
     const root = await this.#root()
     return await this.#run({ executable: program, args, ...(signal === undefined ? {} : { signal }), timeoutMs: 120_000, maxOutputBytes: 128 * 1024, cwd: root })
   }
 }
 
 const checkpointIdPattern = /^[A-Za-z0-9._-]{1,128}$/
-const maxCheckpointFileBytes = 8 * 1024 * 1024
-const maxCheckpointTotalBytes = 64 * 1024 * 1024
-const maxCheckpointFiles = 500
+const maxCheckpointFileBytes = RESOURCE_LIMITS.subapp.maxProjectCheckpointFileBytes
+const maxCheckpointTotalBytes = RESOURCE_LIMITS.subapp.maxProjectCheckpointTotalBytes
+const maxCheckpointFiles = RESOURCE_LIMITS.subapp.maxProjectCheckpointFiles
 
 /** 管理 AI 运行前的文件检查点；只备份本次运行时实际会被修改的文件。 */
 export class SubappProjectCheckpoints {

@@ -177,7 +177,7 @@ const validateManifest = (manifest: SubappPackageManifest): void => {
     }
   }
   if (manifest.jobEvents !== undefined) {
-    if (manifest.formatVersion < 3 || !Array.isArray(manifest.jobEvents) || manifest.jobEvents.length === 0 || manifest.jobEvents.length > 32) throw new SubappPackageError("任务事件需要 v3 和 1 至 32 个声明。")
+    if (manifest.formatVersion < 3 || !Array.isArray(manifest.jobEvents) || manifest.jobEvents.length === 0 || manifest.jobEvents.length > RESOURCE_LIMITS.subapp.maxJobEvents) throw new SubappPackageError("任务事件需要 v3 和 1 至 256 个声明。")
     const events = new Set<string>()
     for (const event of manifest.jobEvents) {
       if (typeof event !== "object" || event === null || Array.isArray(event) || Object.keys(event).some(key => !["name", "inputSchema"].includes(key)) || typeof event.name !== "string" || !/^[a-z][a-z0-9_]{0,63}$/.test(event.name) || events.has(event.name)) throw new SubappPackageError("任务事件名称无效或重复。")

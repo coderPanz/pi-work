@@ -54,7 +54,7 @@ export const isAppMethodTarget = (value: unknown): value is SubappAppMethodTarge
 export const isAppCall = (value: unknown): value is SubappAppCall => {
   if (!isAppMethodTarget(value) || !Object.hasOwn(value, "input")) return false
   const { timeoutMs } = value as Partial<SubappAppCall>
-  return timeoutMs === undefined || (Number.isSafeInteger(timeoutMs) && timeoutMs >= 1 && timeoutMs <= 300_000)
+  return timeoutMs === undefined || (Number.isSafeInteger(timeoutMs) && timeoutMs >= 1 && timeoutMs <= RESOURCE_LIMITS.subapp.serviceMaxTimeoutMs)
 }
 
 const assertSchema = (schema: unknown, depth: number): void => {

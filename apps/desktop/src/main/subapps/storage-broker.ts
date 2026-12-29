@@ -245,10 +245,10 @@ export class StorageBroker {
 
   conditionalBatchRecords(context: StorageContext, scope: StorageScope, conditionsInput: unknown, operationsInput: unknown): SubappConditionalBatchResult {
     const namespace = this.#namespace(context, scope)
-    if (!isServiceJson({ conditions: conditionsInput, operations: operationsInput })) throw new StorageDeniedError("Records 条件批量请求必须为不超过 64 KiB 的 JSON。")
+    if (!isServiceJson({ conditions: conditionsInput, operations: operationsInput })) throw new StorageDeniedError("Records 条件批量请求必须为不超过服务 JSON 限额。")
     const conditions = parseRecordConditions(conditionsInput)
     const operations = parseRecordMutations(operationsInput)
-    if (conditions.length + operations.length > 100) throw new StorageDeniedError("Records 条件和操作合计不能超过 100 项。")
+    if (conditions.length + operations.length > RESOURCE_LIMITS.subapp.maxStorageOperations) throw new StorageDeniedError("Records 条件和操作合计不能超过 1000 项。")
     return this.#withRecordTransaction(scope, namespace, () => {
       for (const [index, condition] of conditions.entries()) {
         const record = this.getRecord(context, scope, condition.collection, condition.key)
@@ -338,10 +338,10 @@ export class StorageBroker {
   #transactionRecords(context: StorageContext, scope: StorageScope, conditionsInput: unknown, actionsInput: unknown, allowKv: boolean, event?: SubappTransactionalEvent, expectedRevision?: number, preview = false, register?: () => void): SubappStorageTransactionResult | SubappStorageEventTransactionResult {
     if (preview && (scope !== "installation" || event !== undefined || expectedRevision === undefined)) throw new StorageDeniedError("存储事务预览参数无效。")
     const namespace = this.#namespace(context, scope)
-    if (!isServiceJson({ conditions: conditionsInput, actions: actionsInput, ...(event === undefined ? {} : { event }) })) throw new StorageDeniedError("Records 事务请求必须为不超过 64 KiB 的 JSON。")
+    if (!isServiceJson({ conditions: conditionsInput, actions: actionsInput, ...(event === undefined ? {} : { event }) })) throw new StorageDeniedError("Records 事务请求必须为不超过服务 JSON 限额。")
     const conditions = parseTransactionConditions(conditionsInput, allowKv)
     const actions = parseTransactionActions(actionsInput, allowKv, expectedRevision !== undefined || register !== undefined)
-    if (conditions.length + actions.length > 100) throw new StorageDeniedError("Records 事务条件和操作合计不能超过 100 项。")
+    if (conditions.length + actions.length > RESOURCE_LIMITS.subapp.maxStorageOperations) throw new StorageDeniedError("Records 事务条件和操作合计不能超过 1000 项。")
     const requestHash = event === undefined ? undefined : createHash("sha256").update(JSON.stringify({ conditions: conditionsInput, actions: actionsInput, event })).digest("hex")
     return this.#withRecordTransaction(scope, namespace, () => {
       if (event !== undefined) {

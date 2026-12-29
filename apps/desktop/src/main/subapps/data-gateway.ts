@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto"
+import { RESOURCE_LIMITS } from "@pi/shared-types"
 import { isDeepStrictEqual } from "node:util"
 import type { SubappDataOperationManifest, SubappDataOperationName, SubappDataOperationTarget, SubappDataQuery, SubappDataResource, SubappEventAccess, SubappEventSource, SubappEventTopic, SubappPackageManifest, SubappSdkRequest } from "@pi/shared-types"
 
@@ -13,7 +14,7 @@ const isName = (value: unknown): value is string => typeof value === "string" &&
 const isOperation = (value: unknown): value is SubappDataOperationName => operationNames.some(name => name === value)
 const onlyKeys = (value: Record<string, unknown>, keys: readonly string[]): boolean => Object.keys(value).every(key => keys.includes(key))
 const isFields = (value: unknown): value is readonly string[] =>
-  Array.isArray(value) && value.length > 0 && value.length <= 128 &&
+  Array.isArray(value) && value.length > 0 && value.length <= RESOURCE_LIMITS.subapp.maxDataFields &&
   value.every(field => typeof field === "string" && fieldPattern.test(field)) && new Set(value).size === value.length
 
 export const isDataOperationTarget = (value: unknown): value is SubappDataOperationTarget =>
@@ -29,7 +30,7 @@ export const readDataCall = (operation: unknown, value: unknown): DataCall | und
   if (operation === "query") keys.push("cursor")
   const { timeoutMs, fields, cursor } = value
   if (!onlyKeys(value, keys) ||
-      (timeoutMs !== undefined && (typeof timeoutMs !== "number" || !Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 30_000)) ||
+      (timeoutMs !== undefined && (typeof timeoutMs !== "number" || !Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > RESOURCE_LIMITS.subapp.serviceMaxTimeoutMs)) ||
       (fields !== undefined && !isFields(fields)) ||
       (cursor !== undefined && (typeof cursor !== "string" || !/^[a-f0-9-]{36}$/.test(cursor)))) return undefined
   const request = { ...value, operation }
@@ -39,7 +40,7 @@ export const readDataCall = (operation: unknown, value: unknown): DataCall | und
 export const dataGrantKey = ({ resource, apiVersion, operation }: Omit<SubappDataOperationTarget, "installationId" | "packageHash">): string =>
   `data:${resource}:${apiVersion}:${operation}`
 
-const cursorSchema = { type: "string", minLength: 1, maxLength: 512 }
+const cursorSchema = { type: "string", minLength: 1, maxLength: RESOURCE_LIMITS.subapp.maxDataCursorChars }
 const properties = (schema: Record<string, unknown>): Record<string, Record<string, unknown>> =>
   (schema["properties"] ?? {}) as Record<string, Record<string, unknown>>
 
@@ -85,7 +86,7 @@ export const validateInterop = (manifest: SubappPackageManifest): void => {
   if (manifest.formatVersion < 5 || manifest.externalUi !== undefined || !isServiceObject(interop) || !onlyKeys(interop, ["requests", "resources", "events"]))
     throw new Error("互联声明仅适用于 v5 本地应用。")
   const { requests = [], resources = [] } = interop
-  if (!Array.isArray(requests) || requests.length > 32 || !Array.isArray(resources) || resources.length > 16 || (requests.length + resources.length === 0 && interop.events === undefined))
+  if (!Array.isArray(requests) || requests.length > RESOURCE_LIMITS.subapp.maxDataRequests || !Array.isArray(resources) || resources.length > RESOURCE_LIMITS.subapp.maxDataResources || (requests.length + resources.length === 0 && interop.events === undefined))
     throw new Error("互联请求或资源声明数量无效。")
   const requestKeys = new Set<string>()
   for (const request of requests) {
@@ -135,7 +136,7 @@ export const validateInterop = (manifest: SubappPackageManifest): void => {
       const cursor = output["nextCursor"]
       if (operation.operation === "query" && (Object.hasOwn(properties(operation.inputSchema), "after") ||
           !onlyKeys(output, ["items", "nextCursor"]) || !isDeepStrictEqual(required, ["items"]) ||
-          output["items"]?.["type"] !== "array" || typeof output["items"]["maxItems"] !== "number" || output["items"]["maxItems"] > 100 ||
+          output["items"]?.["type"] !== "array" || typeof output["items"]["maxItems"] !== "number" || output["items"]["maxItems"] > RESOURCE_LIMITS.subapp.maxDataPageSize ||
           cursor?.["type"] !== "string" || typeof cursor["minLength"] !== "number" || cursor["minLength"] < 1 ||
           typeof cursor["maxLength"] !== "number" || cursor["maxLength"] > cursorSchema.maxLength))
         throw new Error("查询输出须包含有上限的 items 和可选 nextCursor；输入的 after 由宿主管理。")
@@ -152,7 +153,7 @@ export const validateInterop = (manifest: SubappPackageManifest): void => {
   if (events === undefined) return
   if (!isServiceObject(events) || !onlyKeys(events, ["publishes", "subscriptions"])) throw new Error("互联事件声明无效。")
   const { publishes = [], subscriptions = [] } = events
-  if (!Array.isArray(publishes) || !Array.isArray(subscriptions) || publishes.length > 16 || subscriptions.length > 32 || publishes.length + subscriptions.length === 0)
+  if (!Array.isArray(publishes) || !Array.isArray(subscriptions) || publishes.length > RESOURCE_LIMITS.subapp.maxEventPublishes || subscriptions.length > RESOURCE_LIMITS.subapp.maxEventSubscriptions || publishes.length + subscriptions.length === 0)
     throw new Error("互联事件声明数量无效。")
   const topics = new Set<string>()
   for (const topic of publishes as readonly Record<string, unknown>[]) {

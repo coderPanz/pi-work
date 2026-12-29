@@ -13,8 +13,8 @@ const MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000
 const MAX_WORKSPACE_SNAPSHOTS = 20
 const WORKSPACE_SNAPSHOT_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000
 /** 工作区快照的限制，避免对超大目录做无界复制。 */
-const SNAPSHOT_MAX_FILES = 5_000
-const SNAPSHOT_MAX_BYTES = 200 * 1024 * 1024
+const SNAPSHOT_MAX_FILES = 20_000
+const SNAPSHOT_MAX_BYTES = 1024 * 1024 * 1024
 const SNAPSHOT_SKIP_DIRS = new Set(["node_modules", ".git", "dist", "build", ".next", "coverage", ".cache", "out", ".turbo"])
 
 export class RecoveryStore {
@@ -43,9 +43,12 @@ export class RecoveryStore {
         await mkdir(temporary, { recursive: true })
         let files = 0
         let bytes = 0
+        let truncated = false
         const copyTree = async (dir: string, relative: string): Promise<void> => {
+          if (truncated) return
           const entries = await readdir(dir, { withFileTypes: true })
           for (const entry of entries) {
+            if (truncated) return
             if (entry.isSymbolicLink()) continue
             if (entry.isDirectory() && SNAPSHOT_SKIP_DIRS.has(entry.name)) continue
             if (entry.isFile() && isSensitiveDotenvName(entry.name)) continue
@@ -57,11 +60,13 @@ export class RecoveryStore {
             }
             if (!entry.isFile()) continue
             const fileInfo = await stat(source)
+            if (files + 1 > SNAPSHOT_MAX_FILES || bytes + fileInfo.size > SNAPSHOT_MAX_BYTES) {
+              // 快照是命令执行前的尽力保护：超过上限时保留已复制部分，不阻塞正常 bash。
+              truncated = true
+              return
+            }
             files += 1
             bytes += fileInfo.size
-            if (files > SNAPSHOT_MAX_FILES || bytes > SNAPSHOT_MAX_BYTES) {
-              throw new Error("工作区文件数量或总大小超过快照上限。")
-            }
             const destination = path.join(temporary, rel)
             await mkdir(path.dirname(destination), { recursive: true })
             await cp(source, destination, { force: true })

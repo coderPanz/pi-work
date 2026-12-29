@@ -56,7 +56,7 @@ const diagnosticStorageOperations = new Set([
   "storage.transaction", "storage.transactionAndEmit", "storage.transaction.callback.version", "storage.transaction.callback.commit", "storage.transaction.callback.commitAndEmit", "storage.transaction.callback.query",
 ])
 
-const isDiagnosticPath = (value: unknown): value is DiagnosticPath => Array.isArray(value) && value.length <= 16 && value.every(segment => typeof segment === "string" ? segment.length > 0 && segment.length <= 128 && !["__proto__", "prototype", "constructor"].includes(segment) : Number.isSafeInteger(segment) && segment >= 0 && segment <= 10_000)
+const isDiagnosticPath = (value: unknown): value is DiagnosticPath => Array.isArray(value) && value.length <= RESOURCE_LIMITS.subapp.maxDiagnosticPathSegments && value.every(segment => typeof segment === "string" ? segment.length > 0 && segment.length <= 256 && !["__proto__", "prototype", "constructor"].includes(segment) : Number.isSafeInteger(segment) && segment >= 0 && segment <= 100_000)
 
 const diagnosticPathValue = (value: unknown, segments: DiagnosticPath): unknown => {
   let current = value
@@ -143,24 +143,24 @@ export const createSubappRuntimeDiagnostic = (deps: {
   const { createRuntime, createJobExecutor } = deps
   return async (input: { host: BrowserWindow; preload: string; manifest: SubappPackageManifest; directory: string; setupCases?: readonly SubappRuntimeDiagnosticCase[]; cases: readonly SubappRuntimeDiagnosticCase[]; uiSteps?: readonly SubappRuntimeDiagnosticUiStep[]; temporaryStorage?: boolean; networkFixtures?: readonly SubappRuntimeDiagnosticNetworkFixture[]; aiFixtures?: readonly SubappRuntimeDiagnosticAiFixture[]; jobInput?: Record<string, unknown>; jobBindings?: readonly DiagnosticBinding[] }): Promise<SubappRuntimeDiagnosticResult> => {
   if (input.manifest.externalUi !== undefined) throw new SubappPackageError("外部 UI 不支持离线运行诊断。")
-  if ((input.uiSteps?.length ?? 0) > 8 || input.uiSteps?.some(step => typeof step !== "object" || step === null || !["fill", "click", "exists", "textIncludes"].includes(step.action) || typeof step.selector !== "string" || step.selector.length < 1 || step.selector.length > 256 || ((step.action === "fill" || step.action === "textIncludes") ? typeof step.value !== "string" || step.value.length > 512 || (step.action === "textIncludes" && step.value.length === 0) : step.value !== undefined))) throw new SubappPackageError("页面诊断最多八步，选择器或操作参数无效。")
+  if ((input.uiSteps?.length ?? 0) > RESOURCE_LIMITS.subapp.maxDiagnosticUiSteps || input.uiSteps?.some(step => typeof step !== "object" || step === null || !["fill", "click", "exists", "textIncludes"].includes(step.action) || typeof step.selector !== "string" || step.selector.length < 1 || step.selector.length > 1024 || ((step.action === "fill" || step.action === "textIncludes") ? typeof step.value !== "string" || step.value.length > 4096 || (step.action === "textIncludes" && step.value.length === 0) : step.value !== undefined))) throw new SubappPackageError("页面诊断最多 100 步，选择器或操作参数无效。")
   const allCases = [...(input.setupCases ?? []), ...input.cases]
-  if (allCases.length > 4 || allCases.some(item => typeof item.method !== "string" || !/^[a-z][a-z0-9_]{0,63}$/.test(item.method) || !isServiceJson(item.input) || (Object.hasOwn(item, "expected") && !isServiceJson(item.expected)) || (Object.hasOwn(item, "expectedSubset") && !isServiceJson(item.expectedSubset)) || (Object.hasOwn(item, "expectedError") && !["invalid_argument", "undeclared", "execution_failed"].includes(item.expectedError ?? "")) || ["expected", "expectedSubset", "expectedError"].filter(key => Object.hasOwn(item, key)).length > 1 || (Object.hasOwn(item, "expectedError") && item.saveAs !== undefined))) throw new SubappPackageError("诊断用例必须包含最多四个有限大小的 JSON 输入；预期结果和错误互斥，错误用例不能保存结果。")
+  if (allCases.length > RESOURCE_LIMITS.subapp.maxDiagnosticCases || allCases.some(item => typeof item.method !== "string" || !/^[a-z][a-z0-9_]{0,63}$/.test(item.method) || !isServiceJson(item.input) || (Object.hasOwn(item, "expected") && !isServiceJson(item.expected)) || (Object.hasOwn(item, "expectedSubset") && !isServiceJson(item.expectedSubset)) || (Object.hasOwn(item, "expectedError") && !["invalid_argument", "undeclared", "execution_failed"].includes(item.expectedError ?? "")) || ["expected", "expectedSubset", "expectedError"].filter(key => Object.hasOwn(item, key)).length > 1 || (Object.hasOwn(item, "expectedError") && item.saveAs !== undefined))) throw new SubappPackageError("诊断用例最多 100 个有限大小的 JSON 输入；预期结果和错误互斥，错误用例不能保存结果。")
   const names = new Set<string>()
   for (const item of allCases) {
-    if (item.bindings !== undefined && (!Array.isArray(item.bindings) || item.bindings.length > 8 || item.bindings.some(binding => typeof binding !== "object" || binding === null || typeof binding.from !== "string" || !names.has(binding.from) || !isDiagnosticPath(binding.sourcePath) || !isDiagnosticPath(binding.targetPath)))) throw new SubappPackageError("诊断结果绑定必须引用先前命名的用例，并使用有限的安全路径。")
+    if (item.bindings !== undefined && (!Array.isArray(item.bindings) || item.bindings.length > RESOURCE_LIMITS.subapp.maxDiagnosticBindings || item.bindings.some(binding => typeof binding !== "object" || binding === null || typeof binding.from !== "string" || !names.has(binding.from) || !isDiagnosticPath(binding.sourcePath) || !isDiagnosticPath(binding.targetPath)))) throw new SubappPackageError("诊断结果绑定必须引用先前命名的用例，并使用有限的安全路径。")
     if (item.saveAs !== undefined) {
       if (typeof item.saveAs !== "string" || !/^[a-z][a-z0-9_]{0,63}$/.test(item.saveAs) || names.has(item.saveAs)) throw new SubappPackageError("诊断用例结果名称无效或重复。")
       names.add(item.saveAs)
     }
   }
   const setupNames = new Set((input.setupCases ?? []).flatMap(item => item.saveAs === undefined ? [] : [item.saveAs]))
-  if (input.jobBindings !== undefined && (input.jobInput === undefined || !Array.isArray(input.jobBindings) || input.jobBindings.length > 8 || input.jobBindings.some(binding => typeof binding !== "object" || binding === null || typeof binding.from !== "string" || !setupNames.has(binding.from) || !isDiagnosticPath(binding.sourcePath) || !isDiagnosticPath(binding.targetPath)))) throw new SubappPackageError("诊断 Job 绑定必须引用先前的准备用例并使用有限的安全路径。")
+  if (input.jobBindings !== undefined && (input.jobInput === undefined || !Array.isArray(input.jobBindings) || input.jobBindings.length > RESOURCE_LIMITS.subapp.maxDiagnosticBindings || input.jobBindings.some(binding => typeof binding !== "object" || binding === null || typeof binding.from !== "string" || !setupNames.has(binding.from) || !isDiagnosticPath(binding.sourcePath) || !isDiagnosticPath(binding.targetPath)))) throw new SubappPackageError("诊断 Job 绑定必须引用先前的准备用例并使用有限的安全路径。")
   if (input.jobInput !== undefined && (typeof input.jobInput !== "object" || input.jobInput === null || Array.isArray(input.jobInput) || !isServiceJson(input.jobInput))) throw new SubappPackageError("诊断 Job 输入必须是有限大小的 JSON 对象。")
   const fixtures = new Map<string, { status: number; body: string; host: string; method: string }>()
-  if ((input.networkFixtures?.length ?? 0) > 4) throw new SubappPackageError("网络诊断最多提供四个模拟响应。")
+  if ((input.networkFixtures?.length ?? 0) > RESOURCE_LIMITS.subapp.maxDiagnosticFixtures) throw new SubappPackageError("网络诊断最多提供 50 个模拟响应。")
   for (const fixture of input.networkFixtures ?? []) {
-    if (typeof fixture.url !== "string" || fixture.url.length > 2_048 || typeof fixture.method !== "string" || typeof fixture.body !== "string" || Buffer.byteLength(fixture.body, "utf8") > 65_536 || !Number.isInteger(fixture.status) || fixture.status < 200 || fixture.status > 599 || (fixture.status >= 300 && fixture.status < 400)) throw new SubappPackageError("网络诊断模拟响应无效。")
+    if (typeof fixture.url !== "string" || fixture.url.length > 8_192 || typeof fixture.method !== "string" || typeof fixture.body !== "string" || Buffer.byteLength(fixture.body, "utf8") > 131_072 || !Number.isInteger(fixture.status) || fixture.status < 200 || fixture.status > 599 || (fixture.status >= 300 && fixture.status < 400)) throw new SubappPackageError("网络诊断模拟响应无效。")
     let url: URL
     try { url = new URL(fixture.url) } catch { throw new SubappPackageError("网络诊断地址无效。") }
     const method = fixture.method.toUpperCase()
@@ -171,7 +171,7 @@ export const createSubappRuntimeDiagnostic = (deps: {
     fixtures.set(key, { status: fixture.status, body: fixture.body, host: url.hostname.toLowerCase(), method })
   }
   const aiFixtures = new Map<string, string>()
-  if ((input.aiFixtures?.length ?? 0) > 4 || ((input.aiFixtures?.length ?? 0) > 0 && !input.manifest.capabilities.some(capability => capability.name === "ai.run"))) throw new SubappPackageError("AI 诊断最多提供四个模拟响应，且须在 manifest 中声明 ai.run。")
+  if ((input.aiFixtures?.length ?? 0) > RESOURCE_LIMITS.subapp.maxDiagnosticFixtures || ((input.aiFixtures?.length ?? 0) > 0 && !input.manifest.capabilities.some(capability => capability.name === "ai.run"))) throw new SubappPackageError("AI 诊断最多提供 50 个模拟响应，且须在 manifest 中声明 ai.run。")
   for (const fixture of input.aiFixtures ?? []) {
     if (typeof fixture.sessionName !== "string" || !/^[a-z][a-z0-9-]{0,63}$/.test(fixture.sessionName) || typeof fixture.profile !== "string" || !["analysis", "coding-readonly", "coding-workspace", "coding-git", "coding-networked", "automation"].includes(fixture.profile) || typeof fixture.prompt !== "string" || fixture.prompt.length === 0 || fixture.prompt.length > RESOURCE_LIMITS.subapp.aiPromptBytes || typeof fixture.output !== "string" || Buffer.byteLength(fixture.output, "utf8") > RESOURCE_LIMITS.subapp.aiOutputBytes) throw new SubappPackageError("AI 诊断模拟响应无效。")
     const key = JSON.stringify([fixture.sessionName, fixture.profile, fixture.prompt])
@@ -179,7 +179,7 @@ export const createSubappRuntimeDiagnostic = (deps: {
     aiFixtures.set(key, fixture.output)
   }
   // Electron 内存 Session 不能显式销毁；限制总次数，避免不受控增长。
-  if (diagnosticActive || diagnosticRuns >= 16) throw new SubappPackageError("当前进程的 Subapp 运行诊断正在使用或已达到次数上限。")
+  if (diagnosticActive || diagnosticRuns >= RESOURCE_LIMITS.subapp.maxDiagnosticRuns) throw new SubappPackageError("当前进程的 Subapp 运行诊断正在使用或已达到次数上限。")
   diagnosticActive = true
   diagnosticRuns += 1
   const installationId = `diagnostic-${randomUUID()}`
@@ -258,7 +258,7 @@ export const createSubappRuntimeDiagnostic = (deps: {
           if ((modelId ?? state.modelId) !== undefined && (modelId ?? state.modelId) !== "diagnostic-model") throw new SubappPackageError("AI 诊断只能使用模拟模型。")
           const key = JSON.stringify([state.sessionKey, state.profile, input])
           const result = aiFixtures.get(key)
-          if (result === undefined || aiFixtureRequests >= 32) throw new SubappPackageError("AI 诊断没有匹配的模拟响应或已达请求上限。")
+          if (result === undefined || aiFixtureRequests >= RESOURCE_LIMITS.subapp.maxDiagnosticFixtureRequests) throw new SubappPackageError("AI 诊断没有匹配的模拟响应或已达请求上限。")
           aiFixtureRequests += 1
           usedAiFixtures.add(key)
           return { sessionId, output: result, modelId: "diagnostic-model", chargedTokens: 0 }
@@ -297,7 +297,7 @@ export const createSubappRuntimeDiagnostic = (deps: {
             const method = requestedMethod.toUpperCase()
             const key = `${method} ${url.href}`
             const fixture = fixtures.get(key)
-            if (fixture === undefined || fixtureRequests >= 32) throw new Error()
+            if (fixture === undefined || fixtureRequests >= RESOURCE_LIMITS.subapp.maxDiagnosticFixtureRequests) throw new Error()
             fixtureRequests += 1
             usedNetworkFixtures.add(key)
             return { status: fixture.status, body: fixture.body }
