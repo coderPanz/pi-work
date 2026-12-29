@@ -291,7 +291,7 @@ export const createSubappRuntimeDiagnostic = (deps: {
           const value = request.request.payload["url"]
           const requestedMethod = request.request.payload["method"]
           try {
-            if (typeof value !== "string" || value.length > 2_048 || typeof requestedMethod !== "string") throw new Error()
+            if (typeof value !== "string" || value.length > 8_192 || typeof requestedMethod !== "string") throw new Error()
             const url = new URL(value)
             url.hash = ""
             const method = requestedMethod.toUpperCase()
@@ -306,7 +306,7 @@ export const createSubappRuntimeDiagnostic = (deps: {
             throw new SubappPackageError("网络诊断没有匹配的已声明模拟响应。")
           }
         }
-        if (storage !== undefined && ((input.temporaryStorage === true && diagnosticStorageOperations.has(request.request.operation)) || (input.temporaryStorage === true && (input.uiSteps?.length ?? 0) > 0 && ["jobs.get", "jobs.list"].includes(request.request.operation)) || (aiFixtures.size > 0 && (request.request.operation as string) === "ai.run") || (diagnosticAi && request.request.operation === "ai.models"))) {
+        if (storage !== undefined && ((input.temporaryStorage === true && diagnosticStorageOperations.has(request.request.operation)) || (input.temporaryStorage === true && (input.uiSteps?.length ?? 0) > 0 && ["jobs.get", "jobs.list"].includes(request.request.operation)) || (aiFixtures.size > 0 && ((request.request.operation as string) === "ai.run" || request.request.operation.startsWith("ai.session."))) || (diagnosticAi && request.request.operation === "ai.models"))) {
           try { return await storage.dispatch(request) }
           catch (error) {
             if (error instanceof SubappPackageError || error instanceof StorageDeniedError || error instanceof StorageQuotaError || error instanceof SubappResourceQuotaError) deniedRequests += 1
