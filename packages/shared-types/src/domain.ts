@@ -150,6 +150,8 @@ export type WorkspaceGrant = {
   write: boolean
   delete: boolean
   scope: WorkspaceGrantScope
+  /** 宿主内置授权（例如任务工作区对主工作区 subapps 的默认访问），UI 不提供移除。 */
+  locked?: boolean
 }
 export type WorkspaceView = {
   readonly root: string

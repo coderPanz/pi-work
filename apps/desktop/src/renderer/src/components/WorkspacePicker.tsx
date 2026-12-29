@@ -95,10 +95,10 @@ export function WorkspacePicker({ view, disabled = false, onBindProject, onReset
             <span className="min-w-0 flex-1">
               <span className="block truncate text-primary" title={grant.path}>{grant.path}</span>
               <span className="mt-0.5 block text-[10px] text-tertiary">
-                {[grant.read ? "读" : "", grant.write ? "写" : "", grant.delete ? "删" : ""].filter(Boolean).join(" · ")} · {grant.scope === "workspace" ? "当前工作区" : "当前会话"}
+                {[grant.read ? "读" : "", grant.write ? "写" : "", grant.delete ? "删" : ""].filter(Boolean).join(" · ")} · {grant.locked === true ? "内置 SubApp 源码目录" : grant.scope === "workspace" ? "当前工作区" : "当前会话"}
               </span>
             </span>
-            <button type="button" disabled={disabled || pending} className="shrink-0 text-[10px] text-tertiary hover:text-primary disabled:opacity-50" onClick={() => void act(() => onRemoveGrant(grant.path, grant.scope))}>移除</button>
+            {grant.locked === true ? null : <button type="button" disabled={disabled || pending} className="shrink-0 text-[10px] text-tertiary hover:text-primary disabled:opacity-50" onClick={() => void act(() => onRemoveGrant(grant.path, grant.scope))}>移除</button>}
           </div>
         ))}
         <button type="button" role="menuitem" disabled={disabled || pending} className="pi-workspace-picker-row" onClick={() => { close(false); setRead(true); setWrite(false); setRemove(false); setScope("session"); setGrantOpen(true) }}>

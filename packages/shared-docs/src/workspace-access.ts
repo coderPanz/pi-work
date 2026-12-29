@@ -64,5 +64,9 @@ export async function resolveWorkspace(
   }
   const workspaceDoc = config === undefined ? undefined : await reader.snapshot(AppWorkspaceGrantsDoc, context).catch(() => undefined)
   const workspaceGrants = normalizeWorkspaceGrants(workspaceDoc?.byRoot?.[root])
-  return { root, kind, trust, grants: [...sessionGrants, ...workspaceGrants], hasConfig: config !== undefined }
+  // 任务工作区默认允许读写主工作区的 subapps 源码目录，避免修改/调试已安装 SubApp 时被隔离切断。
+  const taskSubappsGrant: WorkspaceGrant[] = kind === "task"
+    ? [{ path: path.join(legacy, "subapps"), read: true, write: true, delete: true, scope: "session", locked: true }]
+    : []
+  return { root, kind, trust, grants: [...sessionGrants, ...workspaceGrants, ...taskSubappsGrant], hasConfig: config !== undefined }
 }
