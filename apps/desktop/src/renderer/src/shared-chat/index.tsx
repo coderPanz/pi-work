@@ -1,13 +1,17 @@
 import { useEffect, useMemo, useRef, useState } from "react"
 import { createRoot, type Root } from "react-dom/client"
-import { EntryKind, userFacingErrorMessage, type ModelSettingsView, type ModelThinkingLevel, type PermissionMode, type SubappAiSessionEvent, type SubappAiSessionSendResult, type ViewSnapshot } from "@pi/shared-types"
+import { EntryKind, userFacingErrorMessage, type ModelSettingsView, type ModelThinkingLevel, type PermissionMode, RESOURCE_LIMITS, type SubappAiSessionEvent, type SubappAiSessionSendResult, type ViewSnapshot } from "@pi/shared-types"
 
 import { Composer } from "../components/Composer.tsx"
 import { MessageList } from "../components/MessageList.tsx"
 import { ChatDrafts } from "../lib/chatDrafts.ts"
 import { toolSlots } from "../docs.ts"
+import { SlotMount } from "./SlotMount.tsx"
+import type { SharedChatSlot } from "./slots.ts"
 import "../styles/globals.css"
 import "./shared-chat.css"
+
+export type { SharedChatSlot, SharedChatSlotPlacement } from "./slots.ts"
 
 type SharedChatMessage = { readonly id?: string; readonly role: "user" | "assistant"; readonly content: string }
 
@@ -26,6 +30,8 @@ export type SharedChatState = {
   readonly onModelChange: (model: string) => void
   readonly onSend: (text: string) => Promise<boolean>
   readonly onAbort?: () => void
+  /** 兼容旧会话状态：支持输入框上下插槽；after-entry 请使用 v2 会话状态。 */
+  readonly slots?: readonly SharedChatSlot[]
 }
 
 /** v2：直接绑定宿主统一 AI Session；历史、发送、中断、模型和事件由宿主管理。 */
@@ -47,6 +53,8 @@ export type SharedChatSessionState = {
   /** 收到最终模型结果后处理结构化业务结果（例如周报 Patch、知识库文档建议）。 */
   readonly onComplete?: (result: SubappAiSessionSendResult) => Promise<void> | void
   readonly onEvent?: (event: SubappAiSessionEvent) => void
+  /** 消息流插槽：节点所有权归 SubApp，宿主只负责挂载/卸载。 */
+  readonly slots?: readonly SharedChatSlot[]
 }
 
 export type SharedChatBinding = SharedChatState | SharedChatSessionState
@@ -97,9 +105,12 @@ function LegacySharedChat({ state, drafts, ids }: { readonly state: SharedChatSt
   const conversationId = ids.get(state.conversationKey) ?? ids.size + 1
   ids.set(state.conversationKey, conversationId)
   const snapshot = buildSnapshot(state.messages, state.progress, conversationId)
+  const slots = state.slots ?? []
   return <div className="pi-embedded-chat">
     <MessageList snapshot={snapshot} running={state.running} tools={toolSlots(snapshot)} queued={[]} installations={undefined} installCandidateId={null} onOpenFile={NOOP} onCopyPath={NOOP} onEdited={NOOP} onRevert={async () => false} changes={NO_CHANGES} touchedPaths={[]} />
+    {slots.filter(slot => slot.placement.position === "before-composer").map(slot => <SlotMount key={slot.id} slot={slot} />)}
     <Composer conversationId={conversationId} drafts={drafts} disabled={state.disabled} running={state.running} modelOptions={modelOptionsOf(state.models)} modelId={state.modelId || undefined} thinkingLevel="off" modelDisabled={state.disabled} onModelChange={async id => { state.onModelChange(id); return true }} onThinkingChange={async () => false} onSend={async text => await state.onSend(text)} onAbort={state.onAbort ?? NOOP} allowImages={false} allowAbort={state.onAbort !== undefined} allowThinking={false} maxLength={4000} placeholder="告诉工作台你想做什么…" controls={<div className="pi-embedded-modes" role="group" aria-label="工作台模式">{state.modes.map(mode => <button key={mode.id} type="button" title={mode.hint} aria-pressed={mode.id === state.mode} disabled={state.running || state.disabled} className={mode.id === state.mode ? "is-active" : ""} onClick={() => state.onModeChange(mode.id)}>{mode.label}</button>)}</div>} />
+    {slots.filter(slot => slot.placement.position === "after-composer").map(slot => <SlotMount key={slot.id} slot={slot} />)}
   </div>
 }
 
@@ -348,10 +359,16 @@ function SessionSharedChat({ state, drafts, ids, onSendReady }: { readonly state
     const displayProgress = progress === undefined ? undefined : formatProgressSnapshot(progress, format)
     return buildSnapshot(displayMessages, displayProgress, conversationId)
   }, [messages, pendingUser, progress, conversationId, state.formatMessage])
+  const slots = state.slots ?? []
+  const entrySlots = slots.filter(slot => slot.placement.position === "after-entry")
+  const beforeComposerSlots = slots.filter(slot => slot.placement.position === "before-composer")
+  const afterComposerSlots = slots.filter(slot => slot.placement.position === "after-composer")
   return <div className="pi-embedded-chat">
-    <MessageList snapshot={snapshot} running={running} tools={toolSlots(snapshot)} queued={[]} installations={undefined} installCandidateId={null} onOpenFile={NOOP} onCopyPath={NOOP} onEdited={NOOP} onRevert={async () => false} changes={NO_CHANGES} touchedPaths={[]} />
+    <MessageList snapshot={snapshot} running={running} tools={toolSlots(snapshot)} queued={[]} installations={undefined} installCandidateId={null} onOpenFile={NOOP} onCopyPath={NOOP} onEdited={NOOP} onRevert={async () => false} changes={NO_CHANGES} touchedPaths={[]} slots={entrySlots} />
+    {beforeComposerSlots.map(slot => <SlotMount key={slot.id} slot={slot} />)}
     {error === undefined ? null : <p role="alert" className="pi-embedded-error">{error}</p>}
-    <Composer conversationId={conversationId} drafts={drafts} disabled={state.disabled === true} running={running} modelOptions={modelOptionsOf(models)} modelId={modelId || undefined} thinkingLevel={thinkingLevel} modelDisabled={state.disabled === true || running} onModelChange={async id => { await changeModel(id); return true }} onThinkingChange={changeThinking} onSend={async text => await send(text)} onAbort={abort} allowImages={false} allowAbort allowThinking approval={{ mode: permissionMode, disabled: state.disabled === true || running, onChange: changePermissionMode }} maxLength={state.maxLength ?? 4000} placeholder={state.placeholder ?? "告诉工作台你想做什么…"} />
+    <Composer conversationId={conversationId} drafts={drafts} disabled={state.disabled === true} running={running} modelOptions={modelOptionsOf(models)} modelId={modelId || undefined} thinkingLevel={thinkingLevel} modelDisabled={state.disabled === true || running} onModelChange={async id => { await changeModel(id); return true }} onThinkingChange={changeThinking} onSend={async text => await send(text)} onAbort={abort} allowImages={false} allowAbort allowThinking approval={{ mode: permissionMode, disabled: state.disabled === true || running, onChange: changePermissionMode }} maxLength={state.maxLength ?? RESOURCE_LIMITS.subapp.promptMaxChars} placeholder={state.placeholder ?? "告诉工作台你想做什么…"} />
+    {afterComposerSlots.map(slot => <SlotMount key={slot.id} slot={slot} />)}
   </div>
 }
 

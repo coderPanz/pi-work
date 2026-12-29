@@ -1,7 +1,7 @@
 /**
  * 消息列表只画已提交条目与 live 文本；最终回答与同内容的流式片段不重复显示。
  */
-import { useEffect, useState } from "react"
+import { Fragment, useEffect, useMemo, useState } from "react"
 
 import { EntryKind, imageDataUrl } from "@pi/shared-types"
 import type { ChangeSummaryView, SubappInstallation, ViewEntry, ViewSnapshot } from "@pi/shared-types"
@@ -17,6 +17,8 @@ import { ImagePreview, MessageRow } from "./MessageRow.tsx"
 import { StreamingMarkdown } from "./StreamingMarkdown.tsx"
 import { SubappCreationProgress } from "./SubappCreationProgress.tsx"
 import { CompactionFailureNotice, GenerationFailureNotice, ProcessDisclosure } from "./ToolTimeline.tsx"
+import { SlotMount } from "../shared-chat/SlotMount.tsx"
+import type { SharedChatSlot } from "../shared-chat/slots.ts"
 import { WelcomeGreeting } from "./Welcome.tsx"
 import "../styles/agent-timeline.css"
 
@@ -54,10 +56,12 @@ export type MessageListProps = {
     readonly setRound: (round: number) => void
   }
   readonly touchedPaths: readonly string[]
+  /** 共享聊天消息流插槽：after-entry 插槽挂在对应 entry 之后，缺失 entry 时暂存在末尾。 */
+  readonly slots?: readonly SharedChatSlot[]
 }
 
 // 已提交历史 + 实时生成 + 实时工具状态 + 排队输入统一组织成对话区 UI 的组件
-export function MessageList({ snapshot, running, tools, queued, generationFailure, compactionFailure, installations, installCandidateId, onOpenFile, onCopyPath, onEdited, onRevert, changes, touchedPaths }: MessageListProps) {
+export function MessageList({ snapshot, running, tools, queued, generationFailure, compactionFailure, installations, installCandidateId, onOpenFile, onCopyPath, onEdited, onRevert, changes, touchedPaths, slots }: MessageListProps) {
   const [preview, setPreview] = useState<{ readonly id: number; readonly index: number } | null>(null)
   const { progress, timeline, empty } = conversationView({ snapshot, tools, running, queued, hasNotice: generationFailure !== undefined || compactionFailure !== undefined, installations, installCandidateId })
   const entries = snapshot?.entries ?? []
@@ -66,6 +70,62 @@ export function MessageList({ snapshot, running, tools, queued, generationFailur
   // 只有用户本来就在底部时才跟随流式内容；往上翻就不动，靠「回到最新」回去
   const { scroller, content, stuck, onScroll, follow } = useStickToBottom(snapshot?.conversation.id)
   const lastEntry = entries.at(-1)
+  const afterEntrySlots = useMemo(() => (slots ?? []).filter((slot): slot is SharedChatSlot & { readonly placement: { readonly position: "after-entry"; readonly entryId: number } } => slot.placement.position === "after-entry"), [slots])
+  const toolEntryIds = useMemo(() => {
+    const map = new Map<string, number[]>()
+    for (const entry of snapshot?.entries ?? []) {
+      for (const value of entry.model ?? []) {
+        if (typeof value !== "object" || value === null || Array.isArray(value)) continue
+        const message = value as Record<string, unknown>
+        if (message["role"] !== "assistant" || !Array.isArray(message["content"])) continue
+        for (const block of message["content"]) {
+          if (typeof block !== "object" || block === null) continue
+          const record = block as Record<string, unknown>
+          if (record["type"] === "toolCall" && typeof record["id"] === "string") {
+            const ids = map.get(record["id"]) ?? []
+            if (!ids.includes(entry.id)) ids.push(entry.id)
+            map.set(record["id"], ids)
+          }
+        }
+      }
+    }
+    return map
+  }, [snapshot?.entries])
+  const itemEntryIds = useMemo(() => timeline.map(item => {
+    const ids = new Set<number>()
+    if (item.kind === "entry") ids.add(item.entry.id)
+    else if (item.kind === "text") {
+      const matched = /^text-(\d+)-/.exec(item.key)
+      if (matched !== null) ids.add(Number(matched[1]))
+    } else {
+      for (const part of item.items) {
+        if (part.kind === "thinking") {
+          const matched = /^(?:live-)?thinking-(\d+)-/.exec(part.key)
+          if (matched !== null) ids.add(Number(matched[1]))
+        } else {
+          for (const tool of part.tools) for (const id of toolEntryIds.get(tool.id) ?? []) ids.add(id)
+        }
+      }
+    }
+    return ids
+  }), [timeline, toolEntryIds])
+  const lastItemForEntry = useMemo(() => {
+    const map = new Map<number, number>()
+    itemEntryIds.forEach((ids, index) => { for (const id of ids) map.set(id, index) })
+    return map
+  }, [itemEntryIds])
+  const slotsAfterItem = useMemo(() => {
+    const map = new Map<number, SharedChatSlot[]>()
+    for (const slot of afterEntrySlots) {
+      const index = lastItemForEntry.get(slot.placement.entryId)
+      if (index === undefined) continue
+      const list = map.get(index) ?? []
+      list.push(slot)
+      map.set(index, list)
+    }
+    return map
+  }, [afterEntrySlots, lastItemForEntry])
+  const pendingEntrySlots = afterEntrySlots.filter(slot => !lastItemForEntry.has(slot.placement.entryId))
 
   // 自己发出的消息、重置：无论之前滚到哪，都回到最新（那时用户关心的就是刚发生的事）
   useEffect(() => {
@@ -81,13 +141,24 @@ export function MessageList({ snapshot, running, tools, queued, generationFailur
         <div ref={content} className={`pi-agent-content mx-auto w-full max-w-[var(--pi-content-max)] px-6 py-10 ${empty ? "flex min-h-full flex-col items-center justify-center" : "pi-agent-transcript"}`}>
           {empty ? <WelcomeGreeting loading={snapshot === undefined} /> : null}
 
-          {timeline.map(item => {
+          {timeline.map((item, index) => {
             const key = `${snapshot?.conversation.id ?? ""}:${item.key}`
-            if (item.kind === "entry") return <MessageRow key={key} entry={item.entry} path={undefined} onOpenFile={onOpenFile} onCopyPath={onCopyPath} />
-            if (item.kind === "process") return <ProcessDisclosure key={key} items={item.items} onOpenFile={onOpenFile} onCopyPath={onCopyPath} />
-            const entry: ViewEntry = { id: 0, conversationId: snapshot?.conversation.id ?? 0, kind: EntryKind.assistant, model: [{ role: "assistant", content: [{ type: "text", text: item.text }] }] }
-            return <MessageRow key={key} entry={entry} path={undefined} onOpenFile={onOpenFile} onCopyPath={onCopyPath} />
+            const row = item.kind === "entry"
+              ? <MessageRow key={key} entry={item.entry} path={undefined} onOpenFile={onOpenFile} onCopyPath={onCopyPath} />
+              : item.kind === "process"
+                ? <ProcessDisclosure key={key} items={item.items} onOpenFile={onOpenFile} onCopyPath={onCopyPath} />
+                : (() => {
+                    const entry: ViewEntry = { id: 0, conversationId: snapshot?.conversation.id ?? 0, kind: EntryKind.assistant, model: [{ role: "assistant", content: [{ type: "text", text: item.text }] }] }
+                    return <MessageRow key={key} entry={entry} path={undefined} onOpenFile={onOpenFile} onCopyPath={onCopyPath} />
+                  })()
+            const attached = slotsAfterItem.get(index)
+            if (attached === undefined) return row
+            return <Fragment key={`${key}:slot-group`}>
+              {row}
+              {attached.map(slot => <SlotMount key={`slot:${slot.id}`} slot={slot} />)}
+            </Fragment>
           })}
+          {pendingEntrySlots.map(slot => <SlotMount key={`slot:${slot.id}`} slot={slot} />)}
 
           {running ? (() => {
             const liveTextBlocks = liveBlocks.filter(block => block.kind === "text")

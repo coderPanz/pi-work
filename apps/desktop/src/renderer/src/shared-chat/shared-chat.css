@@ -7,3 +7,7 @@
 .pi-embedded-modes button:hover, .pi-embedded-modes button.is-active { background: var(--pi-hover); color: var(--pi-text); }
 @media (max-width: 650px) { .pi-embedded-modes { max-width: 180px; } }
 .pi-embedded-error { margin: 0 12px 8px; padding: 10px 12px; border: 1px solid rgba(190, 18, 60, 0.18); border-radius: 10px; background: #fff1f3; color: #be123c; font-size: 12px; line-height: 19px; overflow-wrap: anywhere; }
+
+.pi-agent-slot { min-height: 0; }
+.pi-embedded-chat > .pi-agent-slot { flex: 0 0 auto; }
+.pi-agent-content > .pi-agent-slot { flex: 0 0 auto; }
