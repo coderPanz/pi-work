@@ -115,3 +115,7 @@ export type {
 
 export { configuredCrashPoint, crashPoint, CRASH_POINTS } from "./dev/crash-point.ts"
 export type { CrashPointName } from "./dev/crash-point.ts"
+
+export { SecurityAuditLog, type SecurityAuditInput } from "./security/audit-log.ts"
+
+export { RecoveryStore } from "./security/recovery.ts"

@@ -16,11 +16,9 @@ import path from "node:path"
 import type { Context } from "@earendil-works/chord"
 import type { ExecutionEnv } from "@earendil-works/pi-durable/env"
 import type { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node"
+import { SENSITIVE_HOME_DIRECTORIES } from "@pi/shared-types"
 /** Apple 自带的沙箱启动器 */
 export const SANDBOX_EXEC = "/usr/bin/sandbox-exec"
-const CREDENTIAL_DIRECTORIES = [
-  ".ssh", ".aws", ".gnupg", ".azure", ".kube", ".config/gcloud", ".config/gh",
-] as const
 export type SandboxMode = "seatbelt" | "off"
 export type SandboxNetwork = "deny" | "allow"
 
@@ -28,6 +26,12 @@ export type SandboxOptions = {
   /** 允许写入的根（工作区真实路径） */
   readonly workspace: string
   readonly network?: SandboxNetwork
+  /** 完全访问模式：允许写普通路径，但仍禁止写凭证目录与 .env。 */
+  readonly allowWriteAll?: boolean
+  /** 工作区外被授权的可写目录。 */
+  readonly writableRoots?: readonly string[]
+  /** 受控网络代理地址；提供时网络严格模式只允许连接该本地代理端口。 */
+  readonly proxyUrl?: string
 }
 
 /** 从环境变量读模式：项目里其它开关都是 `PI_*` 风格。缺省在 macOS 上开，其它平台关。 */
@@ -37,12 +41,20 @@ export function sandboxModeFromEnv(
 ): SandboxMode {
   const raw = env["PI_SANDBOX"]?.trim()
   if (raw === "off") return "off"
-  if (raw === "seatbelt") return "seatbelt"
+  if (raw === "seatbelt") {
+    if (platform !== "darwin") {
+      throw new Error(`当前平台（${platform}）不支持 Seatbelt 沙箱。`)
+    }
+    return "seatbelt"
+  }
   if (raw !== undefined && raw !== "") {
     throw new Error(`PI_SANDBOX 只接受 "seatbelt" 或 "off"：${raw}`)
   }
-  // 缺省：macOS 用 Seatbelt
-  return platform === "darwin" ? "seatbelt" : "off"
+  // 缺省：macOS 用 Seatbelt；其它平台没有系统沙箱时 fail-closed，必须显式设置 PI_SANDBOX=off 才降级运行。
+  if (platform !== "darwin") {
+    throw new Error(`当前平台（${platform}）尚无系统沙箱，已按 fail-closed 拒绝执行。若确需无沙箱降级运行，请显式设置 PI_SANDBOX=off。`)
+  }
+  return "seatbelt"
 }
 
 export function sandboxNetworkFromEnv(env: NodeJS.ProcessEnv = process.env): SandboxNetwork {
@@ -73,38 +85,74 @@ export function seatbeltAvailable(): boolean {
 >
 > 一句话：**只要是修改文件系统的操作，都归 file-write* 管；读文件不归它管**
  */
-export function seatbeltProfile(network: SandboxNetwork): string {
-  const rules = [
-    "(version 1)",
-    "(allow default)", // 【重要】默认先放开所有权限
-    "",
-    "; 写：默认拒绝，只放开工作区、临时目录与几个必须的设备节点",
-    "(deny file-write*)", // 覆盖：单独禁止所有文件写入
-    "(allow file-write*", // 修改文件的系统操作
-    '  (subpath (param "WS"))', // 允许写入 WS 对应的整个工作目录（子路径全部放行）
-    '  (subpath (param "TMP"))', // 允许写入 TMP 对应的临时目录
-    '  (subpath "/private/var/folders")', // 这个路径以及它下面所有子目录都生效 `file-write*` 整套写入权限
-    '  (literal "/dev/null")', // `literal` = 精确匹配这个路径本身
-    '  (literal "/dev/stdout")',
-    '  (literal "/dev/stderr"))',
-    "",
+export function seatbeltProfile(network: SandboxNetwork, allowWriteAll = false, writableRoots: readonly string[] = [], proxyUrl?: string): string {
+  const protectedPaths = SENSITIVE_HOME_DIRECTORIES.flatMap((directory, index) => [
+    `  (subpath (string-append (param "HOME_DIR") "/${directory}"))`,
+    `  (subpath (param "CREDENTIAL_${index}"))`,
+  ])
+  const protectedFiles = [
+    '  (require-all (regex #"/[.]env([.][^/]+)?$")',
+    '    (require-not (regex #"/[.]env[.]example$")))',
+  ]
+  const rules = ["(version 1)", "(allow default)", ""]
+  if (allowWriteAll) {
+    rules.push(
+      "; 完全访问：允许写普通路径，但仍禁止修改凭证目录与 .env",
+      "(deny file-write*",
+      ...protectedPaths,
+      ...protectedFiles,
+      ")",
+      "",
+    )
+  } else {
+    rules.push(
+      "; 写：默认拒绝，只放开工作区、临时目录与几个必须的设备节点",
+      "(deny file-write*)",
+      "(allow file-write*",
+      '  (subpath (param "WS"))',
+      '  (subpath (param "TMP"))',
+      ...writableRoots.map((_root, index) => `  (subpath (param "WRITE_${index}"))`),
+      '  (subpath "/private/var/folders")',
+      '  (literal "/dev/null")',
+      '  (literal "/dev/stdout")',
+      '  (literal "/dev/stderr"))',
+      "",
+    )
+  }
+  rules.push(
     "; 策略材料不能被受限命令改写，避免同一环境后续 exec 加载被放宽的策略",
     '(deny file-write* (subpath (param "PROFILE_DIR"))',
     '  (regex #"/pi-sandbox-[^/]+(/|$)"))',
     "",
     "; 只屏蔽常见凭证位置，不宣称全局读取隔离；dotenv 示例文件除外",
     "(deny file-read*",
-    ...CREDENTIAL_DIRECTORIES.flatMap((directory, index) => [
-      `  (subpath (string-append (param "HOME_DIR") "/${directory}"))`,
-      `  (subpath (param "CREDENTIAL_${index}"))`,
-    ]),
-    '  (require-all (regex #"/[.]env([.][^/]+)?$")',
-    '    (require-not (regex #"/[.]env[.]example$"))))',
-  ]
+    ...protectedPaths,
+    ...protectedFiles,
+    ")",
+  )
   if (network === "deny") {
     rules.push("", "; 网络：出站/入站一律拒绝，防止把读到的东西传出去", "(deny network*)")
+  } else if (proxyUrl !== undefined) {
+    const port = proxyPort(proxyUrl)
+    rules.push(
+      "",
+      "; 网络严格模式：禁止直接出网，只允许连接宿主本地代理端口",
+      "(deny network*)",
+      `(allow network-outbound (remote ip "localhost:${port}"))`,
+    )
   }
   return `${rules.join("\n")}\n`
+}
+
+/** 从本地代理地址中取端口；严格模式只接受回环地址。 */
+function proxyPort(proxyUrl: string): number {
+  const url = new URL(proxyUrl)
+  if (!["127.0.0.1", "localhost", "::1", "[::1]"].includes(url.hostname)) {
+    throw new Error(`严格网络模式只支持本地代理地址：${proxyUrl}`)
+  }
+  const port = Number(url.port || (url.protocol === "https:" ? "443" : "80"))
+  if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error(`代理端口无效：${proxyUrl}`)
+  return port
 }
 
 /** 一个已经准备好的沙箱：profile 文件 + 启动参数前缀。 */
@@ -168,7 +216,7 @@ export function prepareSandbox(options: SandboxOptions): PreparedSandbox {
   }
   const temporary = realDirectory(os.tmpdir())
   const home = realDirectory(os.homedir())
-  const credentials = CREDENTIAL_DIRECTORIES.flatMap((relative, index) => [
+  const credentials = SENSITIVE_HOME_DIRECTORIES.flatMap((relative, index) => [
     "-D", `CREDENTIAL_${index}=${credentialPath(path.join(home, relative))}`,
   ])
   const directory = fs.mkdtempSync(path.join(temporary, "pi-sandbox-"))
@@ -176,10 +224,13 @@ export function prepareSandbox(options: SandboxOptions): PreparedSandbox {
    * profile 在这里指沙箱策略文件——具体说是一个 .sb 文件，内容是「允许什么、拒绝什么」的策略文本，由 sandbox-exec -f 读取后交给内核。
    * 拼接策略文件路径， 每个 env 一份：WS / TMP / 网络策略都可能不同
    */
+  const extraRoots = (options.writableRoots ?? []).slice(0, 32).flatMap(target => {
+    try { return [realDirectory(target)] } catch { return [] }
+  })
   const profile = path.join(directory, "profile.sb")
   // 写入沙箱策略文件
   try {
-    fs.writeFileSync(profile, seatbeltProfile(options.network ?? "deny"), { mode: 0o600 })
+    fs.writeFileSync(profile, seatbeltProfile(options.network ?? "deny", options.allowWriteAll === true, extraRoots, options.proxyUrl), { mode: 0o600 })
   } catch (cause) {
     try {
       fs.rmSync(directory, { recursive: true, force: true })
@@ -207,6 +258,7 @@ export function prepareSandbox(options: SandboxOptions): PreparedSandbox {
       "-D",
       `PROFILE_DIR=${directory}`,
       ...credentials,
+      ...extraRoots.flatMap((root, index) => ["-D", `WRITE_${index}=${root}`]),
       "-f",
       // 本次 env 专属的策略文件（0600），由 mkdtempSync 建的目录包着
       profile,

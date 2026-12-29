@@ -8,12 +8,17 @@
  *   2. 按命令名调用对应的方法
  *   3. 返回结果或错误码
  */
+import { randomUUID } from "node:crypto"
+import os from "node:os"
+import path from "node:path"
+import { realpath } from "node:fs/promises"
+
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context"
 import type { Context } from "@earendil-works/chord"
 import type { Conversation, ConversationId, EntryId, Harness } from "@earendil-works/pi-durable"
 import { AgentDoc, InboxDoc, LiveDoc } from "@earendil-works/pi-durable"
 import { clampThinkingLevel, getSupportedThinkingLevels } from "@earendil-works/pi-ai"
-import { AppApprovalModeDoc, AppApprovalsDoc, AppSettingsDoc, AppWorkspaceDoc } from "@pi/shared-docs"
+import { AppApprovalModeDoc, AppApprovalsDoc, AppPermissionModeDoc, AppSecurityPolicyDoc, AppSettingsDoc, AppWorkspaceConfigDoc, AppWorkspaceDoc, AppWorkspaceGrantsDoc, normalizeWorkspaceGrants, resolveWorkspace } from "@pi/shared-docs"
 import type {
   ConversationSummary,
   HostInfo,
@@ -25,9 +30,18 @@ import type {
   JsonObject,
   ModelSettingsView,
   OpenedView,
+  RecoveryView,
+  SecurityAction,
+  SecurityRule,
+  SecurityRuleKind,
+  SecurityView,
   WhenBusy,
+  WorkspaceGrant,
+  WorkspaceGrantScope,
+  WorkspaceTrust,
+  WorkspaceView,
 } from "@pi/shared-types"
-import { IpcError, RESOURCE_LIMITS, toIpcErrorPayload } from "@pi/shared-types"
+import { IpcError, RESOURCE_LIMITS, SENSITIVE_HOME_DIRECTORIES, toIpcErrorPayload } from "@pi/shared-types"
 
 import type { ApprovalBroker } from "../approvals/broker.ts"
 import { inspectHarness } from "../diagnostics/inspect.ts"
@@ -35,6 +49,8 @@ import type { FrameHub } from "../frames/frame-hub.ts"
 import type { SessionManager } from "../session/manager.ts"
 import type { HarnessHost } from "../harness/host.ts"
 import type { ModelSettings } from "../agent/model-settings.ts"
+import type { SecurityAuditLog } from "../security/audit-log.ts"
+import type { RecoveryStore } from "../security/recovery.ts"
 import { PROVIDER_ID } from "../agent/models.ts"
 import { parseChatInput } from "./chat-input.ts"
 
@@ -51,10 +67,18 @@ export type IpcRouterOptions = {
   readonly models?: ModelSettings
   /** 工作区绝对路径；`file.open` 用它做边界校验。 */
   readonly workspace?: string
+  /** 选择目录的原生对话框；缺省时绑定/授权目录不可用。 */
+  readonly chooseDirectory?: () => Promise<string | undefined>
+  /** 安全审计日志；缺省时审计为空。 */
+  readonly audit?: SecurityAuditLog
+  /** 修改备份与回收站；缺省时恢复入口不可用。 */
+  readonly recovery?: RecoveryStore
   /** 打开文件的实际动作（Electron 里是 `shell.openPath`）。core 不依赖 electron。 */
   readonly openFile?: (path: string) => Promise<void>
   /** 写剪贴板的实际动作（Electron 里是 `clipboard.writeText`）。 */
   readonly copyText?: (text: string) => void
+  /** 会话删除后的资源清理回调（例如停止该会话的本地网络代理）。 */
+  readonly onConversationDeleted?: (conversationId: ConversationId) => void | Promise<void>
 }
 
 export class IpcRouter {
@@ -67,8 +91,12 @@ export class IpcRouter {
   readonly #restart: IpcRouterOptions["restart"]
   readonly #models: ModelSettings | undefined
   readonly #workspace: string | undefined
+  readonly #chooseDirectory: IpcRouterOptions["chooseDirectory"]
+  readonly #audit: SecurityAuditLog | undefined
+  readonly #recovery: RecoveryStore | undefined
   readonly #openFile: IpcRouterOptions["openFile"]
   readonly #copyText: IpcRouterOptions["copyText"]
+  readonly #onConversationDeleted: IpcRouterOptions["onConversationDeleted"]
   #restarting: Promise<void> | undefined
 
   constructor(options: IpcRouterOptions) {
@@ -81,8 +109,12 @@ export class IpcRouter {
     this.#restart = options.restart
     this.#models = options.models
     this.#workspace = options.workspace
+    this.#chooseDirectory = options.chooseDirectory
+    this.#audit = options.audit
+    this.#recovery = options.recovery
     this.#openFile = options.openFile
     this.#copyText = options.copyText
+    this.#onConversationDeleted = options.onConversationDeleted
   }
 
   /** 处理渲染进程发过来的命令 */
@@ -305,14 +337,254 @@ export class IpcRouter {
         return {} as IpcResponse<K>
       }
 
+      case "recovery.get": {
+        const id = conversationIdOf(input)
+        await this.#conversation(id, context)
+        return await this.#recoveryView(id) as IpcResponse<K>
+      }
+
+      case "recovery.restore": {
+        const id = conversationIdOf(input)
+        const kind = requiredText(input, "kind")
+        const entryId = requiredText(input, "id")
+        await this.#conversation(id, context)
+        if (this.#recovery === undefined) throw new IpcError("UNKNOWN", "当前宿主未配置备份与回收站。")
+        if (kind === "backup") await this.#recovery.restoreBackup(id, entryId)
+        else if (kind === "trash") await this.#recovery.restoreTrash(id, entryId)
+        else throw new IpcError("INVALID_ARGUMENT", "恢复类型只能是 backup 或 trash。")
+        return await this.#recoveryView(id) as IpcResponse<K>
+      }
+
+      case "recovery.clearTrash": {
+        const id = conversationIdOf(input)
+        await this.#conversation(id, context)
+        if (this.#recovery === undefined) throw new IpcError("UNKNOWN", "当前宿主未配置备份与回收站。")
+        await this.#recovery.clearTrash(id)
+        return await this.#recoveryView(id) as IpcResponse<K>
+      }
+
+      case "security.get": {
+        const conversationId = optionalInteger(input, "conversationId", 1) as ConversationId | undefined
+        if (conversationId !== undefined) await this.#conversation(conversationId, context)
+        const auditLimit = optionalInteger(input, "auditLimit", 1) ?? 200
+        return await this.#securityView(context, conversationId, Math.min(auditLimit, 500)) as IpcResponse<K>
+      }
+
+      case "security.addRule": {
+        const kind = requiredText(input, "kind")
+        if (kind !== "file" && kind !== "command" && kind !== "network" && kind !== "tool") throw new IpcError("INVALID_ARGUMENT", "规则类型无效。")
+        const pattern = requiredText(input, "pattern").trim()
+        const action = requiredText(input, "action")
+        if (action !== "allow" && action !== "ask" && action !== "deny") throw new IpcError("INVALID_ARGUMENT", "规则动作只能是 allow、ask 或 deny。")
+        if (pattern.length > 500) throw new IpcError("INVALID_ARGUMENT", "规则匹配内容过长。")
+        const rule: SecurityRule = {
+          id: randomUUID(),
+          kind: kind as SecurityRuleKind,
+          pattern,
+          action: action as SecurityAction,
+          ...(kind === "file" ? { read: input["read"] === true, write: input["write"] === true, delete: input["delete"] === true } : {}),
+        }
+        if (kind === "file" && !rule.read && !rule.write && !rule.delete) throw new IpcError("INVALID_ARGUMENT", "文件规则至少选择读、写或删除中的一项。")
+        await this.#harness.commit(async tx => {
+          const doc = await tx.doc(AppSecurityPolicyDoc)
+          doc.rules = [rule, ...(Array.isArray(doc.rules) ? doc.rules : [])].slice(0, 200)
+        }, context)
+        return await this.#securityView(context) as IpcResponse<K>
+      }
+
+      case "security.updateRule": {
+        const id = requiredText(input, "id")
+        const kind = requiredText(input, "kind")
+        if (kind !== "file" && kind !== "command" && kind !== "network" && kind !== "tool") throw new IpcError("INVALID_ARGUMENT", "规则类型无效。")
+        const pattern = requiredText(input, "pattern").trim()
+        const action = requiredText(input, "action")
+        if (action !== "allow" && action !== "ask" && action !== "deny") throw new IpcError("INVALID_ARGUMENT", "规则动作只能是 allow、ask 或 deny。")
+        if (pattern.length > 500) throw new IpcError("INVALID_ARGUMENT", "规则匹配内容过长。")
+        const updated: SecurityRule = {
+          id,
+          kind: kind as SecurityRuleKind,
+          pattern,
+          action: action as SecurityAction,
+          ...(kind === "file" ? { read: input["read"] === true, write: input["write"] === true, delete: input["delete"] === true } : {}),
+        }
+        if (kind === "file" && !updated.read && !updated.write && !updated.delete) throw new IpcError("INVALID_ARGUMENT", "文件规则至少选择读、写或删除中的一项。")
+        await this.#harness.commit(async tx => {
+          const doc = await tx.doc(AppSecurityPolicyDoc)
+          const rules = Array.isArray(doc.rules) ? doc.rules : []
+          if (!rules.some(rule => rule.id === id)) throw new IpcError("NOT_FOUND", "安全规则不存在。")
+          doc.rules = rules.map(rule => rule.id === id ? updated : rule)
+        }, context)
+        return await this.#securityView(context) as IpcResponse<K>
+      }
+
+      case "security.moveRule": {
+        const id = requiredText(input, "id")
+        const direction = requiredText(input, "direction")
+        if (direction !== "up" && direction !== "down") throw new IpcError("INVALID_ARGUMENT", "规则移动方向只能是 up 或 down。")
+        await this.#harness.commit(async tx => {
+          const doc = await tx.doc(AppSecurityPolicyDoc)
+          const rules = Array.isArray(doc.rules) ? [...doc.rules] : []
+          const index = rules.findIndex(rule => rule.id === id)
+          if (index === -1) throw new IpcError("NOT_FOUND", "安全规则不存在。")
+          const next = direction === "up" ? index - 1 : index + 1
+          if (next < 0 || next >= rules.length) return
+          const current = rules[index]!
+          rules[index] = rules[next]!
+          rules[next] = current
+          doc.rules = rules
+        }, context)
+        return await this.#securityView(context) as IpcResponse<K>
+      }
+
+      case "security.removeRule": {
+        const id = requiredText(input, "id")
+        await this.#harness.commit(async tx => {
+          const doc = await tx.doc(AppSecurityPolicyDoc)
+          doc.rules = (Array.isArray(doc.rules) ? doc.rules : []).filter(rule => rule.id !== id)
+        }, context)
+        return await this.#securityView(context) as IpcResponse<K>
+      }
+
+      case "security.setToolEnabled": {
+        const name = requiredText(input, "name")
+        const enabled = input["enabled"] === true
+        await this.#harness.commit(async tx => {
+          const doc = await tx.doc(AppSecurityPolicyDoc)
+          const current = new Set(Array.isArray(doc.disabledTools) ? doc.disabledTools : [])
+          if (enabled) current.delete(name)
+          else current.add(name)
+          doc.disabledTools = [...current]
+        }, context)
+        return await this.#securityView(context) as IpcResponse<K>
+      }
+
+      case "security.exportAudit": {
+        const conversationId = optionalInteger(input, "conversationId", 1) as ConversationId | undefined
+        if (conversationId !== undefined) await this.#conversation(conversationId, context)
+        const limit = Math.min(Math.max(optionalInteger(input, "limit", 1) ?? 5000, 1), 5000)
+        const entries = this.#audit === undefined ? [] : await this.#audit.list(limit, conversationId).catch(() => [])
+        return { json: JSON.stringify(entries, null, 2) } as IpcResponse<K>
+      }
+
+      case "security.clearAudit": {
+        const conversationId = optionalInteger(input, "conversationId", 1) as ConversationId | undefined
+        if (conversationId !== undefined) await this.#conversation(conversationId, context)
+        await this.#audit?.clear(conversationId)
+        return await this.#securityView(context, conversationId) as IpcResponse<K>
+      }
+
+      case "workspace.get": {
+        const id = conversationIdOf(input)
+        await this.#conversation(id, context)
+        return await this.#workspaceView(id, context) as IpcResponse<K>
+      }
+
+      case "workspace.bindProject": {
+        const id = conversationIdOf(input)
+        await this.#conversation(id, context)
+        const selected = await this.#pickDirectory()
+        if (selected === undefined) return await this.#workspaceView(id, context) as IpcResponse<K>
+        const target = await this.#authorizedDirectory(selected)
+        await this.#harness.commit(async tx => {
+          const config = await tx.doc(AppWorkspaceConfigDoc, id)
+          config.root = target
+          config.trust = "restricted"
+          config.grants = []
+        }, context)
+        return await this.#workspaceView(id, context) as IpcResponse<K>
+      }
+
+      case "workspace.resetTask": {
+        const id = conversationIdOf(input)
+        await this.#conversation(id, context)
+        await this.#harness.commit(async tx => {
+          const config = await tx.doc(AppWorkspaceConfigDoc, id)
+          config.root = ""
+          config.trust = "trusted"
+          config.grants = []
+        }, context)
+        return await this.#workspaceView(id, context) as IpcResponse<K>
+      }
+
+      case "workspace.setTrust": {
+        const id = conversationIdOf(input)
+        const trust = requiredText(input, "trust")
+        if (trust !== "trusted" && trust !== "restricted") throw new IpcError("INVALID_ARGUMENT", "工作区信任状态只能是 trusted 或 restricted。")
+        await this.#conversation(id, context)
+        const view = await this.#workspaceView(id, context)
+        const current = await this.#harness.snapshot(AppWorkspaceConfigDoc, id, context).catch(() => undefined)
+        await this.#harness.commit(async tx => {
+          const config = await tx.doc(AppWorkspaceConfigDoc, id)
+          if (current === undefined) {
+            config.root = view.root
+            config.grants = []
+          }
+          config.trust = trust as WorkspaceTrust
+        }, context)
+        return await this.#workspaceView(id, context) as IpcResponse<K>
+      }
+
+      case "workspace.addGrant": {
+        const id = conversationIdOf(input)
+        const read = input["read"] === true
+        const write = input["write"] === true
+        const remove = input["delete"] === true
+        const scope: WorkspaceGrantScope = input["scope"] === "workspace" ? "workspace" : "session"
+        if (!read && !write && !remove) throw new IpcError("INVALID_ARGUMENT", "至少选择读、写或删除中的一项。")
+        await this.#conversation(id, context)
+        const selected = await this.#pickDirectory()
+        if (selected === undefined) return await this.#workspaceView(id, context) as IpcResponse<K>
+        const target = await this.#authorizedDirectory(selected)
+        const view = await this.#workspaceView(id, context)
+        const current = await this.#harness.snapshot(AppWorkspaceConfigDoc, id, context).catch(() => undefined)
+        await this.#harness.commit(async tx => {
+          const config = await tx.doc(AppWorkspaceConfigDoc, id)
+          if (current === undefined) {
+            config.root = view.root
+            config.trust = view.trust
+            config.grants = []
+          }
+          const grant: WorkspaceGrant = { path: target, read, write, delete: remove, scope }
+          if (scope === "session") {
+            config.grants = [...normalizeWorkspaceGrants(config.grants).filter(item => item.path !== target || item.scope !== "session"), grant]
+          } else {
+            const workspaceGrants = await tx.doc(AppWorkspaceGrantsDoc)
+            const byRoot = { ...(workspaceGrants.byRoot ?? {}) }
+            byRoot[view.root] = [...normalizeWorkspaceGrants(byRoot[view.root]).filter(item => item.path !== target || item.scope !== "workspace"), grant]
+            workspaceGrants.byRoot = byRoot
+          }
+        }, context)
+        return await this.#workspaceView(id, context) as IpcResponse<K>
+      }
+
+      case "workspace.removeGrant": {
+        const id = conversationIdOf(input)
+        const target = requiredText(input, "path")
+        const scope: WorkspaceGrantScope = input["scope"] === "workspace" ? "workspace" : "session"
+        await this.#conversation(id, context)
+        const view = await this.#workspaceView(id, context)
+        await this.#harness.commit(async tx => {
+          if (scope === "session") {
+            const config = await tx.doc(AppWorkspaceConfigDoc, id)
+            config.grants = normalizeWorkspaceGrants(config.grants).filter(item => item.path !== target || item.scope !== "session")
+          } else {
+            const workspaceGrants = await tx.doc(AppWorkspaceGrantsDoc)
+            const byRoot = { ...(workspaceGrants.byRoot ?? {}) }
+            byRoot[view.root] = normalizeWorkspaceGrants(byRoot[view.root]).filter(item => item.path !== target || item.scope !== "workspace")
+            workspaceGrants.byRoot = byRoot
+          }
+        }, context)
+        return await this.#workspaceView(id, context) as IpcResponse<K>
+      }
+
       case "conv.setApproval": {
         const id = conversationIdOf(input)
         const requested = requiredText(input, "mode")
-        if (requested !== "ask" && requested !== "auto") throw new IpcError("INVALID_ARGUMENT", "审批模式只能是 ask 或 auto。")
+        if (requested !== "ask" && requested !== "auto" && requested !== "full") throw new IpcError("INVALID_ARGUMENT", "权限模式只能是 ask、auto 或 full。")
         await this.#conversation(id, context)
         // 不拦「生成中」：模式只影响后续工具调用，正在等的审批不受影响。
         await this.#harness.commit(async tx => {
-          const doc = await tx.doc(AppApprovalModeDoc, id)
+          const doc = await tx.doc(AppPermissionModeDoc, id)
           doc.mode = requested
         }, context)
         return { mode: requested } as IpcResponse<K>
@@ -351,6 +623,12 @@ export class IpcRouter {
       // 创建会话
       case "conv.create": {
         const conversation = await this.#manager.create(context)
+        await this.#harness.commit(async tx => {
+          const config = await tx.doc(AppWorkspaceConfigDoc, conversation.id)
+          config.root = ""
+          config.trust = "trusted"
+          config.grants = []
+        }, context)
         return { conversationId: conversation.id } as IpcResponse<K>
       }
 
@@ -401,6 +679,15 @@ export class IpcRouter {
         ) // 开始分叉
         // 新会话继承父会话的时间节点，这里改写成「现在」：分叉出来就是一条新近的会话
         await this.#manager.touch(forked.id, context)
+        const parentConfig = await this.#harness.snapshot(AppWorkspaceConfigDoc, id, context).catch(() => undefined)
+        if (parentConfig !== undefined) {
+          await this.#harness.commit(async tx => {
+            const config = await tx.doc(AppWorkspaceConfigDoc, forked.id)
+            config.root = parentConfig.root
+            config.trust = parentConfig.trust
+            config.grants = parentConfig.grants.map(grant => ({ ...grant }))
+          }, context)
+        }
         return { conversationId: forked.id } as IpcResponse<K> // 返回分叉会话 id
       }
 
@@ -427,6 +714,7 @@ export class IpcRouter {
         await this.#manager.delete(id, context)
         // 会话已经不在库里，帧没人要了：停掉 watch，别再为一个已删除的会话推帧
         await this.#hub.close(id)
+        await this.#onConversationDeleted?.(id)
         return {} as IpcResponse<K>
       }
 
@@ -523,6 +811,47 @@ export class IpcRouter {
     return target
   }
 
+  async #recoveryView(conversationId: ConversationId): Promise<RecoveryView> {
+    if (this.#recovery === undefined) return { backups: [], trash: [] }
+    return await this.#recovery.list(conversationId)
+  }
+
+  async #securityView(context: Context, conversationId?: ConversationId, auditLimit = 200): Promise<SecurityView> {
+    const doc = await this.#harness.snapshot(AppSecurityPolicyDoc, context).catch(() => undefined)
+    const rules = Array.isArray(doc?.rules) ? doc.rules.map(rule => ({ ...rule })) : []
+    const disabledTools = Array.isArray(doc?.disabledTools) ? [...doc.disabledTools] : []
+    const audit = this.#audit === undefined ? [] : await this.#audit.list(auditLimit, conversationId).catch(() => [])
+    return { rules, disabledTools, audit }
+  }
+
+  async #workspaceView(conversationId: ConversationId, context: Context): Promise<WorkspaceView> {
+    const legacy = this.#workspace
+    if (legacy === undefined) throw new IpcError("UNKNOWN", "当前宿主没有配置工作区。")
+    const resolved = await resolveWorkspace(this.#harness, conversationId, context, legacy)
+    return { root: resolved.root, kind: resolved.kind, trust: resolved.trust, grants: resolved.grants }
+  }
+
+  async #pickDirectory(): Promise<string | undefined> {
+    if (this.#chooseDirectory === undefined) throw new IpcError("UNKNOWN", "当前宿主不支持选择目录。")
+    return await this.#chooseDirectory()
+  }
+
+  async #authorizedDirectory(target: string): Promise<string> {
+    const resolved = await realpath(target).catch(() => undefined)
+    if (resolved === undefined) throw new IpcError("INVALID_ARGUMENT", "所选目录不存在或无法访问。")
+    const stat = await import("node:fs/promises").then(fs => fs.stat(resolved)).catch(() => undefined)
+    if (stat === undefined || !stat.isDirectory()) throw new IpcError("INVALID_ARGUMENT", "只能授权目录。")
+    const home = path.resolve(os.homedir())
+    if (resolved === path.parse(resolved).root || resolved === home) throw new IpcError("INVALID_ARGUMENT", "不能授权磁盘根目录或整个用户主目录，请选择具体子目录。")
+    const sensitive = SENSITIVE_HOME_DIRECTORIES.some(directory => {
+      const base = path.join(home, directory)
+      const rel = path.relative(base, resolved)
+      return rel === "" || (!rel.startsWith("..") && !path.isAbsolute(rel))
+    })
+    if (sensitive) throw new IpcError("INVALID_ARGUMENT", "该目录属于受保护的凭据目录，不能授权。")
+    return resolved
+  }
+
   async #workspaceFile(requested: string): Promise<string> {
     const workspace = this.#workspace
     if (workspace === undefined) throw new IpcError("UNKNOWN", "当前宿主没有配置工作区。")
@@ -615,6 +944,11 @@ async function readDoc(
         conversationId,
         context,
       )) as JsonObject | undefined
+    case "app.permission-mode": {
+      const current = await harness.snapshot(AppPermissionModeDoc, conversationId, context)
+      if (current !== undefined) return current as JsonObject
+      return (await harness.snapshot(AppApprovalModeDoc, conversationId, context)) as JsonObject | undefined
+    }
     case "app.approval-mode":
       return (await harness.snapshot(
         AppApprovalModeDoc,

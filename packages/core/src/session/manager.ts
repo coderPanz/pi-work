@@ -24,7 +24,7 @@ import {
   LiveDoc,
   ROOT_CONVERSATION_ID,
 } from "@earendil-works/pi-durable"
-import { AppActivityDoc, AppChangesDoc, AppConversationVisibilityDoc, AppPinsDoc, AppTitleDoc, AppTrashDoc } from "@pi/shared-docs"
+import { AppActivityDoc, AppChangesDoc, AppConversationVisibilityDoc, AppPinsDoc, AppTitleDoc, AppTrashDoc, resolveWorkspace } from "@pi/shared-docs"
 import type { ChangeSummaryView } from "@pi/shared-types"
 import { createBaseline, filePatch, MAX_ROUNDS, revertFile, summary } from "../git/changes.ts"
 
@@ -436,10 +436,16 @@ export class SessionManager {
     return submission
   }
 
+  async #workspaceFor(conversationId: ConversationId, context: Context): Promise<string | undefined> {
+    if (this.#workspace === undefined) return undefined
+    return (await resolveWorkspace(this.#harness, conversationId, context, this.#workspace)).root
+  }
+
   /** 记录本轮起点；非 git 仓库写空串（界面据此提示无法显示 diff）。失败不影响提交本身。 */
   async recordBaseline(conversationId: ConversationId, submissionId: number, context: Context = BACKGROUND_CONTEXT): Promise<void> {
-    if (this.#workspace === undefined) return
-    const baseline = await createBaseline(this.#workspace).catch(() => undefined)
+    const workspace = await this.#workspaceFor(conversationId, context)
+    if (workspace === undefined) return
+    const baseline = await createBaseline(workspace).catch(() => undefined)
     await this.#harness.commit(async tx => {
       const doc = await tx.doc(AppChangesDoc, conversationId)
       const at = Date.now()
@@ -470,11 +476,12 @@ export class SessionManager {
 
   /** 某一轮的改动统计；非 git 返回 `repo:false`，界面用工具调用里的路径自行列文件。 */
   async changeSummary(conversationId: ConversationId, context: Context = BACKGROUND_CONTEXT, round = 0): Promise<ChangeSummaryView> {
-    if (this.#workspace === undefined) return { submissionId: 0, repo: false, files: [], truncated: false }
+    const workspace = await this.#workspaceFor(conversationId, context)
+    if (workspace === undefined) return { submissionId: 0, repo: false, files: [], truncated: false }
     const entry = (await this.#roundOf(conversationId, round, context))?.entry
     const baseline = entry?.baseline || undefined
     // 用基线时间判断“哪些未跟踪文件是本轮新建的”
-    const result = await summary(this.#workspace, baseline, entry?.at)
+    const result = await summary(workspace, baseline, entry?.at)
     return {
       submissionId: entry?.submissionId ?? 0,
       repo: result.repo,
@@ -485,18 +492,20 @@ export class SessionManager {
 
   /** 撤销单个文件到本轮基线；没有基线/不在 git 仓库/失败都返回 false。 */
   async revertChange(conversationId: ConversationId, file: string, context: Context = BACKGROUND_CONTEXT, round = 0): Promise<boolean> {
-    if (this.#workspace === undefined) return false
+    const workspace = await this.#workspaceFor(conversationId, context)
+    if (workspace === undefined) return false
     const entry = (await this.#roundOf(conversationId, round, context))?.entry
     if (entry === undefined || entry.baseline === "") return false
-    return await revertFile(this.#workspace, entry.baseline, file)
+    return await revertFile(workspace, entry.baseline, file)
   }
 
   /** 单文件 patch；没有基线或不在 git 仓库时返回 undefined（界面显示原因，不报错）。 */
   async changeDiff(conversationId: ConversationId, file: string, context: Context = BACKGROUND_CONTEXT, round = 0) {
-    if (this.#workspace === undefined) return undefined
+    const workspace = await this.#workspaceFor(conversationId, context)
+    if (workspace === undefined) return undefined
     const entry = (await this.#roundOf(conversationId, round, context))?.entry
     if (entry === undefined || entry.baseline === "") return undefined
-    return await filePatch(this.#workspace, entry.baseline, file)
+    return await filePatch(workspace, entry.baseline, file)
   }
 
   /** 中断当前会话：撤回排队的 input 、给运行中的 task 写入 abort 标记，并等待普通工作停止 */

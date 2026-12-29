@@ -11,12 +11,24 @@ import type { SandboxMode, SandboxNetwork } from "./sandbox.ts"
 import { restrictShellEnvironment } from "./shell-env.ts"
 
 // node 环境配置
+export type SandboxPolicy = {
+  readonly network: SandboxNetwork
+  readonly allowWriteAll?: boolean
+  readonly workspace?: string
+  readonly writableRoots?: readonly string[]
+  readonly proxyUrl?: string
+}
 export type NodeEnvOptions = {
   readonly workspace: string // 工作区目录
   readonly shellPath?: string // shell 路径
   readonly shellEnv?: NodeJS.ProcessEnv // 仅接受 shell-env.ts 允许清单内的环境变量
   readonly sandbox?: SandboxMode // sandbox、不设 PI_SANDBOX，macOS 为 "seatbelt"，其它平台 "off"
   readonly sandboxNetwork?: SandboxNetwork // 沙箱网络策略，缺省默认 deny
+  readonly allowWriteAll?: boolean // 完全访问模式：允许写普通路径，但仍保护敏感路径
+  readonly writableRoots?: readonly string[] // 工作区外被授权的可写目录
+  readonly proxyUrl?: string // 受控网络代理地址
+  /** 按执行目标/上下文解析沙箱策略；不传时沿用 sandboxNetwork/allowWriteAll。 */
+  readonly resolveSandbox?: (target: EnvTarget, context: Context) => SandboxPolicy | Promise<SandboxPolicy>
 }
 
 /** 单建的 createNodeEnv 里可以不传 workspace  */
@@ -42,7 +54,17 @@ export function createNodeEnv(cwd: string, options: CreateNodeEnvOptions = {}): 
       : { shellPath: options.shellPath }),
   })
   // 即使显式关闭内核沙箱，也不应自动把宿主凭证交给 shell
-  restrictShellEnvironment(env, options.shellEnv)
+  const proxyEnv = options.proxyUrl === undefined ? {} : {
+    HTTP_PROXY: options.proxyUrl,
+    HTTPS_PROXY: options.proxyUrl,
+    ALL_PROXY: options.proxyUrl,
+    http_proxy: options.proxyUrl,
+    https_proxy: options.proxyUrl,
+    all_proxy: options.proxyUrl,
+    NO_PROXY: "",
+    no_proxy: "",
+  }
+  restrictShellEnvironment(env, { ...options.shellEnv, ...proxyEnv })
 
   const mode = options.sandbox ?? sandboxModeFromEnv()
   // 如果沙箱没有启用-则无需处理直接返回
@@ -64,6 +86,9 @@ export function createNodeEnv(cwd: string, options: CreateNodeEnvOptions = {}): 
   const sandbox = prepareSandbox({
     workspace: options.workspace ?? cwd,
     network: options.sandboxNetwork ?? sandboxNetworkFromEnv(),
+    allowWriteAll: options.allowWriteAll === true,
+    ...(options.writableRoots === undefined ? {} : { writableRoots: options.writableRoots }),
+    ...(options.proxyUrl === undefined ? {} : { proxyUrl: options.proxyUrl }),
   })
   // 装饰器：沙箱包裹装饰后的 pi node 执行环境
   return withSandbox(env, sandbox, shell)
@@ -74,7 +99,15 @@ export function createNodeEnv(cwd: string, options: CreateNodeEnvOptions = {}): 
  */
 export function createNodeEnvFactory(
   options: NodeEnvOptions,
-): (target: EnvTarget, context: Context) => ExecutionEnv {
-  const { workspace } = options
-  return (target) => createNodeEnv(target.cwd ?? workspace, options)
+): (target: EnvTarget, context: Context) => ExecutionEnv | Promise<ExecutionEnv> {
+  const { workspace, resolveSandbox, ...fixed } = options
+  return async (target, context) => {
+    const policy = resolveSandbox === undefined ? undefined : await resolveSandbox(target, context)
+    const root = policy?.workspace ?? target.cwd ?? workspace
+    return createNodeEnv(root, {
+      ...fixed,
+      workspace: root,
+      ...(policy === undefined ? {} : { sandboxNetwork: policy.network, allowWriteAll: policy.allowWriteAll === true, writableRoots: policy.writableRoots, proxyUrl: policy.proxyUrl }),
+    })
+  }
 }

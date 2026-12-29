@@ -76,6 +76,8 @@ export function augmentPath(value: string | undefined, home: string = os.homedir
   return result.join(path.delimiter)
 }
 
+const PROXY_ENV_KEYS = ["HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY", "http_proxy", "https_proxy", "all_proxy", "no_proxy"] as const
+
 export function safeShellEnvironment(...sources: readonly NodeJS.ProcessEnv[]): Record<string, string> {
   const result: Record<string, string> = {}
   for (const source of sources) {
@@ -93,13 +95,27 @@ export function restrictShellEnvironment(
   shellEnv: NodeJS.ProcessEnv = {},
 ): void {
   const base = safeShellEnvironment(process.env, shellEnv)
+  // 代理只接受显式注入的 shellEnv，不继承宿主进程的代理配置。
+  for (const key of PROXY_ENV_KEYS) {
+    const value = shellEnv[key]
+    if (value !== undefined) base[key] = value
+  }
   const home = base["HOME"] ?? process.env["HOME"] ?? os.homedir()
   base["PATH"] = augmentPath(base["PATH"], home)
   const exec = env.exec.bind(env)
-  env.exec = (command, options, context: Context) => exec(command, {
-    ...options,
-    // SDK 在 inheritEnv=true 时还会合并 process.env；仅过滤 shellEnv 不够。
-    inheritEnv: false,
-    env: safeShellEnvironment(options?.inheritEnv === false ? {} : base, options?.env ?? {}),
-  }, context)
+  env.exec = (command, options, context: Context) => {
+    const inherited = options?.inheritEnv === false ? {} : base
+    const nextEnv = safeShellEnvironment(inherited, options?.env ?? {})
+    // 代理变量只来自显式注入的 base / options.env，不继承宿主 process.env。
+    for (const key of PROXY_ENV_KEYS) {
+      const value = options?.env?.[key] ?? inherited[key]
+      if (value !== undefined) nextEnv[key] = value
+    }
+    return exec(command, {
+      ...options,
+      // SDK 在 inheritEnv=true 时还会合并 process.env；仅过滤 shellEnv 不够。
+      inheritEnv: false,
+      env: nextEnv,
+    }, context)
+  }
 }

@@ -45,6 +45,8 @@ export type OpenHarnessOptions = {
   readonly agent?: AgentChange
   /** 启动过程日志（一行一条）；不传则不打印。 */
   readonly log?: (line: string, detail?: Record<string, unknown>) => void
+  /** Harness 已创建、恢复任务之前回调；宿主可在这里挂接需要 Harness 才能读取的策略。 */
+  readonly onHarnessCreated?: (harness: Harness) => void
 }
 
 export type OpenedHarness = {
@@ -95,6 +97,7 @@ export async function openHarness(
   }
   
   log("root conversation ready", { conversationId: root.id })
+  options.onHarnessCreated?.(harness)
   harness.resume()
   log("harness resumed")
   return { harness, root, closed: harness.closed }
