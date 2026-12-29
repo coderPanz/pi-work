@@ -106,7 +106,7 @@ export function SecurityCenterDialog({ view, disabled = false, onClose, onAddRul
           }}>{editingId === undefined ? "添加规则" : "保存修改"}</Button>
           {editingId === undefined ? null : <Button disabled={busy || disabled} onClick={resetForm}>取消编辑</Button>}
         </div>
-        {view.rules.length === 0 ? <p className="text-[11px] text-tertiary">暂无自定义规则。自动批准模式默认允许联网并经宿主代理访问；始终询问模式需要网络 allow 规则。</p> : <ul className="divide-y divide-divider rounded-lg border border-divider">
+        {view.rules.length === 0 ? <p className="text-[11px] text-tertiary">暂无自定义规则。自动批准与完全访问默认允许联网；始终询问模式默认禁网，需要网络 allow 规则才通过宿主代理联网。</p> : <ul className="divide-y divide-divider rounded-lg border border-divider">
           {view.rules.map((rule, index) => <li key={rule.id} className="flex items-center gap-3 px-3 py-2">
             <span className="w-14 shrink-0 text-[10px] text-tertiary">{rule.kind === "file" ? "文件" : rule.kind === "command" ? "命令" : rule.kind === "network" ? "网络" : "工具"}</span>
             <span className="min-w-0 flex-1 truncate text-primary" title={rule.pattern}>{rule.pattern}</span>

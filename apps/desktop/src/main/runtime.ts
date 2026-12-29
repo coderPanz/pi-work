@@ -174,7 +174,11 @@ export class DesktopRuntime {
       catch (error) { log("push failed", { channel, error: String(error) }) }
     }
     const paths = workspacePaths(path.resolve(options.dataDir))
-    if (options.memory !== true) await ensureWorkspacePaths(paths)
+    if (options.memory !== true) {
+      await ensureWorkspacePaths(paths)
+      // 任务工作区默认会获得主工作区 subapps 的读写授权；提前确保该目录存在，便于新建 SubApp。
+      await mkdir(path.join(paths.workspace, "subapps"), { recursive: true })
+    }
 
     // 创建存储： 用于存储会话状态
     const target =
@@ -292,11 +296,9 @@ export class DesktopRuntime {
             writableRoots = resolved.grants.filter(grant => grant.write).map(grant => grant.path)
             if (resolved.kind === "task") await mkdir(workspace, { recursive: true })
           }
+          // 完全访问与自动批准都放开网络（直连，不经过代理），只有始终询问模式受网络规则限制。
           if (mode === "full") return { network: "allow", allowWriteAll: true, workspace }
-          if (mode === "auto") {
-            const proxy = await proxyFor(target.conversationId)
-            return { network: "allow", allowWriteAll: false, workspace, writableRoots, proxyUrl: proxy.url }
-          }
+          if (mode === "auto") return { network: "allow", allowWriteAll: false, workspace, writableRoots }
           const security = permissionHarnessRef.current === undefined ? undefined : await permissionHarnessRef.current.snapshot(AppSecurityPolicyDoc, context).catch(() => undefined)
           const networkAllowed = (security?.rules ?? []).some(rule => rule.kind === "network" && rule.action === "allow")
           if (!networkAllowed) return { network: "deny", allowWriteAll: false, workspace, writableRoots }

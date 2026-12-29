@@ -31,7 +31,7 @@ const MODES: readonly ModeOption[] = [
     label: "自动批准",
     title: "自动批准（推荐）",
     description: "工作区内读写与沙箱内常规命令自动执行；越界与高风险操作才询问",
-    summary: "工作区 · 禁网",
+    summary: "工作区 · 联网",
   },
   {
     mode: "full",
