@@ -151,7 +151,7 @@ PATH 会在系统目录后补常见安装位置（Homebrew、`~/.local/bin`、nv
 - 规则支持编辑、调整上移/下移顺序；新规则或上移规则优先命中。
 - 删除保护：新增 `delete_file` 工具，文件/目录删除统一移入 `<数据根>/recovery/trash` 回收站；`bash` 中 `rm`/`rmdir`/`unlink`/`shred`/`find -delete`/`git clean` 等删除命令会被拦截并提示改用 `delete_file`。
 - 修改备份：`write` / `edit` / `apply_patch` 写入前自动备份已有文件；可能修改工作区的 `bash` 执行前会创建工作区快照（跳过 `node_modules`/`.git` 等大目录与 `.env`）。备份失败会取消本次写入/命令，不再静默继续。
-- 备份与回收站保留策略：普通备份/回收站每会话最多 100 条、保留 30 天；工作区快照每会话最多 20 条、保留 7 天，超限自动清理；安全中心可查看当前会话备份与回收站并恢复，也可手动清空回收站。
+- 备份与回收站保留策略：普通备份/回收站每会话最多 100 条、保留 30 天；工作区快照每会话最多 20 条、保留 7 天（单次快照最多 20000 文件 / 1 GiB，超出保留已复制部分），超限自动清理；安全中心可查看当前会话备份与回收站并恢复，也可手动清空回收站。
 - 审计：工具调用统一记录 `conversationId`、类型、动作、结果；网络代理按会话记录审计；安全中心按当前会话读取审计，并支持按工具/文件/命令/网络/数据筛选、导出 JSON 与清空；启动时保留最近 5000 条审计。
 - 敏感输出脱敏：工具输出中的私钥块、AWS Access Key、GitHub Token、`sk-` 形态密钥会被替换为 `[已脱敏…]`，并写入审计。
 - 网络规则：`auto`（自动批准）与 `full`（完全访问）模式都默认放开网络（直连，支持本地端口监听/CDP），不经过代理；`ask`（始终询问）模式默认禁网，需要至少一条 `network allow` 规则才启用严格网络模式（只允许通过宿主本地代理访问、按规则放行、重定向重判并写审计）。`auto` 仍限制在工作区写入与审批策略内。
@@ -274,7 +274,7 @@ SubApp 用 `interop.requests` 声明 `packageId`、`resource`、`apiVersion`、`
 
 研发周报 `1.2.0` 的 `weekly_drafts · data.write` 接收周一日期 `weekStart`、由调用方生成的 UUID `draftId` 和六个纯文本 `sections`。用同一 ID 重试相同内容会返回原回执，改用同一 ID 提交不同内容会得到 `conflict`。通过同资源的 `data.get` 或周报页的「本机托管草稿」可读取当周最近一版。周报仍在原编辑区自动保存编辑稿，知音楼提交仍由「保存草稿」按钮触发。
 
-v5 本地应用可在 `interop.events` 中声明 `publishes` 和 `subscriptions`。发布声明包含事件名、`apiVersion` 和 `payloadSchema`，订阅声明指向发布方的 `packageId` 并可选后台 `background: { handler, collection }`。发布授权、主窗口订阅授权和每个 SubApp 订阅授权分别保存在安装记录中，在「应用工坊 → 应用互联」中逐项确认。`piSubapp.events.publish(name, payload, { apiVersion })` 仅允许发布已声明且 payload 符合 Schema 的事件，单条消息限 64 KiB。`piSubapp.events.list()` 返回当前已获准订阅的来源，`piSubapp.events.subscribe(source, handler)` 返回退订函数。
+v5 本地应用可在 `interop.events` 中声明 `publishes` 和 `subscriptions`。发布声明包含事件名、`apiVersion` 和 `payloadSchema`，订阅声明指向发布方的 `packageId` 并可选后台 `background: { handler, collection }`。发布授权、主窗口订阅授权和每个 SubApp 订阅授权分别保存在安装记录中，在「应用工坊 → 应用互联」中逐项确认。`piSubapp.events.publish(name, payload, { apiVersion })` 仅允许发布已声明且 payload 符合 Schema 的事件，单条消息限 128 KiB。`piSubapp.events.list()` 返回当前已获准订阅的来源，`piSubapp.events.subscribe(source, handler)` 返回退订函数。
 
 在线订阅只存在于当前可见页面。SubApp 页面隐藏、刷新、导航、销毁或 Runtime 停止时，宿主清理其在线订阅并拒绝隐藏页面的新订阅。主窗口通过 `window.pi.subapps.listEventSources()` 和 `window.pi.subapps.subscribeEvent(source, listener)` 订阅，主窗口导航或销毁时同样释放。主窗口订阅没有后台持久化，未打开主窗口时不会补投。
 
@@ -282,9 +282,9 @@ v5 本地应用可在 `interop.events` 中声明 `publishes` 和 `subscriptions`
 
 Service 可通过 `piSubapp.events.transactionRecords(actions, topic, payload, conditions, options)` 在同一存储事务中写入 records 并登记事件。`whenAuthorized: true` 表示尚无发布授权时仅提交 records 并返回 `{ ok: true }`，不产生事件，授权后再写入时会同时登记事件。条件冲突时不写 records，也不登记事件。研发周报 `1.2.0` 在 `save_draft` 中发布 `managed_draft_saved` v1，任务清单 `1.14.0` 后台订阅该事件并写入 `draft_events`，同时在页面可见时在线订阅以展示最近事件。
 
-Service 获得 `ai.run` 授权后可以调用独立 AI 会话；非 `analysis` profile 可在获得 `workspace.read` 授权时使用 `read_workspace`，`coding-networked` 和 `automation` 可在获得 `network.fetch` 的 host 与 GET 授权时使用 `fetch_network`。部分具体路径有 64 KiB 结果上限（如 `fetch_network`、`ai.run` 的 `outputSchema` 输出、UI–Service RPC 单次结果）；`workspace.read` 读取工作区文件本身不设 64 KiB 总量上限。网络不自动跟随重定向；经 UI–Service RPC 调用时，方法还须声明相关能力。读取的内容会进入会话和模型上下文，会话历史不会随撤权自动删除。
+Service 获得 `ai.run` 授权后可以调用独立 AI 会话；非 `analysis` profile 可在获得 `workspace.read` 授权时使用 `read_workspace`，`coding-networked` 和 `automation` 可在获得 `network.fetch` 的 host 与 GET 授权时使用 `fetch_network`。部分具体路径有 128 KiB 结果上限（如 `fetch_network`、AI `outputSchema` 输出、UI–Service RPC 单次结果）；`workspace.read` 读取工作区文件本身不设 64 KiB 总量上限。网络不自动跟随重定向；经 UI–Service RPC 调用时，方法还须声明相关能力。读取的内容会进入会话和模型上下文，会话历史不会随撤权自动删除。
 
-在 macOS 上，`coding-workspace`、`coding-git`、`coding-networked` 和 `automation` 可在 `workspace.write` 授权范围内请求创建新文本文件（应用层没有 4 KiB 总量上限，读写按 64 KiB 分块）；同时获得读写授权时，可比较完整旧内容后请求替换现有普通文本文件。`coding-git`、`coding-networked` 和 `automation` 可在 `command.run` 授权下请求读取 Git 已跟踪文件状态，或同时获得 `workspace.read` 后请求执行有限的只读系统工具。操作需工作区 scope、对应命令 scope 和逐次确认；不支持任意程序或 shell。替换仅支持受限文件，中断可能留下临时文件，且不保证防止同一系统用户并发更换路径。这些代理、沙箱及确认流程尚未行为验证；具体 scope 和限制见 [对话式构建指南](docs/Subapp-对话式构建指南.md)。
+在 macOS 上，`coding-workspace`、`coding-git`、`coding-networked` 和 `automation` 可在 `workspace.write` 授权范围内请求创建新文本文件（应用层没有 4 KiB 总量上限，读写按 64 KiB 分块）；同时获得读写授权时，可比较完整旧内容后请求替换现有普通文本文件。`coding-git`、`coding-networked` 和 `automation` 可在 `command.run` 授权下请求读取 Git 已跟踪文件状态，或同时获得 `workspace.read` 后请求执行有限的只读系统工具。操作需工作区 scope、对应命令 scope；`ask` 档位逐次确认，`auto` / `full` 按权限规则自动执行；不支持任意程序或 shell。替换仅支持受限文件，中断可能留下临时文件，且不保证防止同一系统用户并发更换路径。这些代理、沙箱及确认流程尚未行为验证；具体 scope 和限制见 [对话式构建指南](docs/Subapp-对话式构建指南.md)。
 
 通过 SDK 发起除 GET、HEAD 以外的网络请求时，除现有 host/method 授权外，还需要在主窗口逐次确认；地址可能包含敏感参数，确认结果会审计但不会记录地址。取消、超时、撤权或无法写入确认审计时请求会被拒绝，后台任务也需要确认。GET 仍可能产生服务端副作用，应用必须自行控制。此确认流程尚未进行行为验证。
 
@@ -302,15 +302,15 @@ v3 应用可声明 `recordModels`、`storageSchemaVersion` 和 `storage.records`
 
 模型变更需提高 `storageSchemaVersion`，并在 `storageMigrations` 中声明从旧版本到新版本连续的单版本步骤。每步的 `operations` 可为空，也可使用记录操作 `{ type: "renameField", collection, from, to }`、`{ type: "removeField", collection, field }`、`{ type: "setDefault", collection, field, value }`，或者 KV 操作 `{ type: "renameKvKey", from, to }`、`{ type: "removeKvKey", key }`、`{ type: "setKvDefault", key, value }`。KV 操作的可选 `scope` 为 `installation`、`workspace` 或 `conversation`，缺省为 `installation`；后两者分别作用于该安装实例中已有 KV、records 或 Blob 的各个对应 scope，不创建未来的 scope。每个 scope 独立检查目标键和配额，任一冲突会使整个迁移失败；单次迁移最多涉及 10,000 个非 installation scope，记录及 KV scope 操作合计最多处理 100,000 项，KV 默认值新增内容最多 16 MiB。旧版有歧义的 conversation 命名空间拒绝自动迁移。默认值仅写入缺失的键，且仅支持 JSON 标量。迁移需要用户审核升级，并按所涉及的数据授予 `storage.records` 和/或 `storage.kv`；声明记录模型也需要授予 `storage.records`。Host 停止应用及任务后快照并校验 SQLite 和 Blob，在一个 SQLite 事务中执行记录与 KV 迁移，并检查目标模型；新代码启动前失败或进程中断时尝试恢复快照、旧包及授权。新代码可能执行后不会自动恢复旧快照，需要检查数据并明确重试当前版本。迁移状态和结果保存在安装实例目录；该流程针对进程中断，不保证系统断电时的磁盘写入持久性。当前应用 SDK 仍仅访问 installation 存储。缺失迁移步骤会拒绝升级，不认识新增操作或 scope 字段的旧 Host 会拒绝安装；跨 scope 迁移尚未进行行为验证。
 
-可选的 `{ type: "renameBlobJsonField", collection, blobField, from, to }`、`{ type: "removeBlobJsonField", collection, blobField, field }` 和 `{ type: "setBlobJsonDefault", collection, blobField, field, value }` 在升级时处理记录顶层字段引用的同 scope JSON Blob。记录没有引用字段时跳过；引用无效、Blob 不存在、跨 scope、字段冲突、内容不是 UTF-8 JSON 对象或超限时失败。每次操作对重复引用的 Blob 只处理一次；字段缺失的重命名和删除、已有字段的默认值不会改写文件。需要 `storage.records` 和 `storage.blobs` 授权。单个 JSON Blob 限 64 KiB，累计读取及写入限 16 MiB，并检查每个 scope 的 Blob 配额。文件在同目录临时写入后替换，SQLite 元数据随后更新；无法提供安全的禁止符号链接和非阻塞打开标志时拒绝迁移。文件和数据库不是同一文件系统事务，依靠升级快照处理新代码运行前的失败及中断，不保证断电持久性。此功能不支持任意二进制变换或应用迁移脚本；本轮尚未做行为和中断恢复验证。
+可选的 `{ type: "renameBlobJsonField", collection, blobField, from, to }`、`{ type: "removeBlobJsonField", collection, blobField, field }` 和 `{ type: "setBlobJsonDefault", collection, blobField, field, value }` 在升级时处理记录顶层字段引用的同 scope JSON Blob。记录没有引用字段时跳过；引用无效、Blob 不存在、跨 scope、字段冲突、内容不是 UTF-8 JSON 对象或超限时失败。每次操作对重复引用的 Blob 只处理一次；字段缺失的重命名和删除、已有字段的默认值不会改写文件。需要 `storage.records` 和 `storage.blobs` 授权。单个 JSON Blob 限 64 KiB，累计读取及写入限 256 MiB，并检查每个 scope 的 Blob 配额。文件在同目录临时写入后替换，SQLite 元数据随后更新；无法提供安全的禁止符号链接和非阻塞打开标志时拒绝迁移。文件和数据库不是同一文件系统事务，依靠升级快照处理新代码运行前的失败及中断，不保证断电持久性。此功能不支持任意二进制变换或应用迁移脚本；本轮尚未做行为和中断恢复验证。
 
 二进制 Blob 可声明 `{ type: "spliceBlobBytes", collection, blobField, offset, expectedBase64, replacementBase64 }`，对该记录字段引用的同 scope Blob，在指定字节偏移处校验并替换字节。例如 `offset: 0, expectedBase64: "T0xE", replacementBase64: "TkVX"` 将开头的 `OLD` 替换为 `NEW`。原字节必须非空，替换字节可以为空；两者均为标准 Base64，解码后各限 4 KiB。偏移越界或任一引用的原字节不匹配时整个升级失败；每次操作对重复引用只处理一次。单个二进制 Blob 及结果限 10 MiB，读取和写入与 JSON Blob 迁移共享 16 MiB 总上限和 scope 配额。此操作需要 `storage.records`、`storage.blobs`，由升级审核展示；旧 Host 会拒绝未知迁移操作。文件与 SQLite 的恢复边界同上，按用户要求尚未进行行为或中断恢复验证；它不执行任意转换脚本。
 
-本地 UI 获得 `jobs.manage` 授权后，可以使用 `piSubapp.jobs.enqueue(input)`、`get(jobId)` 和 `cancel(jobId)` 提交、查看和取消本安装实例由应用提交的后台任务；宿主提交的任务不能通过应用 SDK 查询或取消，需由宿主管理。通过 `supports("jobs.manage")` 检查宿主支持。Service 用 `jobs.handle` 注册处理函数，输入限 64 KiB 的 JSON 对象。任务仅在桌面宿主运行时执行，重启恢复采用至少一次语义，处理函数须使用稳定的 Job ID 或其他方式保证副作用幂等。撤销 `jobs.manage` 后，已排队的应用任务不会派发，运行中的任务会取消；宿主手动提交的任务不受该能力控制。Service 不能调用任务管理接口。
+本地 UI 获得 `jobs.manage` 授权后，可以使用 `piSubapp.jobs.enqueue(input)`、`get(jobId)` 和 `cancel(jobId)` 提交、查看和取消本安装实例由应用提交的后台任务；宿主提交的任务不能通过应用 SDK 查询或取消，需由宿主管理。通过 `supports("jobs.manage")` 检查宿主支持。Service 用 `jobs.handle` 注册处理函数，输入限 256 KiB 的 JSON 对象。任务仅在桌面宿主运行时执行，重启恢复采用至少一次语义，处理函数须使用稳定的 Job ID 或其他方式保证副作用幂等。撤销 `jobs.manage` 后，已排队的应用任务不会派发，运行中的任务会取消；宿主手动提交的任务不受该能力控制。Service 不能调用任务管理接口。
 
 一次性定时任务可用 `supports("jobs.schedule")` 检查，并通过 `piSubapp.jobs.schedule(input, scheduledAt)` 提交：时间为未来一年内的 Unix 毫秒，返回的 Job ID 可用于查询和取消。任务在到期且宿主及应用运行、授权有效时进入执行；宿主关闭或应用停用期间不会运行，恢复后已到期的任务会补跑。时间受系统时钟、宿主负载和队列限制影响，不保证精确触发；任务恢复与重试仍是至少一次语义，业务副作用需要幂等。定时任务与普通任务共享队列配额。任务清单示例可以设置延后统计秒数。
 
-`supports("jobs.scheduleRecurring")` 表示支持 `piSubapp.jobs.scheduleRecurring(input, scheduledAt, repeatEveryMs)`。首次时间为未来一年内的 Unix 毫秒，间隔为 1 分钟至 30 天的整数毫秒；同一周期任务始终使用同一个 Job ID，成功后安排下一周期，重试耗尽、超时或取消后停止。宿主恢复后最多补跑一个已到期周期，其他错过的周期会跳过；运行时间超过间隔也会跳过已经错过的周期。状态中 `scheduledAt` 是下一次计划时间，`repeatEveryMs` 为周期，`lastSucceededAt` 是最近一次成功完成时间。Service 的 `job.occurrenceId` 在同一周期的重试或恢复中保持不变，在不同周期变化；它只能帮助业务去重，不保证外部副作用恰好执行一次。周期任务使用现有队列及资源配额；每轮结束并等待在途 Broker 请求结算后释放该周期用量，installation 用量按 UTC 日累计并保留在宿主账本，超限可导致后续周期失败。
+`supports("jobs.scheduleRecurring")` 表示支持 `piSubapp.jobs.scheduleRecurring(input, scheduledAt, repeatEveryMs)`。首次时间为未来一年内的 Unix 毫秒，间隔为 1 秒至 365 天的整数毫秒；同一周期任务始终使用同一个 Job ID，成功后安排下一周期，重试耗尽、超时或取消后停止。宿主恢复后最多补跑一个已到期周期，其他错过的周期会跳过；运行时间超过间隔也会跳过已经错过的周期。状态中 `scheduledAt` 是下一次计划时间，`repeatEveryMs` 为周期，`lastSucceededAt` 是最近一次成功完成时间。Service 的 `job.occurrenceId` 在同一周期的重试或恢复中保持不变，在不同周期变化；它只能帮助业务去重，不保证外部副作用恰好执行一次。周期任务使用现有队列及资源配额；每轮结束并等待在途 Broker 请求结算后释放该周期用量，installation 用量按 UTC 日累计并保留在宿主账本，超限可导致后续周期失败。
 
 v3 应用可在 `jobEvents` 中声明事件名和 `inputSchema`。获 `jobs.manage` 授权的本地 UI 使用 `jobs.emitEvent(name, data, eventId)` 发布，生成的任务输入为 `{ event: { name, eventId, data } }`，由 Service 的 `jobs.handle` 处理。相同安装实例、事件名和 ID 在任务记录保留期间去重；相同 ID 配不同数据会被拒绝。事件 ID 须为 1–128 字节且不含敏感信息。返回成功前宿主已持久化任务，恢复与执行仍是至少一次；记录删除后去重失效。此接口与存储写入不是同一事务；需要原子登记时使用下述 `transactionAndEmit`。宿主关闭或应用停用期间不接收事件，也不提供外部事件订阅。
 
@@ -330,11 +330,11 @@ v3 应用可在 `jobEvents` 中声明事件名和 `inputSchema`。获 `jobs.mana
 
 支持 `storage.records.query.numeric-range` 的宿主还可使用 `{ field, gt }`、`{ field, gte }`、`{ field, lt }` 或 `{ field, lte }` 按顶层数字字段过滤。每条条件仅能指定一个运算符，组合多个条件可表达区间；非数字字段不会匹配，结果仍按记录键分页。
 
-可通过 `supports("storage.records.batch")` 检查原子批量写入支持；`piSubapp.storage.records.batch(operations)` 接受 1–100 个 `{ type: "put", collection, key, value }` 或 `{ type: "delete", collection, key }` 操作，整个请求限 64 KiB JSON。操作依次执行并检查配额，失败时回滚整批；若回滚本身失败，Broker 会停止并提示提交状态需要检查。删除不存在的记录是无操作。只支持当前安装实例的 records，不包含读取、KV、Blob 或外部副作用。v2 应用仅 Service 可调用，v1 应用的 UI 保留写入权限。
+可通过 `supports("storage.records.batch")` 检查原子批量写入支持；`piSubapp.storage.records.batch(operations)` 接受 1–1000 个 `{ type: "put", collection, key, value }` 或 `{ type: "delete", collection, key }` 操作，整个请求限 128 KiB JSON。操作依次执行并检查配额，失败时回滚整批；若回滚本身失败，Broker 会停止并提示提交状态需要检查。删除不存在的记录是无操作。只支持当前安装实例的 records，不包含读取、KV、Blob 或外部副作用。v2 应用仅 Service 可调用，v1 应用的 UI 保留写入权限。
 
-可通过 `supports("storage.records.get")` 检查按键读取支持；`piSubapp.storage.records.get(collection, key)` 返回 `{ key, value }`，不存在时返回 `undefined`，因此可以区分存储的 `null`。`supports("storage.records.conditionalBatch")` 表示支持 `conditionalBatch(conditions, operations)`：每个条件可要求记录不存在，或要求记录存在且 JSON 值与给定值相同；对象属性顺序不影响比较，数组顺序影响比较。所有条件在同一批写入事务中先检查，成功返回 `{ ok: true }`；首个条件不满足时返回 `{ ok: false, conflictIndex }`（从 0 开始），不执行任何写入。条件和操作各至少一项、合计最多 100 项，整个请求限 64 KiB JSON；配额失败也会回滚。适用原有 records 授权及 v2/v3 UI 写入限制。这是按值比较，不包含版本号，无法检测值先改变后恢复的情况。
+可通过 `supports("storage.records.get")` 检查按键读取支持；`piSubapp.storage.records.get(collection, key)` 返回 `{ key, value }`，不存在时返回 `undefined`，因此可以区分存储的 `null`。`supports("storage.records.conditionalBatch")` 表示支持 `conditionalBatch(conditions, operations)`：每个条件可要求记录不存在，或要求记录存在且 JSON 值与给定值相同；对象属性顺序不影响比较，数组顺序影响比较。所有条件在同一批写入事务中先检查，成功返回 `{ ok: true }`；首个条件不满足时返回 `{ ok: false, conflictIndex }`（从 0 开始），不执行任何写入。条件和操作各至少一项、合计最多 1000 项，整个请求限 128 KiB JSON；配额失败也会回滚。适用原有 records 授权及 v2/v3 UI 写入限制。这是按值比较，不包含版本号，无法检测值先改变后恢复的情况。
 
-`supports("storage.records.transaction")` 表示支持 `transaction(actions, conditions = [])`：在同一 records 事务中依次执行 `get`、`query`、`put` 和 `delete`，读取能看到该事务此前的写入，返回结果与操作顺序对应；条件冲突不执行操作。条件和操作合计最多 100 项，请求限 64 KiB，读取结果各项 JSON 合计限 1 MiB。失败会回滚整批，v2/v3 仅允许 Service 调用。操作须预先声明，不能在事务中运行应用回调，也不包含 KV、Blob 或外部副作用。
+`supports("storage.records.transaction")` 表示支持 `transaction(actions, conditions = [])`：在同一 records 事务中依次执行 `get`、`query`、`put` 和 `delete`，读取能看到该事务此前的写入，返回结果与操作顺序对应；条件冲突不执行操作。条件和操作合计最多 1000 项，请求限 128 KiB，读取结果各项 JSON 合计限 1 MiB。失败会回滚整批，v2/v3 仅允许 Service 调用。操作须预先声明，不能在事务中运行应用回调，也不包含 KV、Blob 或外部副作用。
 
 `supports("storage.records.transactionAndEmit")` 表示 Service 可调用 `transactionAndEmit(actions, { name, eventId, data }, conditions = [])`，在同一 SQLite 事务提交 records 和一个已声明事件。需要 `storage.records` 与 `jobs.manage` 授权；由 UI 调用的 Service 方法也必须在 `requiredCapabilities` 声明这两项。条件冲突不登记事件，成功返回事务结果及稳定的 `jobId`，不表示任务已进入调度器或已执行，投递前查询该 ID 可能提示任务不存在。宿主将待投递事件转交现有调度器，停用、撤权、队列已满或事件声明不兼容时保留待投递记录，恢复可执行条件后重试；改变事件 schema 前应保持对已有事件的兼容。相同事件名和 ID 搭配完全相同的事务请求会返回原结果，不同请求会被拒绝；比较包含 JSON 属性顺序。此去重与 `jobs.emitEvent` 分开计算。已投递的去重记录至少保留七天，之后可能在新事务中清理；任务记录删除不立即清除去重记录。每实例最多保留 128 条待投递事件、1,000 条事件记录及 4 MiB 事件数据和结果，超限时事务整体失败。任务恢复和执行仍是至少一次，外部副作用需要应用自行幂等；文件系统断电持久性及本轮新增行为尚未验证。
 
@@ -366,7 +366,7 @@ const result = await window.piSubapp.storage.runTransaction(async tx => {
 if (!result.ok) throw new Error("数据已变化，请重新操作。")
 ```
 
-`supports("storage.transaction.callback.query")` 表示回调内还可调用 `await tx.records.query(collection, options)`，支持与普通 records 查询相同的过滤和分页，并能看到调用前暂存的写入。Host 在短事务内重放这些写入并查询，随后回滚预览；期间检测到版本冲突时事务返回 conflict。查询结果上限为 1 MiB，暂存写入和查询参数合计限 64 KiB；每次查询都会重放此前写入并检查配额，可能比按键读取更昂贵。
+`supports("storage.transaction.callback.query")` 表示回调内还可调用 `await tx.records.query(collection, options)`，支持与普通 records 查询相同的过滤和分页，并能看到调用前暂存的写入。Host 在短事务内重放这些写入并查询，随后回滚预览；期间检测到版本冲突时事务返回 conflict。查询结果上限为 1 MiB，暂存写入和查询参数合计限 128 KiB；每次查询都会重放此前写入并检查配额，可能比按键读取更昂贵。
 
 `supports("storage.transaction.callback.emit")` 表示 Service 可调用 `runTransactionAndEmit`，从回调返回已声明的事件，将暂存的 KV、records 写入和事件原子提交。成功只返回 `{ ok: true, jobId }`，冲突返回 `{ ok: false, reason: "conflict" }`；回调须返回 `{ name, eventId, data }`。例如：
 
@@ -380,9 +380,9 @@ const result = await window.piSubapp.storage.runTransactionAndEmit(async tx => {
 if (!result.ok) throw new Error("数据已变化，请重新操作。")
 ```
 
-回调事务需要 `storage.kv` 和 `storage.records` 授权；登记事件还需 `jobs.manage` 和兼容的 `jobEvents` 声明，由 UI 调用的 Service 方法须声明这些权限。事件和暂存写入必须一起通过 64 KiB 请求限制，事件的队列、去重和投递语义与 `transactionAndEmit` 相同；相同事件 ID 只有在暂存写入及事件完全相同时才能返回原 `jobId`，已提交事件的重复请求先检查去重，再检查存储版本。业务应使用稳定的请求 ID，且不能假定重复运行的回调会生成相同写入。回调最多 100 次读取或写入；除短暂的查询预览外，回调执行期间不持有数据库锁，模型在提交时检查。事务不包含 Blob 或回调中的外部副作用；不要在回调内执行不可撤销的操作。冲突、权限、事件投递、恢复和 Electron 回调行为尚未在本轮验证。
+回调事务需要 `storage.kv` 和 `storage.records` 授权；登记事件还需 `jobs.manage` 和兼容的 `jobEvents` 声明，由 UI 调用的 Service 方法须声明这些权限。事件和暂存写入必须一起通过 128 KiB 请求限制，事件的队列、去重和投递语义与 `transactionAndEmit` 相同；相同事件 ID 只有在暂存写入及事件完全相同时才能返回原 `jobId`，已提交事件的重复请求先检查去重，再检查存储版本。业务应使用稳定的请求 ID，且不能假定重复运行的回调会生成相同写入。回调最多 1000 次读取或写入；除短暂的查询预览外，回调执行期间不持有数据库锁，模型在提交时检查。事务不包含 Blob 或回调中的外部副作用；不要在回调内执行不可撤销的操作。冲突、权限、事件投递、恢复和 Electron 回调行为尚未在本轮验证。
 
-Service 方法目前支持有限的 JSON Schema 子集：对象、数组、字符串、数字、整数、布尔值、null、基础范围与标量枚举；引用、正则和组合 Schema 尚不支持。同一安装实例一次只执行一个 UI–Service 调用，单次输入和输出分别不超过 64 KiB。
+Service 方法目前支持有限的 JSON Schema 子集：对象、数组、字符串、数字、整数、布尔值、null、基础范围与标量枚举；引用、正则和组合 Schema 尚不支持。同一安装实例一次只执行一个 UI–Service 调用，单次输入和输出分别不超过 128 KiB。
 
 后台 Job 的 handler 可用 `job.id` 作为幂等键，并通过 `job.isCancelled()`、`job.onCancel()` 响应取消。中断后的 Job 可能使用同一 ID 再次执行；应用需要自行保证副作用幂等，取消不会撤回已经发生的副作用。
 
