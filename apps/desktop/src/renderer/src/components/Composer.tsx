@@ -2,12 +2,13 @@
 import { useLayoutEffect, useRef, useState, useSyncExternalStore } from "react"
 import type { ClipboardEvent, ReactNode } from "react"
 import { imageDataUrl, isImageMimeType, MAX_CHAT_IMAGE_BYTES, MAX_CHAT_IMAGES, MAX_CHAT_IMAGES_BYTES } from "@pi/shared-types"
-import type { ApprovalMode, ChatImage, ConversationId, ImageMimeType, ModelSettingsView, ModelThinkingLevel } from "@pi/shared-types"
+import type { ApprovalMode, ChatImage, ConversationId, ImageMimeType, ModelSettingsView, ModelThinkingLevel, WorkspaceGrantScope, WorkspaceTrust, WorkspaceView } from "@pi/shared-types"
 
 import type { ChatDrafts, ImageRead } from "../lib/chatDrafts.ts"
 import { Icon } from "./Icon.tsx"
 import { ImagePreview } from "./MessageRow.tsx"
 import { ApprovalPicker } from "./ApprovalPicker.tsx"
+import { WorkspacePicker } from "./WorkspacePicker.tsx"
 import { ModelPicker } from "./ModelPicker.tsx"
 import { TextCaret } from "./TextCaret.tsx"
 import { Button } from "./ui/Button.tsx"
@@ -35,12 +36,22 @@ export type ComposerProps = {
     readonly mode: ApprovalMode
     readonly disabled: boolean
     readonly onChange: (mode: ApprovalMode) => Promise<boolean>
+    readonly onOpenSecurity?: () => void
+  }
+  readonly workspace?: {
+    readonly view: WorkspaceView
+    readonly disabled: boolean
+    readonly onBindProject: () => Promise<boolean>
+    readonly onResetTask: () => Promise<boolean>
+    readonly onSetTrust: (trust: WorkspaceTrust) => Promise<boolean>
+    readonly onAddGrant: (input: { readonly read: boolean; readonly write: boolean; readonly delete: boolean; readonly scope: WorkspaceGrantScope }) => Promise<boolean>
+    readonly onRemoveGrant: (path: string, scope: WorkspaceGrantScope) => Promise<boolean>
   }
   readonly placeholder?: string
   readonly maxLength?: number
 }
 
-export function Composer({ conversationId, drafts, disabled, running, modelOptions, modelId, thinkingLevel, modelDisabled, onModelChange, onThinkingChange, onSend, onAbort, allowImages = true, allowAbort = true, allowThinking = true, controls, approval, placeholder, maxLength }: ComposerProps) {
+export function Composer({ conversationId, drafts, disabled, running, modelOptions, modelId, thinkingLevel, modelDisabled, onModelChange, onThinkingChange, onSend, onAbort, allowImages = true, allowAbort = true, allowThinking = true, controls, approval, workspace, placeholder, maxLength }: ComposerProps) {
   const { text: draft, images, sending, imageError } = useSyncExternalStore(drafts.subscribe, () => drafts.get(conversationId))
   const textarea = useRef<HTMLTextAreaElement>(null)
   const fileInput = useRef<HTMLInputElement>(null)
@@ -179,7 +190,8 @@ export function Composer({ conversationId, drafts, disabled, running, modelOptio
             <button type="button" aria-label="添加图片" data-tooltip="添加图片 · 支持粘贴或拖拽" disabled={disabled || sending} onClick={() => fileInput.current?.click()} className="flex size-8 shrink-0 items-center justify-center rounded-full bg-subtle text-secondary hover:bg-hover hover:text-primary active:bg-selection">
               <Icon name="attachment" className="size-[17px]" />
             </button></> : null}
-            {approval === undefined ? null : <ApprovalPicker mode={approval.mode} disabled={approval.disabled} onChange={approval.onChange} />}
+            {workspace === undefined ? null : <WorkspacePicker view={workspace.view} disabled={workspace.disabled} onBindProject={workspace.onBindProject} onResetTask={workspace.onResetTask} onSetTrust={workspace.onSetTrust} onAddGrant={workspace.onAddGrant} onRemoveGrant={workspace.onRemoveGrant} />}
+            {approval === undefined ? null : <ApprovalPicker mode={approval.mode} disabled={approval.disabled} onChange={approval.onChange} onOpenSecurity={approval.onOpenSecurity} />}
             {controls}
             <span role="status" className="pi-composer-status min-w-0 flex-1 truncate text-[11px] text-tertiary">{sending ? "正在发送…" : running ? allowAbort ? "新消息将排队" : "正在生成…" : ""}</span>
             <ModelPicker models={modelOptions} modelId={modelId} thinkingLevel={thinkingLevel} disabled={modelDisabled || sending} onModelChange={onModelChange} onThinkingChange={onThinkingChange} allowThinking={allowThinking} />

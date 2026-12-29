@@ -30,9 +30,10 @@ export function conversationThinking(snapshot: ViewSnapshot): ModelThinkingLevel
   }
 }
 
-/** `app.approval-mode` 文档里读审批模式；缺省或形状不对都按默认「自动批准」。 */
+/** `app.permission-mode` / 旧 `app.approval-mode` 里读权限模式；缺省或形状不对按默认「自动批准」。 */
 export function approvalModeOf(value: JsonObject | undefined): ApprovalMode {
-  return value?.["mode"] === "ask" ? "ask" : "auto"
+  const mode = value?.["mode"]
+  return mode === "ask" || mode === "full" ? mode : "auto"
 }
 
 /** 从消息内容里取纯文本：可能是字符串，也可能是 `[{type:"text",text}]`。 */

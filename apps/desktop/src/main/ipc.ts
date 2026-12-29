@@ -41,7 +41,24 @@ const CHANNEL_LIST = [
   "conv.open", // 打开会话：返回副本起点 + 起始帧号
   "conv.setModel", // 切换当前会话的模型
   "conv.setThinking", // 切换当前会话的思考强度
-  "conv.setApproval", // 切换当前会话的审批模式
+  "recovery.get", // 当前会话备份与回收站
+  "recovery.restore", // 从备份或回收站恢复文件
+  "recovery.clearTrash", // 清空当前会话回收站
+  "security.get", // 安全中心规则、工具开关与审计
+  "security.addRule", // 添加安全规则
+  "security.updateRule", // 修改安全规则
+  "security.moveRule", // 调整安全规则顺序
+  "security.removeRule", // 移除安全规则
+  "security.setToolEnabled", // 启用/禁用内置工具
+  "security.clearAudit", // 清空安全审计
+  "security.exportAudit", // 导出安全审计
+  "workspace.get", // 当前会话工作区、信任与目录授权
+  "workspace.bindProject", // 绑定项目文件夹
+  "workspace.resetTask", // 恢复任务工作区
+  "workspace.setTrust", // 设置工作区信任状态
+  "workspace.addGrant", // 添加工作区外目录授权
+  "workspace.removeGrant", // 移除目录授权
+  "conv.setApproval", // 切换当前会话的权限模式
   "conv.submission", // 最近一次用户输入的持久化状态（含终态失败）
   "conv.create", // 新建空白会话
   "conv.submit", // 提交一条用户输入

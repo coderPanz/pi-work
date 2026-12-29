@@ -84,6 +84,10 @@ body.pi-browser-resizing { cursor: col-resize; user-select: none; }
 /* 审批模式菜单：输入区左侧，无底色触发器 + 两行选项（始终询问 / 自动批准）。 */
 .pi-approval-picker-panel { position: absolute; left: 0; bottom: calc(100% + 10px); z-index: 60; width: 300px; max-width: calc(100vw - 3rem); padding: 6px; border: 1px solid var(--pi-divider); border-radius: var(--pi-radius-dialog); background: var(--pi-surface); box-shadow: var(--pi-shadow-popover); }
 .pi-approval-picker-panel.is-below { top: calc(100% + 10px); bottom: auto; }
+.pi-workspace-picker-panel { position: absolute; left: 0; bottom: calc(100% + 10px); z-index: 60; width: 360px; max-width: calc(100vw - 3rem); padding: 0; border: 1px solid var(--pi-divider); border-radius: var(--pi-radius-dialog); background: var(--pi-surface); box-shadow: var(--pi-shadow-popover); overflow: hidden; }
+.pi-workspace-picker-row { display: flex; width: 100%; align-items: center; gap: 8px; padding: 7px 9px; border: 0; border-radius: 8px; background: transparent; color: var(--pi-text); font-size: 12px; text-align: left; cursor: pointer; }
+.pi-workspace-picker-row:hover:not(:disabled) { background: var(--pi-subtle); }
+.pi-workspace-picker-row:disabled { opacity: .5; cursor: default; }
 .pi-approval-picker-row { display: flex; width: 100%; align-items: flex-start; gap: 10px; padding: 8px 10px; border: 0; border-radius: 10px; background: transparent; color: var(--pi-text); text-align: left; cursor: pointer; }
 .pi-approval-picker-row:hover:not(:disabled) { background: var(--pi-subtle); }
 .pi-approval-picker-row:disabled { opacity: .5; cursor: default; }

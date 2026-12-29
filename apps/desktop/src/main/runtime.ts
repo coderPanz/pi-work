@@ -2,9 +2,11 @@
  * 桌面主进程的运行时配置：存储 → Harness → 会话/帧/审批/路由
  */
 import path from "node:path"
-import { clipboard, shell } from "electron"
+import { mkdir } from "node:fs/promises"
+import { clipboard, dialog, shell } from "electron"
 
 import type { Context } from "@earendil-works/chord"
+import type { ConversationId as DurableConversationId, Harness } from "@earendil-works/pi-durable"
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context"
 import { createModels, type Models } from "@earendil-works/pi-ai"
 import {
@@ -22,8 +24,9 @@ import {
   materializeSubmission,
   ModelSettings,
   PROVIDER_ID,
+  RecoveryStore,
   sandboxModeFromEnv,
-  sandboxNetworkFromEnv,
+  SecurityAuditLog,
   SessionManager,
   summarizeRegistry,
   workspacePaths,
@@ -35,13 +38,14 @@ import { createCodingExtension } from "@pi/ext-coding"
 import { createKnowledgeExtension, KnowledgeStore } from "@pi/ext-kb"
 import { createIntelligenceExtension } from "@pi/ext-intelligence"
 import { createWebSearchExtension } from "@pi/ext-web"
-import { AppConversationVisibilityDoc } from "@pi/shared-docs"
-import { RESOURCE_LIMITS } from "@pi/shared-types"
+import { AppApprovalModeDoc, AppConversationVisibilityDoc, AppPermissionModeDoc, AppSecurityPolicyDoc, resolveWorkspace } from "@pi/shared-docs"
+import { matchSecurityRule, normalizePermissionMode, RESOURCE_LIMITS } from "@pi/shared-types"
 import type { HostInfo, PushMap, PushChannel, ViewFrame } from "@pi/shared-types"
 
 import { createSafeStorageSecret } from "./secret-store.ts"
 import { KnowledgeOrganizer } from "./knowledge-organizer.ts"
 import { createSubappKnowledgeGateway, type SubappKnowledgeGateway } from "./subapps/knowledge-gateway.ts"
+import { HostNetworkProxy } from "./security/network-proxy.ts"
 
 // 桌面端运行时配置
 export type DesktopRuntimeOptions = {
@@ -103,6 +107,7 @@ export class DesktopRuntime {
   readonly #stopClose: () => void
   readonly #log: NonNullable<DesktopRuntimeOptions["log"]>
   readonly #organizer: KnowledgeOrganizer | undefined
+  readonly #stopProxies: () => Promise<void>
   #viewsClosing: Promise<void> | undefined
 
   private constructor(input: {
@@ -121,6 +126,7 @@ export class DesktopRuntime {
     subappKnowledge: SubappKnowledgeGateway | undefined
     modelSettings?: ModelSettings
     organizer: KnowledgeOrganizer | undefined
+    stopProxies: () => Promise<void>
   }) {
     this.paths = input.paths
     this.host = input.host
@@ -134,6 +140,7 @@ export class DesktopRuntime {
     this.subappKnowledge = input.subappKnowledge
     this.#modelSettings = input.modelSettings
     this.#organizer = input.organizer
+    this.#stopProxies = input.stopProxies
     this.#publish = input.options.publish
     this.#stopSink = input.stopSink
     this.#manager = input.manager
@@ -179,6 +186,59 @@ export class DesktopRuntime {
     // 创建审批管理
     const approvalsRef: { current?: ApprovalBroker } = {}
     const organizerRef: { current?: KnowledgeOrganizer } = {}
+    const permissionHarnessRef: { current?: Harness } = {}
+    const audit = new SecurityAuditLog(path.join(paths.root, "security-audit.jsonl"))
+    void audit.trim(5000).catch(() => undefined)
+    const recovery = new RecoveryStore(paths.root)
+    const evaluateNetwork = async (url: string, conversationId: number) => {
+      const harness = permissionHarnessRef.current
+      if (harness === undefined) return { action: "deny" as const, detail: "运行时尚未就绪。" }
+      const policy = await harness.snapshot(AppSecurityPolicyDoc, BACKGROUND_CONTEXT).catch(() => undefined)
+      const rule = matchSecurityRule(policy?.rules ?? [], "network", url)
+      if (rule !== undefined) return { action: rule.action, detail: `命中规则 ${rule.pattern}` }
+      let mode: "ask" | "auto" | "full" = "auto"
+      const id = conversationId as DurableConversationId
+      const current = await harness.snapshot(AppPermissionModeDoc, id, BACKGROUND_CONTEXT).catch(() => undefined)
+      const legacy = current === undefined ? await harness.snapshot(AppApprovalModeDoc, id, BACKGROUND_CONTEXT).catch(() => undefined) : undefined
+      mode = normalizePermissionMode(current?.mode ?? legacy?.mode)
+      if (mode !== "ask") return { action: "allow" as const, detail: mode === "full" ? "完全访问模式允许网络。" : "自动批准模式默认允许网络。" }
+      try {
+        const host = new URL(url).hostname.toLowerCase()
+        if (host === "localhost" || host === "127.0.0.1" || host === "::1") return { action: "allow" as const, detail: "本地地址默认允许。" }
+      } catch { /* 非法 URL 按拒绝处理。 */ }
+      return { action: "deny" as const, detail: "始终询问模式下未命中允许规则，默认拒绝远程网络访问。" }
+    }
+    const proxyPromises = new Map<string, Promise<HostNetworkProxy>>()
+    const proxyFor = async (conversationId: number): Promise<HostNetworkProxy> => {
+      const key = `${conversationId}:shell`
+      const existing = proxyPromises.get(key)
+      if (existing !== undefined) return await existing
+      const pending = (async () => {
+        const instance = new HostNetworkProxy({
+          evaluate: url => evaluateNetwork(url, conversationId),
+          audit: entry => { void audit.append({ ...entry, conversationId }) },
+        })
+        await instance.start()
+        return instance
+      })()
+      proxyPromises.set(key, pending)
+      return await pending
+    }
+    const stopProxies = async (): Promise<void> => {
+      const results = await Promise.allSettled([...proxyPromises.values()])
+      await Promise.all(results.flatMap(result => result.status === "fulfilled" ? [result.value.stop().catch(() => undefined)] : []))
+      proxyPromises.clear()
+    }
+    const releaseProxies = async (conversationId: number): Promise<void> => {
+      const keys = [...proxyPromises.keys()].filter(key => key.startsWith(`${conversationId}:`))
+      const pending = keys.flatMap(key => {
+        const promise = proxyPromises.get(key)
+        proxyPromises.delete(key)
+        return promise === undefined ? [] : [promise]
+      })
+      const results = await Promise.allSettled(pending)
+      await Promise.all(results.flatMap(result => result.status === "fulfilled" ? [result.value.stop().catch(() => undefined)] : []))
+    }
     // UI 与 Agent 必须共用写入队列，避免来源快照和页面更新互相覆盖。
     const knowledge = options.memory === true ? undefined : new KnowledgeStore({ root: path.join(paths.root, "knowledge"), workspace: paths.workspace })
     if (knowledge !== undefined) await knowledge.reconcileDocuments()
@@ -190,6 +250,13 @@ export class DesktopRuntime {
           workspace: paths.workspace, // 工作目录
           approve: (request: ApprovalRequest, context: ApprovalContext) => // 审批
             approvalsRef.current?.request(request, context) ?? false,
+          onAudit: entry => { void audit.append(entry) },
+          onBackup: async (conversationId, files) => { await recovery.backup(conversationId, files) },
+          onTrash: async (conversationId, file) => {
+            const entry = await recovery.trash(conversationId, file)
+            return { trashPath: entry.trashPath }
+          },
+          onBackupWorkspace: async (conversationId, workspace) => { await recovery.backupWorkspace(conversationId, workspace) },
         }),
         createWebSearchExtension(),
         ...(knowledge === undefined ? [] : [createKnowledgeExtension({ root: path.join(paths.root, "knowledge"), workspace: paths.workspace, store: knowledge, onDemand: id => organizerRef.current?.requestOnDemand(id) ?? Promise.resolve("unavailable") })]),
@@ -208,8 +275,36 @@ export class DesktopRuntime {
       storage,
       registry,
       models: resolveModels,
-      // 创建了 node 环境，用于执行 bash 命令
-      env: createNodeEnvFactory({ workspace: paths.workspace }),
+      // 创建了 node 环境，用于执行 bash 命令；桌面端按会话权限模式解析沙箱策略。
+      env: createNodeEnvFactory({
+        workspace: paths.workspace,
+        resolveSandbox: async (target, context) => {
+          const harness = permissionHarnessRef.current
+          let mode = "auto"
+          let workspace = paths.workspace
+          let writableRoots: string[] = []
+          if (harness !== undefined) {
+            const current = await harness.snapshot(AppPermissionModeDoc, target.conversationId, context).catch(() => undefined)
+            const legacy = current === undefined ? await harness.snapshot(AppApprovalModeDoc, target.conversationId, context).catch(() => undefined) : undefined
+            mode = normalizePermissionMode(current?.mode ?? legacy?.mode)
+            const resolved = await resolveWorkspace(harness, target.conversationId, context, paths.workspace)
+            workspace = resolved.root
+            writableRoots = resolved.grants.filter(grant => grant.write).map(grant => grant.path)
+            if (resolved.kind === "task") await mkdir(workspace, { recursive: true })
+          }
+          if (mode === "full") return { network: "allow", allowWriteAll: true, workspace }
+          if (mode === "auto") {
+            const proxy = await proxyFor(target.conversationId)
+            return { network: "allow", allowWriteAll: false, workspace, writableRoots, proxyUrl: proxy.url }
+          }
+          const security = permissionHarnessRef.current === undefined ? undefined : await permissionHarnessRef.current.snapshot(AppSecurityPolicyDoc, context).catch(() => undefined)
+          const networkAllowed = (security?.rules ?? []).some(rule => rule.kind === "network" && rule.action === "allow")
+          if (!networkAllowed) return { network: "deny", allowWriteAll: false, workspace, writableRoots }
+          const proxy = await proxyFor(target.conversationId)
+          return { network: "allow", allowWriteAll: false, workspace, writableRoots, proxyUrl: proxy.url }
+        },
+      }),
+      onHarnessCreated: harness => { permissionHarnessRef.current = harness },
       settings: () => ({
         // 连接器创建扩展只在连接器专用会话显式选择，默认主聊天不加载其提示词与工具。
         extensions: registry.snapshot().installed().filter(extension => extension.name !== "connector-authoring"),
@@ -311,6 +406,13 @@ export class DesktopRuntime {
       restart: options.restart,
       models: modelRef.current,
       workspace: paths.workspace,
+      audit,
+      recovery,
+      onConversationDeleted: async id => { await releaseProxies(id) },
+      chooseDirectory: async () => {
+        const result = await dialog.showOpenDialog({ properties: ["openDirectory", "createDirectory"] })
+        return result.canceled ? undefined : result.filePaths[0]
+      },
       copyText: text => clipboard.writeText(text),
       openFile: async target => {
         // 空字符串表示成功；返回错误信息时抛出去，让界面看到原因。
@@ -324,7 +426,7 @@ export class DesktopRuntime {
       conversationId: manager.conversationId,
       dataDir: paths.root,
       // 排障：命令被拦时先看这一行（PI_SANDBOX / PI_SANDBOX_NET）
-      sandbox: `${sandboxModeFromEnv()}/${sandboxNetworkFromEnv()}`,
+      sandbox: `${sandboxModeFromEnv()}/permission-mode`,
       model: active === undefined ? "none" : `${active.modelId}(${active.source})`,
     })
 
@@ -342,6 +444,7 @@ export class DesktopRuntime {
       subappKnowledge,
       modelSettings: modelRef.current,
       organizer,
+      stopProxies,
       subappModels: resolveModels,
       subappDefaultModel: () => {
         const modelId = modelRef.current?.snapshot()?.modelId
@@ -399,6 +502,7 @@ export class DesktopRuntime {
       await this.#closeViews()
     } finally {
       await this.host.close(context)
+      await this.#stopProxies().catch(() => undefined)
       this.#stopClose()
     }
   }

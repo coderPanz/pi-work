@@ -1,7 +1,7 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react"
 
 import { EntryKind, failedInput, hostUnavailable, submissionFailure } from "@pi/shared-types"
-import type { ApprovalMode, ChatImage, ConversationId, SubappInstallation } from "@pi/shared-types"
+import type { ApprovalMode, ChatImage, ConversationId, RecoveryView, SecurityView, SubappInstallation, WorkspaceGrantScope, WorkspaceTrust, WorkspaceView } from "@pi/shared-types"
 
 import { ApprovalBar } from "./components/ApprovalBar.tsx"
 import { AssistantAvatar } from "./components/AssistantAvatar.tsx"
@@ -12,6 +12,7 @@ import { MessageList } from "./components/MessageList.tsx"
 import { HostFailureBanner } from "./components/HostFailureBanner.tsx"
 import { ModelSettingsDialog } from "./components/ModelSettingsDialog.tsx"
 import { SubappCreationProgress } from "./components/SubappCreationProgress.tsx"
+import { SecurityCenterDialog } from "./components/SecurityCenterDialog.tsx"
 import { WelcomeGreeting } from "./components/Welcome.tsx"
 import {
   approvalModeOf,
@@ -54,13 +55,17 @@ export function App() {
   // 模型配置（密钥不回显）；保存后只影响新建会话
   const modelSettings = useModelSettings(host.loaded)
   const [settingsOpen, setSettingsOpen] = useState(false)
+  const [securityOpen, setSecurityOpen] = useState(false)
+  const [securityView, setSecurityView] = useState<SecurityView | undefined>(undefined)
+  const [recoveryView, setRecoveryView] = useState<RecoveryView | undefined>(undefined)
   const [connectorsOpen, setConnectorsOpen] = useState(false)
   // 侧栏收起后保留窄栏，展开按钮始终可发现；偏好在本机持久化。
   const [sidebarCollapsed, setSidebarCollapsed] = useState(() => localStorage.getItem("pi.sidebar.collapsed") === "true")
   const [recentExpanded, setRecentExpanded] = useState(() => localStorage.getItem("pi.sidebar.recentExpanded") !== "false")
   const [error, setError] = useState<string | undefined>(undefined)
-  // 会话级审批模式（`app.approval-mode`）；带会话 id，切会话时不会先显示上一个会话的档位。
+  // 会话级权限模式（`app.permission-mode`，兼容旧 `app.approval-mode`）；带会话 id，切会话时不会先显示上一个会话的档位。
   const [approvalSetting, setApprovalSetting] = useState<{ readonly conversationId: ConversationId; readonly mode: ApprovalMode } | undefined>(undefined)
+  const [workspaceSetting, setWorkspaceSetting] = useState<{ readonly conversationId: ConversationId; readonly view: WorkspaceView } | undefined>(undefined)
   const subapps = useSubapps(host.loaded, setError)
   const browser = useBrowser(setError)
   // 原生覆盖层关闭后重新读取设置，确保保存 / 清除密钥后的状态同步回主窗口。
@@ -150,14 +155,19 @@ export function App() {
   const approvals = useApprovals(selected, !unavailable)
   // 用于追踪：用户发出去的指令 的生命周期
   const submission = useSubmission(selected, !unavailable)
-  // 切换会话时读一次该会话的审批模式；没写过这份文档就按默认「自动批准」。
+  // 切换会话时读一次该会话的权限模式；没写过这份文档就按默认「自动批准」。
   useEffect(() => {
     if (selected === undefined || unavailable) return
     let current = true
-    void invoke("doc.get", { conversationId: selected, kind: "app.approval-mode" }).then(value => {
+    void invoke("doc.get", { conversationId: selected, kind: "app.permission-mode" }).then(value => {
       if (current) setApprovalSetting({ conversationId: selected, mode: approvalModeOf(value) })
     }).catch(() => {
       if (current) setApprovalSetting({ conversationId: selected, mode: "auto" })
+    })
+    void invoke("workspace.get", { conversationId: selected }).then(view => {
+      if (current) setWorkspaceSetting({ conversationId: selected, view })
+    }).catch(() => {
+      if (current) setWorkspaceSetting(undefined)
     })
     return () => { current = false }
   }, [selected, unavailable])
@@ -175,6 +185,7 @@ export function App() {
   const currentModel = snapshot === undefined ? undefined : conversationModel(snapshot)
   const thinkingLevel = snapshot === undefined ? "off" : conversationThinking(snapshot)
   const approvalMode: ApprovalMode = selected !== undefined && approvalSetting?.conversationId === selected ? approvalSetting.mode : "auto"
+  const workspaceView = selected !== undefined && workspaceSetting?.conversationId === selected ? workspaceSetting.view : undefined
   // 会话是否正忙
   const running = !unavailable && snapshot !== undefined && isRunning(snapshot)
   const lastUserIndex = snapshot?.entries.findLastIndex(entry => entry.kind === EntryKind.user) ?? -1
@@ -273,9 +284,38 @@ export function App() {
       approval={{
         mode: approvalMode,
         disabled: unavailable || selected === undefined || busyAction !== undefined,
-        onChange: async mode => selected === undefined ? false : await run("切换审批模式", async () => {
+        onChange: async mode => selected === undefined ? false : await run("切换权限模式", async () => {
           const saved = await invoke("conv.setApproval", { conversationId: selected, mode })
           setApprovalSetting({ conversationId: selected, mode: saved.mode })
+        }),
+        onOpenSecurity: () => {
+          setSecurityOpen(true)
+          void invoke("security.get", selected === undefined ? {} : { conversationId: selected }).then(setSecurityView).catch(error => setError(error instanceof Error ? error.message : "无法读取安全中心。"))
+          if (selected !== undefined) void invoke("recovery.get", { conversationId: selected }).then(setRecoveryView).catch(() => setRecoveryView(undefined))
+        },
+      }}
+      workspace={workspaceView === undefined ? undefined : {
+        view: workspaceView,
+        disabled: unavailable || selected === undefined || busyAction !== undefined,
+        onBindProject: async () => selected === undefined ? false : await run("绑定项目文件夹", async () => {
+          const view = await invoke("workspace.bindProject", { conversationId: selected })
+          setWorkspaceSetting({ conversationId: selected, view })
+        }),
+        onResetTask: async () => selected === undefined ? false : await run("使用任务工作区", async () => {
+          const view = await invoke("workspace.resetTask", { conversationId: selected })
+          setWorkspaceSetting({ conversationId: selected, view })
+        }),
+        onSetTrust: async (trust: WorkspaceTrust) => selected === undefined ? false : await run("切换工作区信任", async () => {
+          const view = await invoke("workspace.setTrust", { conversationId: selected, trust })
+          setWorkspaceSetting({ conversationId: selected, view })
+        }),
+        onAddGrant: async input => selected === undefined ? false : await run("授权目录", async () => {
+          const view = await invoke("workspace.addGrant", { conversationId: selected, ...input })
+          setWorkspaceSetting({ conversationId: selected, view })
+        }),
+        onRemoveGrant: async (path: string, scope: WorkspaceGrantScope) => selected === undefined ? false : await run("移除目录授权", async () => {
+          const view = await invoke("workspace.removeGrant", { conversationId: selected, path, scope })
+          setWorkspaceSetting({ conversationId: selected, view })
         }),
       }}
       onSend={send}
@@ -288,6 +328,56 @@ export function App() {
       data-platform={host.info?.platform}
       className="pi-app flex h-dvh min-h-0 flex-col overflow-hidden font-sans text-[13px] text-primary"
     >
+      {securityOpen && securityView !== undefined ? (
+        <SecurityCenterDialog
+          view={securityView}
+          disabled={unavailable}
+          onClose={() => setSecurityOpen(false)}
+          onAddRule={async input => await run("添加安全规则", async () => {
+            const view = await invoke("security.addRule", input)
+            setSecurityView(view)
+          })}
+          onUpdateRule={async input => await run("修改安全规则", async () => {
+            const view = await invoke("security.updateRule", input)
+            setSecurityView(view)
+          })}
+          onMoveRule={async (id, direction) => await run("调整安全规则顺序", async () => {
+            const view = await invoke("security.moveRule", { id, direction })
+            setSecurityView(view)
+          })}
+          onRemoveRule={async id => await run("移除安全规则", async () => {
+            const view = await invoke("security.removeRule", { id })
+            setSecurityView(view)
+          })}
+          onSetToolEnabled={async (name, enabled) => await run("切换工具开关", async () => {
+            const view = await invoke("security.setToolEnabled", { name, enabled })
+            setSecurityView(view)
+          })}
+          onClearAudit={async () => await run("清空审计", async () => {
+            const view = await invoke("security.clearAudit", selected === undefined ? {} : { conversationId: selected })
+            setSecurityView(view)
+          })}
+          onExportAudit={async () => await run("导出审计", async () => {
+            const result = await invoke("security.exportAudit", selected === undefined ? {} : { conversationId: selected })
+            const blob = new Blob([result.json], { type: "application/json;charset=utf-8" })
+            const url = URL.createObjectURL(blob)
+            const anchor = document.createElement("a")
+            anchor.href = url
+            anchor.download = `workpi-security-audit-${new Date().toISOString().slice(0, 10)}.json`
+            anchor.click()
+            URL.revokeObjectURL(url)
+          })}
+          recovery={recoveryView}
+          onRestore={async (kind, id) => selected === undefined ? false : await run("恢复文件", async () => {
+            const view = await invoke("recovery.restore", { conversationId: selected, kind, id })
+            setRecoveryView(view)
+          })}
+          onClearTrash={async () => selected === undefined ? false : await run("清空回收站", async () => {
+            const view = await invoke("recovery.clearTrash", { conversationId: selected })
+            setRecoveryView(view)
+          })}
+        />
+      ) : null}
       {settingsOpen ? (
         <ModelSettingsDialog
           view={modelSettings.view}
