@@ -7,6 +7,7 @@
 import type { ExecutionEnv } from "@earendil-works/pi-durable/env"
 import type { PromptSection } from "@earendil-works/pi-durable"
 import type { Context } from "@earendil-works/chord"
+import { AppWorkspaceConfigDoc } from "@pi/shared-docs"
 import { RESOURCE_LIMITS } from "@pi/shared-types"
 
 /** 约定文档最多注入多少字符：再长会挤占上下文，模型可以自己 `read`。 */
@@ -117,7 +118,9 @@ export function projectContextSection(workspace: string): PromptSection {
     async render(input, context) {
       const env = input.env
       if (env === undefined) return undefined
-      return await render(workspace, env, context).catch(() => undefined)
+      const config = await input.read.snapshot(AppWorkspaceConfigDoc, input.conversationId, context).catch(() => undefined)
+      if (config?.trust === "restricted") return undefined
+      return await render(env.cwd ?? workspace, env, context).catch(() => undefined)
     },
   }
 }

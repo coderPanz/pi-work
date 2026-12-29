@@ -13,6 +13,7 @@ import type { ExecutionEnv } from "@earendil-works/pi-durable/env"
 import { Type } from "typebox"
 
 import type { PathGuard } from "../guard.ts"
+import { pathAccessOf } from "../workspace.ts"
 import { toolError } from "../results.ts"
 
 const MESSAGE_LIMIT = 4_000
@@ -47,9 +48,10 @@ export function createGitCommitTool(options: { readonly guard: PathGuard; readon
       if (paths.length === 0) return toolError("invalid_arguments", "paths 不能为空：只提交你点名的那几个文件。")
 
       // 先全批校验路径，再交给 git
+      const access = await pathAccessOf(api, api.conversationId, context, workspace, "write")
       const relative: string[] = []
       for (const requested of paths) {
-        const verdict = await guard(requested, env, context)
+        const verdict = await guard(requested, env, context, access)
         if (!verdict.ok) return toolError("path_outside_workspace", verdict.reason)
         relative.push(requested)
       }
@@ -57,7 +59,7 @@ export function createGitCommitTool(options: { readonly guard: PathGuard; readon
       const run = async (argv: readonly string[]): Promise<{ ok: boolean; text: string }> => {
         let text = ""
         const result = await env.exec([...argv], {
-          cwd: workspace,
+          cwd: env.cwd ?? access.workspace,
           timeout: 120,
           onOutput: chunk => { text += chunk },
         }, context)

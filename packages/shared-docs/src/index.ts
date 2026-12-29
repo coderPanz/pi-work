@@ -7,7 +7,8 @@
  * 已实现（S5）：
  *   settings.ts   app.settings    会话无关的应用偏好
  *   approvals.ts  app.approvals   待审批副作用与最近决定
- *   approval-mode.ts app.approval-mode 会话级审批模式（始终询问 / 自动批准）
+ *   approval-mode.ts app.approval-mode 旧版会话级审批模式（兼容读取）
+ *   permission-mode.ts app.permission-mode 会话级权限模式（始终询问 / 自动批准 / 完全访问）
  *   entries.ts    app.ui_action / app.approval  应用条目 kind
  *   workspace.ts  app.workspace   界面侧会话状态（可回卷、按 asOf 分叉）
  *   trash.ts      app.trash       被删除（从列表移除）的会话 id
@@ -25,6 +26,9 @@ export { AppApprovalsDoc } from "./approvals.ts"
 
 export type { AppApprovalMode } from "./approval-mode.ts"
 export { AppApprovalModeDoc } from "./approval-mode.ts"
+
+export type { AppPermissionMode } from "./permission-mode.ts"
+export { AppPermissionModeDoc } from "./permission-mode.ts"
 
 export type { ApprovalData, UiActionData } from "./entries.ts"
 export { ApprovalEntry, UiActionEntry } from "./entries.ts"
@@ -47,3 +51,12 @@ export type { AppChanges } from "./changes.ts"
 export { AppChangesDoc } from "./changes.ts"
 export type { AppConversationVisibility } from "./visibility.ts"
 export { AppConversationVisibilityDoc } from "./visibility.ts"
+export type { AppWorkspaceConfig } from "./workspace-config.ts"
+export { AppWorkspaceConfigDoc } from "./workspace-config.ts"
+export type { AppWorkspaceGrants } from "./workspace-grants.ts"
+export { AppWorkspaceGrantsDoc } from "./workspace-grants.ts"
+export { normalizeWorkspaceGrants, resolveWorkspace, taskWorkspacePath } from "./workspace-access.ts"
+export type { ResolvedWorkspace } from "./workspace-access.ts"
+
+export type { AppSecurityPolicy } from "./security-policy.ts"
+export { AppSecurityPolicyDoc } from "./security-policy.ts"

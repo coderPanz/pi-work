@@ -8,6 +8,7 @@ import { Type } from "typebox"
 import { RESOURCE_LIMITS } from "@pi/shared-types"
 
 import type { PathGuard } from "../guard.ts"
+import { pathAccessOf } from "../workspace.ts"
 import { toolError } from "../results.ts"
 
 // 跳过的目录
@@ -87,8 +88,8 @@ async function walkDirectory(
 }
 
 // 创建 dir_list 工具
-export function createListDirTool(options: { readonly guard: PathGuard }) {
-  const { guard } = options
+export function createListDirTool(options: { readonly guard: PathGuard; readonly workspace: string }) {
+  const { guard, workspace } = options
   return defineTool({
     name: "list_dir",
     description:
@@ -101,7 +102,8 @@ export function createListDirTool(options: { readonly guard: PathGuard }) {
       if (env === undefined) return toolError("no_environment", "没有可用的执行环境，无法列目录。")
 
       const requested = args.path ?? "."
-      const verdict = await guard(requested, env, context)
+      const access = await pathAccessOf(api, api.conversationId, context, workspace, "read")
+      const verdict = await guard(requested, env, context, access)
       if (!verdict.ok) return toolError("path_outside_workspace", verdict.reason)
 
       const listed = await walkDirectory(env, verdict.absolute, args.depth ?? 1, context)

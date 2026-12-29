@@ -46,6 +46,7 @@ export {
 export type {
   ApprovalDecision,
   ApprovalMode,
+  PermissionMode,
   ApprovalView,
   ConversationSummary,
   HostInfo,
@@ -56,8 +57,21 @@ export type {
   ModelThinkingLevel,
   ToolInfo,
   ToolStatus,
+  WorkspaceTrust,
+  WorkspaceGrantScope,
+  WorkspaceGrant,
+  WorkspaceView,
+  SecurityRuleKind,
+  SecurityAction,
+  SecurityRule,
+  SecurityAuditEntry,
+  SecurityView,
+  RecoveryBackup,
+  RecoveryTrash,
+  RecoveryView,
 } from "./domain.ts"
 
+export { normalizePermissionMode } from "./domain.ts"
 export { RESOURCE_LIMITS } from "./limits.ts"
 export type { ChatImage, ImageMimeType } from "./images.ts"
 export { contentImages, entryImages, imageDataUrl, isImageMimeType, MAX_CHAT_IMAGES, MAX_CHAT_IMAGE_BYTES, MAX_CHAT_IMAGES_BYTES } from "./images.ts"
@@ -186,3 +200,7 @@ export type { ConnectorDefinition, ConnectorToolDefinition, ConnectorGrant, Conn
 export { HOST_CONNECTOR_CONSUMER } from "./connectors.ts"
 
 export type { KnowledgeItem, KnowledgeSearchItem, KnowledgeCitation, KnowledgeDocument, KnowledgeFolder, KnowledgeOrganizeJob, KnowledgeOrganizerUsage, KnowledgeCard, KnowledgeRelated } from "./knowledge.ts"
+
+export { SENSITIVE_HOME_DIRECTORIES, isSensitiveDotenvName } from "./permissions.ts"
+
+export { matchSecurityRule, redactSensitiveText } from "./security.ts"

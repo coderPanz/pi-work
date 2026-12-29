@@ -52,11 +52,17 @@ export type ToolInfo = {
 export type ApprovalDecision = "approved" | "denied" | "expired"
 
 /**
- * 会话级审批模式：
+ * 会话级权限模式：
  * - `ask`：需要审批的操作每次先问（只读工具与只读命令直接放行）；
- * - `auto`：自动批准（默认）——写文件与命令直接执行，灾难性命令直接拒绝，个别有歧义的操作才询问。
+ * - `auto`：自动批准（默认）——工作区内读写与沙箱内常规命令自动执行，越界/高风险才询问；
+ * - `full`：完全访问——当前会话放开网络与工作区外文件访问，但仍保留危险命令与敏感路径保护。
  */
-export type ApprovalMode = "ask" | "auto"
+export type PermissionMode = "ask" | "auto" | "full"
+/** 兼容旧命名；语义等同 PermissionMode。 */
+export type ApprovalMode = PermissionMode
+export function normalizePermissionMode(value: unknown): PermissionMode {
+  return value === "ask" || value === "full" ? value : "auto"
+}
 
 /**
  * 一条待审批请求在 IPC 上传输的形状。
@@ -133,4 +139,69 @@ export type ChangeSummaryView = {
   readonly repo: boolean
   readonly files: readonly ChangedFileView[]
   readonly truncated: boolean
+}
+
+/** 工作区信任状态：受限模式不自动加载项目上下文/脚本。 */
+export type WorkspaceTrust = "trusted" | "restricted"
+export type WorkspaceGrantScope = "session" | "workspace"
+export type WorkspaceGrant = {
+  path: string
+  read: boolean
+  write: boolean
+  delete: boolean
+  scope: WorkspaceGrantScope
+}
+export type WorkspaceView = {
+  readonly root: string
+  readonly kind: "task" | "project" | "legacy"
+  readonly trust: WorkspaceTrust
+  readonly grants: readonly WorkspaceGrant[]
+}
+
+export type SecurityRuleKind = "file" | "command" | "network" | "tool"
+export type SecurityAction = "allow" | "ask" | "deny"
+export type SecurityRule = {
+  id: string
+  kind: SecurityRuleKind
+  pattern: string
+  action: SecurityAction
+  read?: boolean
+  write?: boolean
+  delete?: boolean
+}
+export type SecurityAuditEntry = {
+  id: string
+  at: number
+  /** 所属会话；网络代理等全局事件可以没有。 */
+  conversationId?: number
+  kind: string
+  action: string
+  target: string
+  result: "allowed" | "blocked" | "asked" | "denied"
+  detail?: string
+}
+export type SecurityView = {
+  rules: SecurityRule[]
+  disabledTools: string[]
+  audit: SecurityAuditEntry[]
+}
+
+export type RecoveryBackup = {
+  readonly id: string
+  readonly conversationId: number
+  readonly originalPath: string
+  readonly backupPath: string
+  readonly createdAt: number
+  readonly kind?: "file" | "workspace"
+}
+export type RecoveryTrash = {
+  readonly id: string
+  readonly conversationId: number
+  readonly originalPath: string
+  readonly trashPath: string
+  readonly createdAt: number
+}
+export type RecoveryView = {
+  readonly backups: RecoveryBackup[]
+  readonly trash: RecoveryTrash[]
 }

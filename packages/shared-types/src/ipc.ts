@@ -1,7 +1,7 @@
 /**
  * IPC ：渲染进程通过该层调用主进程的方法
  */
-import type { ApprovalDecision, ApprovalMode, ApprovalView, ChangeSummaryView, ConversationSummary, HostInfo, HostStatus, ModelSettingsView, ModelThinkingLevel } from "./domain.ts"
+import type { ApprovalDecision, ApprovalMode, ApprovalView, ChangeSummaryView, ConversationSummary, HostInfo, HostStatus, ModelSettingsView, ModelThinkingLevel, RecoveryView, SecurityAction, SecurityRuleKind, SecurityView, WorkspaceGrantScope, WorkspaceTrust, WorkspaceView } from "./domain.ts"
 import type { IpcErrorPayload } from "./errors.ts"
 import type { ConversationId, EntryId, OpenedView } from "./frame.ts"
 import type { ChatImage } from "./images.ts"
@@ -130,7 +130,92 @@ export type IpcMap = ConnectorIpcMap & {
     readonly request: { readonly conversationId: ConversationId; readonly thinkingLevel: ModelThinkingLevel }
     readonly response: Record<string, never>
   }
-  /** 切换当前会话的审批模式（写会话级 `app.approval-mode`）；默认 `auto`。 */
+  /** 读取当前会话的修改备份与回收站。 */
+  "recovery.get": {
+    readonly request: { readonly conversationId: ConversationId }
+    readonly response: RecoveryView
+  }
+  /** 从备份或回收站恢复一个文件。 */
+  "recovery.restore": {
+    readonly request: { readonly conversationId: ConversationId; readonly kind: "backup" | "trash"; readonly id: string }
+    readonly response: RecoveryView
+  }
+  /** 清空当前会话回收站。 */
+  "recovery.clearTrash": {
+    readonly request: { readonly conversationId: ConversationId }
+    readonly response: RecoveryView
+  }
+  /** 读取安全中心规则、工具开关与最近审计；传 conversationId 时只返回该会话审计。 */
+  "security.get": {
+    readonly request: { readonly conversationId?: ConversationId; readonly auditLimit?: number }
+    readonly response: SecurityView
+  }
+  /** 添加安全中心规则（新规则优先命中）。 */
+  "security.addRule": {
+    readonly request: { readonly kind: SecurityRuleKind; readonly pattern: string; readonly action: SecurityAction; readonly read?: boolean; readonly write?: boolean; readonly delete?: boolean }
+    readonly response: SecurityView
+  }
+  /** 修改已有安全规则。 */
+  "security.updateRule": {
+    readonly request: { readonly id: string; readonly kind: SecurityRuleKind; readonly pattern: string; readonly action: SecurityAction; readonly read?: boolean; readonly write?: boolean; readonly delete?: boolean }
+    readonly response: SecurityView
+  }
+  /** 上移或下移一条安全规则（调整优先级）。 */
+  "security.moveRule": {
+    readonly request: { readonly id: string; readonly direction: "up" | "down" }
+    readonly response: SecurityView
+  }
+  /** 移除安全中心规则。 */
+  "security.removeRule": {
+    readonly request: { readonly id: string }
+    readonly response: SecurityView
+  }
+  /** 启用/禁用内置工具。 */
+  "security.setToolEnabled": {
+    readonly request: { readonly name: string; readonly enabled: boolean }
+    readonly response: SecurityView
+  }
+  /** 清空安全审计日志；传 conversationId 时只清空该会话。 */
+  "security.clearAudit": {
+    readonly request: { readonly conversationId?: ConversationId }
+    readonly response: SecurityView
+  }
+  /** 导出安全审计 JSON；传 conversationId 时只导出该会话。 */
+  "security.exportAudit": {
+    readonly request: { readonly conversationId?: ConversationId; readonly limit?: number }
+    readonly response: { readonly json: string }
+  }
+  /** 读取当前会话工作区配置、信任状态与外部目录授权。 */
+  "workspace.get": {
+    readonly request: { readonly conversationId: ConversationId }
+    readonly response: WorkspaceView
+  }
+  /** 选择并绑定项目文件夹；默认以受限模式打开。 */
+  "workspace.bindProject": {
+    readonly request: { readonly conversationId: ConversationId }
+    readonly response: WorkspaceView
+  }
+  /** 恢复使用当前会话的独立任务工作区。 */
+  "workspace.resetTask": {
+    readonly request: { readonly conversationId: ConversationId }
+    readonly response: WorkspaceView
+  }
+  /** 设置工作区信任状态。 */
+  "workspace.setTrust": {
+    readonly request: { readonly conversationId: ConversationId; readonly trust: WorkspaceTrust }
+    readonly response: WorkspaceView
+  }
+  /** 选择目录并添加读/写/删除授权。 */
+  "workspace.addGrant": {
+    readonly request: { readonly conversationId: ConversationId; readonly read: boolean; readonly write: boolean; readonly delete: boolean; readonly scope: WorkspaceGrantScope }
+    readonly response: WorkspaceView
+  }
+  /** 移除目录授权。 */
+  "workspace.removeGrant": {
+    readonly request: { readonly conversationId: ConversationId; readonly path: string; readonly scope: WorkspaceGrantScope }
+    readonly response: WorkspaceView
+  }
+  /** 切换当前会话的权限模式（写会话级 `app.permission-mode`，兼容旧 `app.approval-mode`）；默认 `auto`。 */
   "conv.setApproval": {
     readonly request: { readonly conversationId: ConversationId; readonly mode: ApprovalMode }
     readonly response: { readonly mode: ApprovalMode }

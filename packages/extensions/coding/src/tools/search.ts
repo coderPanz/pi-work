@@ -18,6 +18,7 @@ import { Type } from "typebox"
 import { RESOURCE_LIMITS } from "@pi/shared-types"
 
 import type { PathGuard } from "../guard.ts"
+import { pathAccessOf } from "../workspace.ts"
 import { toolError } from "../results.ts"
 
 /** 依赖、版本库与构建产物：进去只会拖慢搜索，命中也不是用户要的。 */
@@ -256,8 +257,8 @@ const globSchema = Type.Object({
   path: Type.Optional(Type.String({ description: "搜索起点，相对工作区根；默认整个工作区。" })),
 })
 
-export function createGrepTool(options: { readonly guard: PathGuard }) {
-  const { guard } = options
+export function createGrepTool(options: { readonly guard: PathGuard; readonly workspace: string }) {
+  const { guard, workspace } = options
   return defineTool({
     name: "grep",
     description:
@@ -269,7 +270,8 @@ export function createGrepTool(options: { readonly guard: PathGuard }) {
       const env = api.env
       if (env === undefined) return toolError("no_environment", "没有可用的执行环境，无法搜索。")
       const requested = args.path ?? "."
-      const verdict = await guard(requested, env, context)
+      const access = await pathAccessOf(api, api.conversationId, context, workspace, "read")
+      const verdict = await guard(requested, env, context, access)
       if (!verdict.ok) return toolError("path_outside_workspace", verdict.reason)
 
       const pattern = args.pattern
@@ -334,8 +336,8 @@ export function createGrepTool(options: { readonly guard: PathGuard }) {
   })
 }
 
-export function createGlobTool(options: { readonly guard: PathGuard }) {
-  const { guard } = options
+export function createGlobTool(options: { readonly guard: PathGuard; readonly workspace: string }) {
+  const { guard, workspace } = options
   return defineTool({
     name: "glob",
     description:
@@ -347,7 +349,8 @@ export function createGlobTool(options: { readonly guard: PathGuard }) {
       const env = api.env
       if (env === undefined) return toolError("no_environment", "没有可用的执行环境，无法查找文件。")
       const requested = args.path ?? "."
-      const verdict = await guard(requested, env, context)
+      const access = await pathAccessOf(api, api.conversationId, context, workspace, "read")
+      const verdict = await guard(requested, env, context, access)
       if (!verdict.ok) return toolError("path_outside_workspace", verdict.reason)
 
       const pattern = args.pattern

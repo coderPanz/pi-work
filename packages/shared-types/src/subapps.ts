@@ -1,6 +1,6 @@
 /** Subapp 平台的稳定公开契约；不得包含 Electron、Node 或宿主内部对象。 */
 
-import type { ModelThinkingLevel } from "./domain.ts"
+import type { ModelThinkingLevel, PermissionMode } from "./domain.ts"
 import type { ViewSnapshot } from "./frame.ts"
 import type { ChatImage } from "./images.ts"
 import type { KnowledgeCard, KnowledgeDocument, KnowledgeFolder, KnowledgeItem, KnowledgeOrganizeJob, KnowledgeOrganizerUsage, KnowledgeSearchItem } from "./knowledge.ts"
@@ -522,6 +522,8 @@ export interface SubappAiSessionInfo {
   readonly sessionId: string
   readonly sessionKey: string
   readonly profile: SubappAiProfile
+  /** 会话权限档位；默认 auto（主会话自动审批级别）。 */
+  readonly permissionMode: PermissionMode
   readonly modelId?: string
   readonly thinkingLevel?: ModelThinkingLevel
   readonly instructions?: string
@@ -544,6 +546,7 @@ export interface SubappAiSessionOpenInput {
   readonly sessionKey: string
   readonly profile?: SubappAiProfile
   readonly modelId?: string
+  readonly permissionMode?: PermissionMode
 }
 
 export interface SubappAiSessionConfigureInput {
@@ -556,6 +559,8 @@ export interface SubappAiSessionConfigureInput {
   readonly modelId?: string | null
   /** 会话思考强度；null 清除。 */
   readonly thinkingLevel?: ModelThinkingLevel | null
+  /** 会话权限档位；null 恢复默认 auto。 */
+  readonly permissionMode?: PermissionMode | null
 }
 
 export interface SubappAiSessionSendInput {

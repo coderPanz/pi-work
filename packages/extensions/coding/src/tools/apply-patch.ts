@@ -16,6 +16,7 @@ import type { ExecutionEnv } from "@earendil-works/pi-durable/env"
 import { Type } from "typebox"
 
 import type { PathGuard } from "../guard.ts"
+import { pathAccessOf } from "../workspace.ts"
 import { toolError } from "../results.ts"
 
 const editEntry = Type.Object({
@@ -64,8 +65,8 @@ function applyEdits(before: string, edits: readonly { oldText: string; newText: 
   return { ok: true, text }
 }
 
-export function createApplyPatchTool(options: { readonly guard: PathGuard }) {
-  const { guard } = options
+export function createApplyPatchTool(options: { readonly guard: PathGuard; readonly workspace: string }) {
+  const { guard, workspace } = options
   return defineTool({
     name: "apply_patch",
     description:
@@ -83,7 +84,8 @@ export function createApplyPatchTool(options: { readonly guard: PathGuard }) {
       // 1. 先把所有路径校验完：有一个越界就整批拒绝
       const resolved: { patch: Patch; absolute: string }[] = []
       for (const patch of patches) {
-        const verdict = await guard(patch.path, env, context)
+        const access = await pathAccessOf(api, api.conversationId, context, workspace, "write")
+        const verdict = await guard(patch.path, env, context, access)
         if (!verdict.ok) return toolError("path_outside_workspace", verdict.reason)
         resolved.push({ patch, absolute: verdict.absolute })
       }

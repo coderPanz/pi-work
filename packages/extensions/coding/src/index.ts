@@ -10,13 +10,14 @@ import {
   createWriteTool,
 } from "@earendil-works/pi-durable/tools"
 import { defineExtension, hook, ToolTask } from "@earendil-works/pi-durable"
+import { resolveWorkspace } from "@pi/shared-docs"
+import { redactSensitiveText } from "@pi/shared-types"
 import type {
   Extension,
   ToolExecutionMode,
   ToolRegistration,
 } from "@earendil-works/pi-durable"
 export type { ApprovalContext, ApprovalRequest, Approver } from "./approval.ts"
-import { AppApprovalModeDoc } from "@pi/shared-docs"
 
 import { existsSync } from "node:fs"
 import os from "node:os"
@@ -26,10 +27,8 @@ import path from "node:path"
 import { DEFAULT_APPROVAL_TIMEOUT_MS, requestApproval, type Approver } from "./approval.ts"
 // 工作区边界检查
 import { createPathGuard, type PathGuard } from "./guard.ts"
-// 路径边界检查
-import { isInside } from "./paths.ts"
 // 审批策略判断
-import { classify, describeCall, type PolicyOptions, type ToolCallView } from "./policy.ts"
+import { classify, describeCall, isDeleteCommand, type PolicyOptions, type ToolCallView } from "./policy.ts"
 // 工具失败结果
 import { toolError } from "./results.ts"
 // list_dir 工具
@@ -42,6 +41,10 @@ import { createGitCommitTool } from "./tools/git-commit.ts"
 import { createApplyPatchTool } from "./tools/apply-patch.ts"
 // grep / glob 检索工具
 import { createGlobTool, createGrepTool } from "./tools/search.ts"
+import { createDeleteFileTool } from "./tools/delete-file.ts"
+import { permissionModeOf } from "./permission.ts"
+import { pathAccessOf } from "./workspace.ts"
+import { securityMatchForCall, securityPolicyOf } from "./security.ts"
 
 
 export type CodingExtensionOptions = {
@@ -60,6 +63,14 @@ export type CodingExtensionOptions = {
   readonly trustWorkspaceWrites?: boolean
   /** `bash` 是否免审批（默认是）。只保留灾难性命令拦截，见 `PolicyOptions`。 */
   readonly trustBash?: boolean
+  /** 安全审计回调；缺省不记录。 */
+  readonly onAudit?: (entry: { conversationId?: number; kind: string; action: string; target: string; result: "allowed" | "blocked" | "asked" | "denied"; detail?: string }) => void
+  /** 写入前备份已有文件。 */
+  readonly onBackup?: (conversationId: number, files: readonly string[]) => Promise<void>
+  /** 删除文件到回收站。 */
+  readonly onTrash?: (conversationId: number, absolutePath: string) => Promise<{ readonly trashPath: string }>
+  /** bash 可能修改工作区前的快照备份。 */
+  readonly onBackupWorkspace?: (conversationId: number, workspace: string) => Promise<void>
 }
 
 /** 工作区自己或它的祖先里有 `.git` 就算在 git 仓库里（与 `git rev-parse` 的直觉一致）。 */
@@ -78,7 +89,7 @@ function isInsideGitRepository(workspace: string): boolean {
  * 先验路径-再执行
  * 越界的调用连文件都不打开
 */
-function withPathGuard(tool: ToolRegistration, guard: PathGuard): ToolRegistration {
+function withPathGuard(tool: ToolRegistration, guard: PathGuard, workspace: string): ToolRegistration {
   return {
     ...tool,
     async execute(args, api, context) {
@@ -86,7 +97,8 @@ function withPathGuard(tool: ToolRegistration, guard: PathGuard): ToolRegistrati
       if (typeof requested !== "string") return toolError("invalid_arguments", "缺少 path 参数。")
       const env = api.env
       if (env === undefined) return toolError("no_environment", "没有可用的执行环境。")
-      const verdict = await guard(requested, env, context)
+      const access = await pathAccessOf(api, api.conversationId, context, workspace, tool.name === "read" ? "read" : "write")
+      const verdict = await guard(requested, env, context, access)
       if (!verdict.ok) return toolError("path_outside_workspace", verdict.reason)
       return tool.execute(args, api, context)
     },
@@ -111,6 +123,82 @@ function withPolicy(
  * @param options 扩展选项：工作区根、审批通道、超时
  * @returns 扩展实例
  */
+/** 把沙箱网络/写入拒绝翻译成用户能看懂的权限提示；不改变原始退出码与输出。 */
+function annotateBashSandboxResult(tool: ToolRegistration): ToolRegistration {
+  return {
+    ...tool,
+    async execute(args, api, context) {
+      const result = await tool.execute(args, api, context)
+      const mode = await permissionModeOf(api, api.conversationId, context).catch(() => "auto")
+      if (mode === "full") return result
+      const text = Array.isArray(result.output)
+        ? result.output.flatMap(item => typeof item === "object" && item !== null && "type" in item && item.type === "text" && "text" in item && typeof item.text === "string" ? [item.text] : []).join("\n")
+        : ""
+      if (!/Could not resolve host|Temporary failure in name resolution|isc_socket_bind: Operation not permitted|Operation not permitted/i.test(text)) return result
+      const hint = "[权限提示] 命令被当前权限模式限制（仅允许工作区内写入，网络默认禁止）。如需联网或访问工作区外路径，请切换为完全访问权限。"
+      return {
+        ...result,
+        output: [...(result.output ?? []), { type: "text" as const, text: `\n\n${hint}` }],
+      }
+    },
+  }
+}
+
+/** 写入/编辑/批量修改前备份已有文件；备份失败则取消写入，避免无备份修改。 */
+function withBackup(tool: ToolRegistration, workspace: string, backup?: CodingExtensionOptions["onBackup"]): ToolRegistration {
+  if (backup === undefined) return tool
+  return {
+    ...tool,
+    async execute(args, api, context) {
+      const env = api.env
+      if (env !== undefined) {
+        const root = env.cwd ?? workspace
+        const raw: unknown[] = tool.name === "apply_patch" && Array.isArray((args as Record<string, unknown>)["patches"])
+          ? ((args as Record<string, unknown>)["patches"] as unknown[]).map(patch => typeof patch === "object" && patch !== null ? (patch as Record<string, unknown>)["path"] : undefined)
+          : [(args as Record<string, unknown>)["path"]]
+        const files = raw.filter((item): item is string => typeof item === "string" && item.trim() !== "").map(item => item.startsWith("/") ? item : `${root.replace(/\/$/, "")}/${item}`)
+        if (files.length > 0) {
+          try {
+            await backup(api.conversationId, files)
+          } catch (error) {
+            return toolError("write_failed", `修改前备份失败，已取消写入：${error instanceof Error ? error.message : String(error)}`)
+          }
+        }
+      }
+      return tool.execute(args, api, context)
+    },
+  }
+}
+
+/** bash 可能修改工作区前创建工作区快照；只读命令跳过，备份失败则取消执行。 */
+function withBashBackup(
+  tool: ToolRegistration,
+  workspace: string,
+  policy: PolicyOptions,
+  backup?: CodingExtensionOptions["onBackupWorkspace"],
+): ToolRegistration {
+  if (backup === undefined) return tool
+  return {
+    ...tool,
+    async execute(args, api, context) {
+      const env = api.env
+      const rawCommand = (args as Record<string, unknown>)["command"]
+      const command = typeof rawCommand === "string" ? rawCommand : ""
+      const verdict = classify({ name: "bash", arguments: { command } }, { ...policy, trustBash: false })
+      // 包管理器/构建测试工具虽然被归为安全命令，仍可能写入工作区文件，因此也做快照。
+      const buildLike = /(^|[;&|]\s*|\s)(?:pnpm|npm|yarn|bun|cargo|go|make|tsc|vitest|jest)\b/.test(command)
+      if (env !== undefined && (verdict !== "allow" || buildLike)) {
+        try {
+          await backup(api.conversationId, env.cwd ?? workspace)
+        } catch (error) {
+          return toolError("write_failed", `修改前备份失败，已取消命令执行：${error instanceof Error ? error.message : String(error)}`)
+        }
+      }
+      return tool.execute(args, api, context)
+    },
+  }
+}
+
 export function createCodingExtension(options: CodingExtensionOptions): Extension<ToolRegistration> {
   // 工作区边界检查
   const guard = createPathGuard(options.workspace)
@@ -134,44 +222,43 @@ export function createCodingExtension(options: CodingExtensionOptions): Extensio
    */
   const tools: ToolRegistration[] = [
     // 可重新执行的工具配置
-    withPolicy(withPathGuard(createReadTool(), guard), { replay: "safe" }),
+    withPolicy(withPathGuard(createReadTool(), guard, options.workspace), { replay: "safe" }),
     // list_dir 工具配置
-    createListDirTool({ guard }),
+    createListDirTool({ guard, workspace: options.workspace }),
     // 提交：只提交点名文件，串行、不可重放
     withPolicy(createGitCommitTool({ guard, workspace: options.workspace }), {
       replay: "unsafe",
       executionMode: "sequential",
     }),
     // 多文件改动：整批校验后才落盘，必须串行、不可重放
-    withPolicy(createApplyPatchTool({ guard }), {
+    withPolicy(withBackup(createApplyPatchTool({ guard, workspace: options.workspace }), options.workspace, options.onBackup), {
       replay: "unsafe",
       executionMode: "sequential",
     }),
+    createDeleteFileTool({
+      guard,
+      workspace: options.workspace,
+      trash: async (conversationId, absolutePath) => {
+        if (options.onTrash === undefined) throw new Error("当前宿主未配置回收站。")
+        return await options.onTrash(conversationId, absolutePath)
+      },
+    }),
     // 检索：只读、可并行、崩溃后可安全重跑
-    withPolicy(createGrepTool({ guard }), { replay: "safe" }),
-    withPolicy(createGlobTool({ guard }), { replay: "safe" }),
+    withPolicy(createGrepTool({ guard, workspace: options.workspace }), { replay: "safe" }),
+    withPolicy(createGlobTool({ guard, workspace: options.workspace }), { replay: "safe" }),
     // 【写入存储】-【执行命令】工具配置→ 不重放，整轮串行
-    withPolicy(withPathGuard(createWriteTool(), guard), {
+    withPolicy(withBackup(withPathGuard(createWriteTool(), guard, options.workspace), options.workspace, options.onBackup), {
       replay: "unsafe",
       executionMode: "sequential", // 串行执行
     }),
     // 不能重新执行的工具配置
-    withPolicy(withPathGuard(createEditTool(), guard), {
+    withPolicy(withBackup(withPathGuard(createEditTool(), guard, options.workspace), options.workspace, options.onBackup), {
       replay: "unsafe",
       executionMode: "sequential",
     }),
     // bash 工具配置
     withPolicy(
-      createBashTool({
-        // cwd 由 env 决定；落到工作区外说明装配错了，直接失败而不是硬跑。
-        prepare(execution) {
-          if (!isInside(options.workspace, execution.cwd)) {
-            throw new Error(
-              `cwd ${execution.cwd} 在工作区 ${options.workspace} 之外，拒绝执行。`,
-            )
-          }
-        },
-      }),
+      withBashBackup(annotateBashSandboxResult(createBashTool({})), options.workspace, policy, options.onBackupWorkspace),
       { replay: "unsafe", executionMode: "sequential" },
     ),
   ]
@@ -185,30 +272,73 @@ export function createCodingExtension(options: CodingExtensionOptions): Extensio
   const approvals = hook(ToolTask, {
     // 在工具执行前，检查是否允许执行
     async beforeTool(call, api, context) {
-      // 会话级审批模式（`app.approval-mode`）：缺省或读取失败都按默认「自动批准」，不因读文档失败改变原有行为。
-      const stored = await api.snapshot(AppApprovalModeDoc, api.conversationId, context).catch(() => undefined)
-      const askFirst = stored?.mode === "ask"
+      // 会话级权限模式（`app.permission-mode`，兼容旧 `app.approval-mode`）：缺省按自动批准。
+      const mode = await permissionModeOf(api, api.conversationId, context)
+      const security = await securityPolicyOf(api, context)
+      const audit = options.onAudit
+      if (security.disabledTools.includes(call.name)) {
+        audit?.({ conversationId: api.conversationId, kind: "tool", action: "deny", target: call.name, result: "blocked", detail: "工具已在安全中心禁用。" })
+        return { block: `工具已被安全中心禁用：${call.name}` }
+      }
+      const askFirst = mode === "ask"
       const activePolicy: PolicyOptions = askFirst ? { ...policy, trustBash: false, trustWorkspaceWrites: false } : policy
       const view: ToolCallView = { name: call.name, arguments: call.arguments }
-      const verdict = classify(view, activePolicy)
-      if (verdict === "allow") return undefined
+      const baseVerdict = classify(view, activePolicy)
       const summary = describeCall(view)
-      if (verdict === "deny") return { block: `禁止执行：${summary}` }
-      const approved = await requestApproval(
-        {
-          tool: call.name,
-          summary,
-          conversationId: api.conversationId,
-          callId: call.id,
-        },
-        options.approve,
-        {
-          timeoutMs,
-          // 会话被中断或关闭时立刻按拒绝返回：不然要等到超时，关闭方会一直等这次调用结束。
-          signal: context.abortSignal,
-        },
-      )
-      return approved ? undefined : { block: `未获批准，已跳过：${summary}` }
+      if (call.name === "bash" && typeof call.arguments["command"] === "string" && isDeleteCommand(call.arguments["command"])) {
+        audit?.({ conversationId: api.conversationId, kind: "command", action: "deny", target: call.arguments["command"], result: "blocked", detail: "删除统一使用 delete_file 工具移入回收站。" })
+        return { block: "为避免永久删除，bash 中禁止直接删除文件；请使用 delete_file 工具移入回收站。" }
+      }
+      if (baseVerdict === "deny") {
+        audit?.({ conversationId: api.conversationId, kind: "command", action: "deny", target: summary, result: "blocked", detail: "命中内置危险命令规则。" })
+        return { block: `禁止执行：${summary}` }
+      }
+      const workspaceRoot = (await resolveWorkspace(api, api.conversationId, context, options.workspace)).root
+      const matched = securityMatchForCall(security, call, workspaceRoot)
+      const verdict = matched === undefined ? baseVerdict : matched.rule.action
+      if (verdict === "deny") {
+        audit?.({ conversationId: api.conversationId, kind: matched?.kind ?? "tool", action: "deny", target: matched?.target ?? summary, result: "blocked", detail: "命中安全中心拒绝规则。" })
+        return { block: `安全中心拒绝执行：${matched?.target ?? summary}` }
+      }
+      if (verdict === "ask") {
+        const approved = await requestApproval(
+          {
+            tool: call.name,
+            summary,
+            conversationId: api.conversationId,
+            callId: call.id,
+          },
+          options.approve,
+          {
+            timeoutMs,
+            // 会话被中断或关闭时立刻按拒绝返回：不然要等到超时，关闭方会一直等这次调用结束。
+            signal: context.abortSignal,
+          },
+        )
+        audit?.({ conversationId: api.conversationId, kind: matched?.kind ?? "tool", action: matched?.rule.action ?? "ask", target: matched?.target ?? summary, result: approved ? "allowed" : "denied" })
+        if (!approved) return { block: `未获批准，已跳过：${summary}` }
+      } else if (matched !== undefined) {
+        audit?.({ conversationId: api.conversationId, kind: matched.kind, action: "allow", target: matched.target, result: "allowed", detail: "命中安全中心允许规则。" })
+      } else {
+        audit?.({ conversationId: api.conversationId, kind: "tool", action: "allow", target: summary, result: "allowed", detail: "默认允许。" })
+      }
+      return undefined
+    },
+    async afterTool(call, result, api, _context) {
+      if (!Array.isArray(result.output)) return result
+      let changed = false
+      const output = result.output.map(part => {
+        if (typeof part !== "object" || part === null || part.type !== "text" || typeof part.text !== "string") return part
+        const redacted = redactSensitiveText(part.text)
+        if (redacted === part.text) return part
+        changed = true
+        return { ...part, text: redacted }
+      })
+      if (changed) {
+        options.onAudit?.({ conversationId: api.conversationId, kind: "data", action: "redact", target: call.name, result: "allowed", detail: "工具输出中的敏感内容已脱敏。" })
+        return { ...result, output }
+      }
+      return result
     },
   })
 

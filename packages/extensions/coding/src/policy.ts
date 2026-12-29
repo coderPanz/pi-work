@@ -259,6 +259,18 @@ function destructiveDelete(command: string): boolean {
   return false
 }
 
+/** 是否包含删除文件的 shell 命令；删除统一走回收站工具，不允许 bash 直接永久删除。 */
+export function isDeleteCommand(command: string): boolean {
+  for (const segment of segments(command)) {
+    const tokens = words(segment)
+    const names = tokens.map(programName)
+    if (names.some(name => ["rm", "rmdir", "unlink", "shred", "trash"].includes(name))) return true
+    if (names.includes("find") && tokens.includes("-delete")) return true
+    if (names.includes("git") && tokens.includes("clean") && tokens.some(token => /^-[a-zA-Z]*[fdx]/.test(token))) return true
+  }
+  return false
+}
+
 /** 段里有没有直接写块设备的重定向。 */
 function writesBlockDevice(segment: string, tokens: readonly string[]): boolean {
   if (!segment.includes(">")) return false
