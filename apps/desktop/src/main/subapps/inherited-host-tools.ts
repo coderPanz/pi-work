@@ -3,6 +3,8 @@ import { lstat, mkdir, readFile, readdir, writeFile } from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
 
+import { isSensitiveDotenvName, SENSITIVE_HOME_DIRECTORIES, type PermissionMode } from "@pi/shared-types"
+
 import type { ScopedAiToolProxies } from "./scoped-tool-proxies.ts"
 
 export type InheritedHostToolProxies = Pick<ScopedAiToolProxies, "hostListDir" | "hostReadText" | "hostWriteText" | "hostEditText" | "hostRunShell">
@@ -42,18 +44,47 @@ const isReadOnlyShellCommand = (command: string): boolean => {
   return true
 }
 
+const isSensitiveHostPath = (target: string): boolean => {
+  if (isSensitiveDotenvName(path.basename(target))) return true
+  const home = path.resolve(os.homedir())
+  return SENSITIVE_HOME_DIRECTORIES.some(directory => {
+    const base = path.join(home, directory)
+    const relative = path.relative(base, target)
+    return relative === "" || (!relative.startsWith("..") && !path.isAbsolute(relative))
+  })
+}
+
+const dangerousShellReason = (command: string): string | undefined => {
+  if (/(^|[;&|]\s*)(?:sudo|doas|su|shutdown|reboot|halt|poweroff|mkfs\S*|fdisk|parted|wipefs)\b/.test(command)) return "拒绝执行提权、关机或磁盘操作命令。"
+  if (/\bdd\b[^\n]*\bof=\/dev\//.test(command)) return "拒绝把数据写入块设备。"
+  if (/(^|[;&|]\s*)rm\s+[^\n]*(?:^|\s)(?:\/|\/\*|~|~\/|\$HOME)(?:\s|$)/.test(command)) return "拒绝在根级或主目录执行删除。"
+  if (/\bfind\b[^\n]*\s-delete\b/.test(command)) return "SubApp 默认自动模式禁止 find -delete；请使用专用文件操作。"
+  return undefined
+}
+
 export const createInheritedHostToolProxies = (input: {
   workspaceRoot: string
   confirm: (request: InheritedHostConfirmation) => Promise<boolean>
+  permissionMode?: PermissionMode
 }): InheritedHostToolProxies => {
   const root = path.resolve(input.workspaceRoot)
+  const mode = input.permissionMode ?? "auto"
+  const resolveTarget = (raw: string | undefined): string => {
+    const target = expandHostPath(root, raw)
+    if (isSensitiveHostPath(target)) throw new Error("拒绝访问受保护的敏感路径。")
+    if (mode !== "full") {
+      const relative = path.relative(root, target)
+      if (relative === ".." || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) throw new Error("自动审批/始终询问模式只允许访问工作区内的文件。")
+    }
+    return target
+  }
   const assertAllowed = async (signal: AbortSignal): Promise<void> => {
     signal.throwIfAborted()
   }
   return {
     hostListDir: async (rawPath, signal) => {
       await assertAllowed(signal)
-      const target = expandHostPath(root, rawPath)
+      const target = resolveTarget(rawPath)
       const entries = await readdir(target, { withFileTypes: true })
       return entries
         .sort((left, right) => left.name.localeCompare(right.name))
@@ -62,7 +93,7 @@ export const createInheritedHostToolProxies = (input: {
     },
     hostReadText: async (rawPath, signal) => {
       await assertAllowed(signal)
-      const target = expandHostPath(root, rawPath)
+      const target = resolveTarget(rawPath)
       const info = await lstat(target)
       if (info.isSymbolicLink()) throw new Error("拒绝读取符号链接文件。")
       if (!info.isFile()) throw new Error("只能读取普通文件。")
@@ -73,9 +104,11 @@ export const createInheritedHostToolProxies = (input: {
     },
     hostWriteText: async (rawPath, content, signal) => {
       await assertAllowed(signal)
-      const target = expandHostPath(root, rawPath)
-      const allowed = await input.confirm({ kind: "write", detail: `路径：${target}\n内容字节：${Buffer.byteLength(content, "utf8")}\n\n内容预览：\n${preview(content)}`, signal })
-      if (!allowed) throw new Error("文件写入未获确认或已取消。")
+      const target = resolveTarget(rawPath)
+      if (mode === "ask") {
+        const allowed = await input.confirm({ kind: "write", detail: `路径：${target}\n内容字节：${Buffer.byteLength(content, "utf8")}\n\n内容预览：\n${preview(content)}`, signal })
+        if (!allowed) throw new Error("文件写入未获确认或已取消。")
+      }
       const existing = await lstat(target).catch(() => undefined)
       if (existing?.isDirectory() === true) throw new Error("目标路径是目录。")
       if (existing?.isSymbolicLink() === true) throw new Error("拒绝写入符号链接文件。")
@@ -84,9 +117,11 @@ export const createInheritedHostToolProxies = (input: {
     },
     hostEditText: async (rawPath, oldText, newText, signal) => {
       await assertAllowed(signal)
-      const target = expandHostPath(root, rawPath)
-      const allowed = await input.confirm({ kind: "edit", detail: `路径：${target}\n- ${preview(oldText, 500)}\n+ ${preview(newText, 500)}`, signal })
-      if (!allowed) throw new Error("文件编辑未获确认或已取消。")
+      const target = resolveTarget(rawPath)
+      if (mode === "ask") {
+        const allowed = await input.confirm({ kind: "edit", detail: `路径：${target}\n- ${preview(oldText, 500)}\n+ ${preview(newText, 500)}`, signal })
+        if (!allowed) throw new Error("文件编辑未获确认或已取消。")
+      }
       const current = await readFile(target, "utf8")
       const first = current.indexOf(oldText)
       if (first < 0) throw new Error("oldText 未在文件中找到。")
@@ -97,7 +132,9 @@ export const createInheritedHostToolProxies = (input: {
       await assertAllowed(signal)
       const trimmed = command.trim()
       if (trimmed.length === 0 || trimmed.length > 4000) throw new Error("命令须为 1–4000 个字符。")
-      if (!isReadOnlyShellCommand(trimmed)) {
+      const denied = dangerousShellReason(trimmed)
+      if (denied !== undefined) throw new Error(denied)
+      if (mode === "ask" && !isReadOnlyShellCommand(trimmed)) {
         const allowed = await input.confirm({ kind: "shell", detail: `工作目录：${root}\n命令：${trimmed}`, signal })
         if (!allowed) throw new Error("命令执行未获确认或已取消。")
       }

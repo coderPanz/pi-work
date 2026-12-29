@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process"
-import { RESOURCE_LIMITS } from "@pi/shared-types"
+import { RESOURCE_LIMITS, type PermissionMode } from "@pi/shared-types"
 import { createHash, randomUUID } from "node:crypto"
 import { appendFile, mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises"
 import path from "node:path"
@@ -10,7 +10,7 @@ import type { SubappInstallation } from "@pi/shared-types"
 import { SubappPackageError } from "./package-store.ts"
 
 type Approval = { revalidate: () => Promise<boolean>; stillValid: () => boolean }
-type Confirm = (input: { installation: SubappInstallation; relativePath: string; content: string; contentHash: string; expected?: string; expectedHash?: string; signal: AbortSignal }) => Promise<Approval | undefined>
+type Confirm = (input: { installation: SubappInstallation; relativePath: string; content: string; contentHash: string; expected?: string; expectedHash?: string; signal: AbortSignal; permissionMode?: PermissionMode }) => Promise<Approval | undefined>
 
 /** AI 仅能逐次确认后创建新文件；无安全 helper 的平台失败关闭。 */
 export class SubappAiWorkspaceWriter {
@@ -31,7 +31,7 @@ export class SubappAiWorkspaceWriter {
     this.#confirm = input.confirm
   }
 
-  async replace(input: { installation: SubappInstallation; relativePath: string; expected: string; content: string; signal: AbortSignal }): Promise<void> {
+  async replace(input: { installation: SubappInstallation; relativePath: string; expected: string; content: string; signal: AbortSignal; permissionMode?: PermissionMode }): Promise<void> {
     if (process.platform !== "darwin") throw new SubappPackageError("当前平台未启用 AI 工作区写入沙箱。")
     const scopes = ["workspace.read", "workspace.write"].map(name => {
       const scope = input.installation.grant.scopedCapabilities.find(capability => capability.name === name)
@@ -49,7 +49,7 @@ export class SubappAiWorkspaceWriter {
     let approval: Approval | undefined
     try {
       signal.throwIfAborted()
-      approval = await unlessAborted(() => this.#confirm({ installation: input.installation, relativePath: input.relativePath, expected: input.expected, expectedHash: createHash("sha256").update(input.expected).digest("hex"), content: input.content, contentHash: createHash("sha256").update(input.content).digest("hex"), signal }), signal)
+      approval = await unlessAborted(() => this.#confirm({ installation: input.installation, relativePath: input.relativePath, expected: input.expected, expectedHash: createHash("sha256").update(input.expected).digest("hex"), content: input.content, contentHash: createHash("sha256").update(input.content).digest("hex"), signal, ...(input.permissionMode === undefined ? {} : { permissionMode: input.permissionMode }) }), signal)
     } catch { approval = undefined }
     finally { this.#confirming = false }
     await this.#audit(input.installation.installationId, approval !== undefined && !signal.aborted, "replace")
@@ -79,7 +79,7 @@ export class SubappAiWorkspaceWriter {
     }
   }
 
-  async write(input: { installation: SubappInstallation; relativePath: string; content: string; signal: AbortSignal }): Promise<void> {
+  async write(input: { installation: SubappInstallation; relativePath: string; content: string; signal: AbortSignal; permissionMode?: PermissionMode }): Promise<void> {
     if (process.platform !== "darwin") throw new SubappPackageError("当前平台未启用 AI 工作区写入沙箱。")
     if (!input.installation.grant.capabilities.includes("workspace.write")) throw new SubappPackageError("用户未授予 workspace.write。")
     const scope = input.installation.grant.scopedCapabilities.find(capability => capability.name === "workspace.write")
@@ -92,7 +92,7 @@ export class SubappAiWorkspaceWriter {
     let approval: Approval | undefined
     try {
       signal.throwIfAborted()
-      approval = await unlessAborted(() => this.#confirm({ installation: input.installation, relativePath: input.relativePath, content: input.content, contentHash: createHash("sha256").update(input.content).digest("hex"), signal }), signal)
+      approval = await unlessAborted(() => this.#confirm({ installation: input.installation, relativePath: input.relativePath, content: input.content, contentHash: createHash("sha256").update(input.content).digest("hex"), signal, ...(input.permissionMode === undefined ? {} : { permissionMode: input.permissionMode }) }), signal)
     } catch { approval = undefined
     } finally { this.#confirming = false }
     await this.#audit(input.installation.installationId, approval !== undefined && !signal.aborted)

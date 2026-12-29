@@ -5,8 +5,8 @@ import path from "node:path"
 import { BACKGROUND_CONTEXT, withAbortSignal } from "@earendil-works/chord/context"
 import { createModels, type Models } from "@earendil-works/pi-ai"
 import { defineExtension, defineTool, type ConversationId, type ModelRef, type Registry, type ToolRegistration } from "@earendil-works/pi-durable"
-import { RESOURCE_LIMITS, userFacingErrorMessage } from "@pi/shared-types"
-import type { ModelThinkingLevel, SubappAiProfile, SubappAiSessionHistory, SubappAiSessionInfo, SubappAiSessionMessage, SubappCapabilityName, SubappExtensionToolManifest, ViewSnapshot } from "@pi/shared-types"
+import { normalizePermissionMode, RESOURCE_LIMITS, userFacingErrorMessage } from "@pi/shared-types"
+import type { ModelThinkingLevel, PermissionMode, SubappAiProfile, SubappAiSessionHistory, SubappAiSessionInfo, SubappAiSessionMessage, SubappCapabilityName, SubappExtensionToolManifest, ViewSnapshot } from "@pi/shared-types"
 import { createPiRegistry, createStorage, HarnessHost, materializeView } from "@pi/core"
 import { Type } from "typebox"
 
@@ -71,9 +71,9 @@ export interface SubappAiRunPromptInput {
 export const resolveAiSessionName = (sessionName: string, conversationId?: string): string =>
   conversationId === undefined ? sessionName : `conv-${conversationId}`
 
-type SessionConfig = { profile: SubappAiProfile; instructions?: string; context?: unknown; modelId?: string; thinkingLevel?: ModelThinkingLevel }
+type SessionConfig = { profile: SubappAiProfile; permissionMode?: PermissionMode; instructions?: string; context?: unknown; modelId?: string; thinkingLevel?: ModelThinkingLevel }
 type OpenSession = { session: SubappAiSession; host: HarnessHost; registry: Registry<ToolRegistration>; config: SessionConfig }
-type OpenSessionInput = { installationId: string; name: string; profile: SubappAiProfile; grantedCapabilities?: readonly SubappCapabilityName[]; contextSnapshot?: SubappContextSnapshot }
+type OpenSessionInput = { installationId: string; name: string; profile: SubappAiProfile; permissionMode?: PermissionMode; grantedCapabilities?: readonly SubappCapabilityName[]; contextSnapshot?: SubappContextSnapshot }
 const installationIdPattern = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/
 const sessionNamePattern = /^[a-z][a-z0-9-]{0,63}$/
 const aiProfiles: readonly SubappAiProfile[] = ["analysis", "coding-readonly", "coding-workspace", "coding-git", "coding-networked", "automation"]
@@ -179,8 +179,9 @@ export class SubappAiSessionManager {
       : path.join(this.#dataRoot, "installations", input.installationId, "ai", "sessions", `${input.name}.sqlite`)
     const configFile = sessionConfigFile(storageFile)
     const persisted = await this.#readConfig(configFile)
-    const config: SessionConfig = persisted ?? { profile: input.profile }
-    if (persisted === undefined) await this.#writeConfig(configFile, config)
+    const permissionMode = input.permissionMode === undefined ? (persisted?.permissionMode ?? "auto") : normalizePermissionMode(input.permissionMode)
+    const config: SessionConfig = persisted === undefined ? { profile: input.profile, permissionMode } : { ...persisted, permissionMode }
+    if (persisted === undefined || persisted.permissionMode !== permissionMode) await this.#writeConfig(configFile, config)
     const storage = await createStorage({ kind: "file", file: storageFile })
     const registry = createPiRegistry()
     const host = await HarnessHost.open({ storage, registry, models: this.#models }, BACKGROUND_CONTEXT).catch(async error => {
@@ -222,12 +223,18 @@ export class SubappAiSessionManager {
       throw new Error(`SubApp AI 会话配置 profile 无效：${file}`)
     }
     const profile = profileRaw ?? "analysis"
+    const permissionRaw = value["permissionMode"]
+    if (permissionRaw !== undefined && permissionRaw !== "ask" && permissionRaw !== "auto" && permissionRaw !== "full") {
+      throw new Error(`SubApp AI 会话配置 permissionMode 无效：${file}`)
+    }
+    const permissionMode = normalizePermissionMode(permissionRaw)
     const instructions = validateInstructions(value["instructions"])
     const context = validateSessionContext(value["context"])
     const modelId = validateModelId(value["modelId"])
     const thinkingLevel = validateThinkingLevel(value["thinkingLevel"])
     return {
       profile,
+      permissionMode,
       ...(instructions === undefined ? {} : { instructions }),
       ...(context === undefined ? {} : { context }),
       ...(modelId === undefined ? {} : { modelId }),
@@ -242,7 +249,7 @@ export class SubappAiSessionManager {
     await rename(temporary, file)
   }
 
-  async configureSession(input: { installationId: string; sessionId: string; instructions?: string | null; context?: unknown; modelId?: string | null; thinkingLevel?: ModelThinkingLevel | null }): Promise<SubappAiSessionInfo> {
+  async configureSession(input: { installationId: string; sessionId: string; instructions?: string | null; context?: unknown; modelId?: string | null; thinkingLevel?: ModelThinkingLevel | null; permissionMode?: PermissionMode | null }): Promise<SubappAiSessionInfo> {
     this.#assertInstallationId(input.installationId)
     const name = parseSubappAiSessionId(input.installationId, input.sessionId)
     await this.openSession({ installationId: input.installationId, name, profile: "analysis" })
@@ -269,6 +276,9 @@ export class SubappAiSessionManager {
       if (value === undefined) delete next.thinkingLevel
       else next.thinkingLevel = value
     }
+    if (input.permissionMode !== undefined) {
+      next.permissionMode = input.permissionMode === null ? "auto" : normalizePermissionMode(input.permissionMode)
+    }
     await this.#writeConfig(sessionConfigFile(opened.session.storageFile), next)
     opened.config = next
     return await this.#sessionInfo(opened)
@@ -289,6 +299,7 @@ export class SubappAiSessionManager {
       sessionId: opened.session.sessionId,
       sessionKey: opened.session.name,
       profile: opened.config.profile,
+      permissionMode: opened.config.permissionMode ?? "auto",
       ...(opened.config.modelId === undefined ? {} : { modelId: opened.config.modelId }),
       ...(opened.config.thinkingLevel === undefined ? {} : { thinkingLevel: opened.config.thinkingLevel }),
       ...(opened.config.instructions === undefined ? {} : { instructions: opened.config.instructions }),

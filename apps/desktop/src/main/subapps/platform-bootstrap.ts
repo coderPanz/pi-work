@@ -40,6 +40,7 @@ import { SubappStorageMigrations } from "./storage-migrations.ts"
 import { SubappPackageTrustStore } from "./package-trust.ts"
 import type { SubappKnowledgeGateway } from "./knowledge-gateway.ts"
 import type { SubappAiProfile } from "./ai-session-manager.ts"
+import type { PermissionMode } from "@pi/shared-types"
 import type { ScopedAiToolProxies } from "./scoped-tool-proxies.ts"
 import { ProjectWorkspace, SubappProjectCheckpoints, SubappProjectWorkspaces, type ProjectPatchOperation, type ProjectWorkspaceBinding } from "./project-workspace.ts"
 import { createInheritedHostToolProxies, type InheritedHostConfirmation } from "./inherited-host-tools.ts"
@@ -173,6 +174,7 @@ export const openSubappPlatform = async (input: OpenSubappPlatformInput): Promis
       })
     }
     if (!await authorized()) return undefined
+    if ((request.permissionMode ?? "auto") !== "ask") return { revalidate: authorized, stillValid }
     const replacing = request.expected !== undefined
     const result = await dialog.showMessageBox(hostRef.current, {
       type: "warning", title: replacing ? "确认替换工作区文件" : "确认创建工作区文件", message: `${request.installation.packageId} 的 AI 请求${replacing ? "替换现有文件" : "创建新文件"}`,
@@ -194,6 +196,7 @@ export const openSubappPlatform = async (input: OpenSubappPlatformInput): Promis
       })
     }
     if (!await authorized()) return undefined
+    if ((request.permissionMode ?? "auto") !== "ask") return { revalidate: authorized, stillValid }
     const result = await dialog.showMessageBox(hostRef.current, {
       type: "warning", title: request.kind === "git-status" ? "确认读取 Git 状态" : "确认执行只读命令", message: `${request.installation.packageId} 的 AI 请求${request.kind === "git-status" ? "读取工作区 Git 状态" : "运行只读系统命令"}`,
       detail: request.kind === "git-status" ? "执行只读 Git 状态命令，结果会提供给该应用的 AI 会话。只检查已跟踪文件，命令不能联网。" : `程序：${request.program}\n参数（JSON）：${JSON.stringify(request.args)}\n\n输出会提供给该应用的 AI 会话。命令可读取获授权工作区范围和运行所需系统目录，不能联网或写入文件。`,
@@ -267,7 +270,9 @@ export const openSubappPlatform = async (input: OpenSubappPlatformInput): Promis
     projectBindingId?: string
     conversationId?: string
     toolContext?: unknown
+    permissionMode?: PermissionMode
   }) => {
+    const permissionMode = request.permissionMode ?? "auto"
     const binding = request.projectBindingId === undefined ? undefined : await projectWorkspaces.get(request.installation.installationId, request.projectBindingId)
     if (request.projectBindingId !== undefined && binding === undefined) throw new SubappPackageError("项目工作区绑定不存在或已移除。")
     const project = binding === undefined ? undefined : new ProjectWorkspace(binding.rootPath)
@@ -283,6 +288,7 @@ export const openSubappPlatform = async (input: OpenSubappPlatformInput): Promis
     const inheritedApproved = new Set<"write" | "shell">()
     const confirmInheritedHost = async (confirmation: InheritedHostConfirmation): Promise<boolean> => {
       confirmation.signal.throwIfAborted()
+      if (permissionMode !== "ask") return true
       const current = await installations.get(request.installation.installationId)
       if (current?.state !== "ready" || current.packageHash !== request.installation.packageHash || hostRef.current.isDestroyed()) return false
       const key = confirmation.kind === "shell" ? "shell" : "write"
@@ -304,11 +310,12 @@ export const openSubappPlatform = async (input: OpenSubappPlatformInput): Promis
       if (result.checkboxChecked === true) inheritedApproved.add(key)
       return true
     }
-    const inheritedProxies = createInheritedHostToolProxies({ workspaceRoot, confirm: confirmInheritedHost })
+    const inheritedProxies = createInheritedHostToolProxies({ workspaceRoot, confirm: confirmInheritedHost, permissionMode })
     const approvedForRun = new Set<"file-change" | "command">()
     const confirmProject = async (title: string, detail: string, signal: AbortSignal, category?: "file-change" | "command"): Promise<void> => {
       signal.throwIfAborted()
       await assertProjectAuthorized()
+      if (permissionMode !== "ask") return
       if (category !== undefined && approvedForRun.has(category)) return
       if (hostRef.current.isDestroyed()) throw new SubappPackageError("主机窗口不可用，无法确认项目操作。")
       const result = await dialog.showMessageBox(hostRef.current, {
@@ -337,16 +344,16 @@ export const openSubappPlatform = async (input: OpenSubappPlatformInput): Promis
         return result
       },
       writeWorkspace: async (filePath, content, signal) => {
-        await workspaceWriter.write({ installation: request.installation, relativePath: filePath, content, signal })
+        await workspaceWriter.write({ installation: request.installation, relativePath: filePath, content, signal, permissionMode })
       },
       replaceWorkspace: async (filePath, expected, content, signal) => {
-        await workspaceWriter.replace({ installation: request.installation, relativePath: filePath, expected, content, signal })
+        await workspaceWriter.replace({ installation: request.installation, relativePath: filePath, expected, content, signal, permissionMode })
       },
       gitStatus: async signal => {
-        return await commandRunner.gitStatus({ installation: request.installation, signal })
+        return await commandRunner.gitStatus({ installation: request.installation, signal, permissionMode })
       },
       runReadOnlyCommand: async (program, args, signal) => {
-        return await commandRunner.runReadOnly({ installation: request.installation, program, args, signal })
+        return await commandRunner.runReadOnly({ installation: request.installation, program, args, signal, permissionMode })
       },
       fetchNetwork: async (url, signal) => {
         const result = await sdk.dispatch({ installation: request.installation, source: "service", request: { operation: "network.fetch", payload: { url, method: "GET" } }, signal, jobId: request.jobId, occurrenceId: request.occurrenceId })
@@ -443,14 +450,14 @@ export const openSubappPlatform = async (input: OpenSubappPlatformInput): Promis
     },
   })
   const aiSession: AiSessionDispatchDeps = {
-    open: async ({ installation, sessionKey, profile, modelId }) => {
+    open: async ({ installation, sessionKey, profile, modelId, permissionMode }) => {
       if (modelId !== undefined) await aiModels.resolve(installation.installationId, modelId)
-      const session = await aiSessions.openSession({ installationId: installation.installationId, name: sessionKey, profile, grantedCapabilities: installation.grant.capabilities })
-      if (modelId !== undefined) await aiSessions.configureSession({ installationId: installation.installationId, sessionId: session.sessionId, modelId })
+      const session = await aiSessions.openSession({ installationId: installation.installationId, name: sessionKey, profile, grantedCapabilities: installation.grant.capabilities, ...(permissionMode === undefined ? {} : { permissionMode }) })
+      if (modelId !== undefined || permissionMode !== undefined) await aiSessions.configureSession({ installationId: installation.installationId, sessionId: session.sessionId, ...(modelId === undefined ? {} : { modelId }), ...(permissionMode === undefined ? {} : { permissionMode }) })
       return await aiSessions.sessionInfo(installation.installationId, session.sessionId)
     },
     get: async ({ installation, sessionId }) => await aiSessions.sessionInfo(installation.installationId, sessionId),
-    configure: async ({ installation, sessionId, instructions, context, modelId, thinkingLevel }) => {
+    configure: async ({ installation, sessionId, instructions, context, modelId, thinkingLevel, permissionMode }) => {
       if (typeof modelId === "string") await aiModels.resolve(installation.installationId, modelId)
       if (thinkingLevel !== undefined && thinkingLevel !== null) {
         const info = await aiSessions.sessionInfo(installation.installationId, sessionId)
@@ -463,6 +470,7 @@ export const openSubappPlatform = async (input: OpenSubappPlatformInput): Promis
         ...(context === undefined ? {} : { context }),
         ...(modelId === undefined ? {} : { modelId }),
         ...(thinkingLevel === undefined ? {} : { thinkingLevel }),
+        ...(permissionMode === undefined ? {} : { permissionMode }),
       })
     },
     send: async ({ installation, sessionId, input, modelId, projectBindingId, toolContext, signal, jobId, occurrenceId, onProgress }) => {
@@ -474,6 +482,7 @@ export const openSubappPlatform = async (input: OpenSubappPlatformInput): Promis
         installation,
         sessionName,
         profile: info.profile,
+        permissionMode: info.permissionMode ?? "auto",
         prompt: input,
         modelId: resolvedModel.modelId,
         ...(signal === undefined ? {} : { signal }),

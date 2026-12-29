@@ -228,27 +228,28 @@ export const createSubappRuntimeDiagnostic = (deps: {
       })
     }
     if ((input.temporaryStorage === true || diagnosticAi) && diagnosticRoot !== undefined) {
-      const diagnosticSessions = new Map<string, { sessionKey: string; profile: "analysis" | "coding-readonly" | "coding-workspace" | "coding-git" | "coding-networked" | "automation"; instructions?: string; context?: unknown; modelId?: string }>()
+      const diagnosticSessions = new Map<string, { sessionKey: string; profile: "analysis" | "coding-readonly" | "coding-workspace" | "coding-git" | "coding-networked" | "automation"; permissionMode?: "ask" | "auto" | "full"; instructions?: string; context?: unknown; modelId?: string }>()
       const sessionIdOf = (installationId: string, sessionKey: string): string => `subapp:${installationId}:${sessionKey}`
       const sessionInfoOf = (sessionId: string) => {
         const state = diagnosticSessions.get(sessionId)
         if (state === undefined) throw new SubappPackageError("AI 诊断 Session 不存在。")
-        return { sessionId, sessionKey: state.sessionKey, profile: state.profile, ...(state.modelId === undefined ? {} : { modelId: state.modelId }), ...(state.instructions === undefined ? {} : { instructions: state.instructions }), ...(state.context === undefined ? {} : { context: state.context }), running: false }
+        return { sessionId, sessionKey: state.sessionKey, profile: state.profile, permissionMode: state.permissionMode ?? "auto", ...(state.modelId === undefined ? {} : { modelId: state.modelId }), ...(state.instructions === undefined ? {} : { instructions: state.instructions }), ...(state.context === undefined ? {} : { context: state.context }), running: false }
       }
       const aiSession = aiFixtures.size === 0 ? undefined : {
-        open: async ({ sessionKey, profile, modelId }: { sessionKey: string; profile: "analysis" | "coding-readonly" | "coding-workspace" | "coding-git" | "coding-networked" | "automation"; modelId?: string }) => {
+        open: async ({ sessionKey, profile, modelId, permissionMode }: { sessionKey: string; profile: "analysis" | "coding-readonly" | "coding-workspace" | "coding-git" | "coding-networked" | "automation"; modelId?: string; permissionMode?: "ask" | "auto" | "full" }) => {
           if (modelId !== undefined && modelId !== "diagnostic-model") throw new SubappPackageError("AI 诊断只能使用模拟模型。")
           const sessionId = sessionIdOf(installationId, sessionKey)
-          diagnosticSessions.set(sessionId, { sessionKey, profile, ...(modelId === undefined ? {} : { modelId }) })
+          diagnosticSessions.set(sessionId, { sessionKey, profile, permissionMode: permissionMode ?? "auto", ...(modelId === undefined ? {} : { modelId }) })
           return sessionInfoOf(sessionId)
         },
-        configure: async ({ sessionId, instructions, context, modelId }: { sessionId: string; instructions?: string | null; context?: unknown; modelId?: string | null }) => {
+        configure: async ({ sessionId, instructions, context, modelId, permissionMode }: { sessionId: string; instructions?: string | null; context?: unknown; modelId?: string | null; permissionMode?: "ask" | "auto" | "full" | null }) => {
           const state = diagnosticSessions.get(sessionId)
           if (state === undefined) throw new SubappPackageError("AI 诊断 Session 不存在。")
           if (modelId !== undefined && modelId !== null && modelId !== "diagnostic-model") throw new SubappPackageError("AI 诊断只能使用模拟模型。")
           if (instructions !== undefined) { if (instructions === null) delete state.instructions; else state.instructions = instructions }
           if (context !== undefined) { if (context === null) delete state.context; else state.context = context }
           if (modelId !== undefined) { if (modelId === null) delete state.modelId; else state.modelId = modelId }
+          if (permissionMode !== undefined) state.permissionMode = permissionMode === null ? "auto" : permissionMode
           return sessionInfoOf(sessionId)
         },
         send: async ({ sessionId, input, modelId }: { sessionId: string; input: string; modelId?: string }) => {

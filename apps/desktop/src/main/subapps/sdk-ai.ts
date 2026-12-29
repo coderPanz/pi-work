@@ -1,4 +1,4 @@
-import type { ModelThinkingLevel, SubappAiSessionHistory, SubappAiSessionInfo, SubappAiSessionSendResult, SubappInstallation, SubappSdkRequest, ViewSnapshot } from "@pi/shared-types"
+import type { ModelThinkingLevel, PermissionMode, SubappAiSessionHistory, SubappAiSessionInfo, SubappAiSessionSendResult, SubappInstallation, SubappSdkRequest, ViewSnapshot } from "@pi/shared-types"
 import { RESOURCE_LIMITS } from "@pi/shared-types"
 
 import type { SubappAiProfile } from "./ai-session-manager.ts"
@@ -8,9 +8,9 @@ import { SubappPackageError } from "./package-store.ts"
 import { isServiceJson } from "./service-schema.ts"
 
 export interface AiSessionDispatchDeps {
-  open?: (input: { installation: SubappInstallation; sessionKey: string; profile: SubappAiProfile; modelId?: string }) => Promise<SubappAiSessionInfo>
+  open?: (input: { installation: SubappInstallation; sessionKey: string; profile: SubappAiProfile; modelId?: string; permissionMode?: PermissionMode }) => Promise<SubappAiSessionInfo>
   get?: (input: { installation: SubappInstallation; sessionId: string }) => Promise<SubappAiSessionInfo>
-  configure?: (input: { installation: SubappInstallation; sessionId: string; instructions?: string | null; context?: unknown; modelId?: string | null; thinkingLevel?: ModelThinkingLevel | null }) => Promise<SubappAiSessionInfo>
+  configure?: (input: { installation: SubappInstallation; sessionId: string; instructions?: string | null; context?: unknown; modelId?: string | null; thinkingLevel?: ModelThinkingLevel | null; permissionMode?: PermissionMode | null }) => Promise<SubappAiSessionInfo>
   send?: (input: { installation: SubappInstallation; sessionId: string; input: string; modelId?: string; projectBindingId?: string; toolContext?: unknown; signal?: AbortSignal; jobId?: string; occurrenceId?: string; onProgress?: (snapshot: ViewSnapshot) => void }) => Promise<SubappAiSessionSendResult>
   abort?: (input: { installation: SubappInstallation; sessionId: string }) => Promise<void>
   history?: (input: { installation: SubappInstallation; sessionId: string; limit?: number }) => Promise<SubappAiSessionHistory>
@@ -65,6 +65,11 @@ const validateThinkingLevel = (value: unknown): ModelThinkingLevel | null | unde
   if (typeof value !== "string" || !(levels as readonly string[]).includes(value)) throw new SubappPackageError("AI 会话 thinkingLevel 无效。")
   return value as ModelThinkingLevel
 }
+const optionalPermissionMode = (value: unknown): PermissionMode | undefined => {
+  if (value === undefined) return undefined
+  if (value !== "ask" && value !== "auto" && value !== "full") throw new SubappPackageError("AI 会话 permissionMode 无效。")
+  return value
+}
 const validateSessionInstructions = (value: unknown): string | null | undefined => {
   if (value === undefined || value === null) return value as null | undefined
   if (typeof value !== "string") throw new SubappPackageError("AI 会话 instructions 必须是字符串。")
@@ -87,7 +92,8 @@ async function dispatchAiSessionOperation(
     const profiles = ["analysis", "coding-readonly", "coding-workspace", "coding-git", "coding-networked", "automation"] as const
     const profile = profileRaw === undefined ? "analysis" : typeof profileRaw === "string" && (profiles as readonly string[]).includes(profileRaw) ? profileRaw as SubappAiProfile : (() => { throw new SubappPackageError("AI 会话 profile 无效。") })()
     const modelId = optionalModelId(request.payload["modelId"])
-    return await session.open({ installation, sessionKey, profile, ...(modelId === undefined ? {} : { modelId }) })
+    const permissionMode = optionalPermissionMode(request.payload["permissionMode"])
+    return await session.open({ installation, sessionKey, profile, ...(modelId === undefined ? {} : { modelId }), ...(permissionMode === undefined ? {} : { permissionMode }) })
   }
   if (request.operation === "ai.session.get") {
     if (session.get === undefined) throw new SubappPackageError("Host 未配置 AI Session 查询能力。")
@@ -100,12 +106,15 @@ async function dispatchAiSessionOperation(
     const context = request.payload["context"] === null ? null : validateToolContext(request.payload["context"])
     const modelId = request.payload["modelId"] === null ? null : optionalModelId(request.payload["modelId"])
     const thinkingLevel = validateThinkingLevel(request.payload["thinkingLevel"])
+    const permissionRaw = request.payload["permissionMode"]
+    const permissionMode = permissionRaw === null ? null : optionalPermissionMode(permissionRaw)
     return await session.configure({
       installation, sessionId,
       ...(instructions === undefined ? {} : { instructions }),
       ...(context === undefined ? {} : { context }),
       ...(modelId === undefined ? {} : { modelId }),
       ...(thinkingLevel === undefined ? {} : { thinkingLevel }),
+      ...(permissionMode === undefined ? {} : { permissionMode }),
     })
   }
   if (request.operation === "ai.session.send") {

@@ -2,11 +2,11 @@ import { spawn } from "node:child_process"
 import { appendFile, mkdir, mkdtemp, realpath, rm, stat, writeFile } from "node:fs/promises"
 import path from "node:path"
 
-import type { SubappInstallation } from "@pi/shared-types"
+import type { PermissionMode, SubappInstallation } from "@pi/shared-types"
 import { SubappPackageError } from "./package-store.ts"
 
 type Approval = { revalidate: () => Promise<boolean>; stillValid: () => boolean }
-type CommandConfirmation = { installation: SubappInstallation; signal: AbortSignal; kind: "git-status" } | { installation: SubappInstallation; signal: AbortSignal; kind: "read-only"; program: string; args: readonly string[] }
+type CommandConfirmation = ({ installation: SubappInstallation; signal: AbortSignal; kind: "git-status"; permissionMode?: PermissionMode } | { installation: SubappInstallation; signal: AbortSignal; kind: "read-only"; program: string; args: readonly string[]; permissionMode?: PermissionMode })
 const readOnlyPrograms: Readonly<Record<string, string>> = Object.freeze({ cat: "/bin/cat", grep: "/usr/bin/grep", head: "/usr/bin/head", tail: "/usr/bin/tail", wc: "/usr/bin/wc", cut: "/usr/bin/cut", sort: "/usr/bin/sort", uniq: "/usr/bin/uniq", diff: "/usr/bin/diff" })
 
 /** 只允许运行固定系统工具，不通过 shell 解释参数。 */
@@ -24,7 +24,7 @@ export class SubappAiCommandRunner {
     this.#confirm = input.confirm
   }
 
-  async gitStatus(input: { installation: SubappInstallation; signal: AbortSignal }): Promise<string> {
+  async gitStatus(input: { installation: SubappInstallation; signal: AbortSignal; permissionMode?: PermissionMode }): Promise<string> {
     if (process.platform !== "darwin") throw new SubappPackageError("当前平台未启用 AI 命令沙箱。")
     const grant = input.installation.grant
     const scopes = grant.scopedCapabilities.find(capability => capability.name === "command.run")?.scopes ?? []
@@ -33,7 +33,7 @@ export class SubappAiCommandRunner {
     const signal = AbortSignal.any([input.signal, AbortSignal.timeout(20_000)])
     this.#confirming = true
     let approval: Approval | undefined
-    try { approval = await unlessAborted(() => this.#confirm({ installation: input.installation, signal, kind: "git-status" }), signal) }
+    try { approval = await unlessAborted(() => this.#confirm({ installation: input.installation, signal, kind: "git-status", ...(input.permissionMode === undefined ? {} : { permissionMode: input.permissionMode }) }), signal) }
     catch { approval = undefined }
     finally { this.#confirming = false }
     await this.#audit(input.installation.installationId, approval !== undefined && !signal.aborted)
@@ -71,7 +71,7 @@ export class SubappAiCommandRunner {
     }
   }
 
-  async runReadOnly(input: { installation: SubappInstallation; program: string; args: readonly string[]; signal: AbortSignal }): Promise<{ exitCode: number; stdout: string; stderr: string }> {
+  async runReadOnly(input: { installation: SubappInstallation; program: string; args: readonly string[]; signal: AbortSignal; permissionMode?: PermissionMode }): Promise<{ exitCode: number; stdout: string; stderr: string }> {
     if (process.platform !== "darwin") throw new SubappPackageError("当前平台未启用 AI 命令沙箱。")
     const candidate = Object.hasOwn(readOnlyPrograms, input.program) ? readOnlyPrograms[input.program] : undefined
     if (candidate === undefined || !Array.isArray(input.args) || input.args.length > 32 || input.args.some(arg => typeof arg !== "string" || Buffer.byteLength(arg, "utf8") > 1024 || hasUnsafeCharacters(arg)) || Buffer.byteLength(JSON.stringify(input.args), "utf8") > 8192) throw new SubappPackageError("只读命令或参数无效。")
@@ -86,7 +86,7 @@ export class SubappAiCommandRunner {
     const signal = AbortSignal.any([input.signal, AbortSignal.timeout(20_000)])
     this.#confirming = true
     let approval: Approval | undefined
-    try { approval = await unlessAborted(() => this.#confirm({ installation: input.installation, signal, kind: "read-only", program: input.program, args }), signal) }
+    try { approval = await unlessAborted(() => this.#confirm({ installation: input.installation, signal, kind: "read-only", program: input.program, args, ...(input.permissionMode === undefined ? {} : { permissionMode: input.permissionMode }) }), signal) }
     catch { approval = undefined }
     finally { this.#confirming = false }
     await this.#audit(input.installation.installationId, approval !== undefined && !signal.aborted, `read-only.${input.program}`)

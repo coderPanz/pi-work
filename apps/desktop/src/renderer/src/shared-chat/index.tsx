@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react"
 import { createRoot, type Root } from "react-dom/client"
-import { EntryKind, userFacingErrorMessage, type ModelSettingsView, type ModelThinkingLevel, type SubappAiSessionEvent, type SubappAiSessionSendResult, type ViewSnapshot } from "@pi/shared-types"
+import { EntryKind, userFacingErrorMessage, type ModelSettingsView, type ModelThinkingLevel, type PermissionMode, type SubappAiSessionEvent, type SubappAiSessionSendResult, type ViewSnapshot } from "@pi/shared-types"
 
 import { Composer } from "../components/Composer.tsx"
 import { MessageList } from "../components/MessageList.tsx"
@@ -55,10 +55,10 @@ type SessionBridge = {
   readonly models?: () => Promise<{ readonly models: readonly { id: string; name: string; thinkingLevels?: readonly ModelThinkingLevel[] }[]; readonly modelId?: string }>
   readonly session?: {
     readonly history: (sessionId: string, limit?: number) => Promise<{ readonly messages: readonly { readonly id: string; readonly role: "user" | "assistant"; readonly content: string }[] }>
-    readonly get?: (sessionId: string) => Promise<{ readonly modelId?: string; readonly thinkingLevel?: ModelThinkingLevel }>
+    readonly get?: (sessionId: string) => Promise<{ readonly modelId?: string; readonly thinkingLevel?: ModelThinkingLevel; readonly permissionMode?: PermissionMode }>
     readonly send: (input: { readonly sessionId: string; readonly input: string; readonly modelId?: string }) => Promise<SubappAiSessionSendResult>
     readonly abort: (sessionId: string) => Promise<void>
-    readonly configure?: (input: { readonly sessionId: string; readonly modelId?: string | null; readonly thinkingLevel?: ModelThinkingLevel | null }) => Promise<unknown>
+    readonly configure?: (input: { readonly sessionId: string; readonly modelId?: string | null; readonly thinkingLevel?: ModelThinkingLevel | null; readonly permissionMode?: PermissionMode | null }) => Promise<unknown>
     readonly subscribe?: (sessionId: string, listener: (event: SubappAiSessionEvent) => void) => () => void
   }
 }
@@ -168,6 +168,7 @@ function SessionSharedChat({ state, drafts, ids, onSendReady }: { readonly state
   const [models, setModels] = useState<readonly { readonly id: string; readonly name: string; readonly thinkingLevels?: readonly ModelThinkingLevel[] }[]>(state.models ?? [])
   const [modelId, setModelId] = useState(state.modelId ?? "")
   const [thinkingLevel, setThinkingLevel] = useState<ModelThinkingLevel>(state.thinkingLevel ?? "off")
+  const [permissionMode, setPermissionMode] = useState<PermissionMode>("auto")
 
   useEffect(() => {
     let cancelled = false
@@ -176,6 +177,7 @@ function SessionSharedChat({ state, drafts, ids, onSendReady }: { readonly state
     setProgress(undefined)
     setError(undefined)
     setRunning(false)
+    setPermissionMode("auto")
     if (sessionId.trim() === "") return
     const bridge = getAiBridge()
     const session = bridge?.session
@@ -200,6 +202,7 @@ function SessionSharedChat({ state, drafts, ids, onSendReady }: { readonly state
         if (!cancelled && info !== undefined) {
           if (info.modelId !== undefined) setModelId(current => current !== "" ? current : info.modelId!)
           if (info.thinkingLevel !== undefined) setThinkingLevel(info.thinkingLevel)
+          if (info.permissionMode !== undefined) setPermissionMode(info.permissionMode)
         }
       } catch { /* 会话信息读取失败不阻断历史加载。 */ }
       try {
@@ -297,6 +300,25 @@ function SessionSharedChat({ state, drafts, ids, onSendReady }: { readonly state
     }
     try { await getAiBridge()?.session?.configure?.({ sessionId, modelId: next, thinkingLevel: nextThinking }) } catch { /* 切换失败时保留当前模型，发送仍可显式指定。 */ }
   }
+  const changePermissionMode = async (next: PermissionMode): Promise<boolean> => {
+    const previous = permissionMode
+    setPermissionMode(next)
+    setError(undefined)
+    try {
+      const info = await getAiBridge()?.session?.configure?.({ sessionId, permissionMode: next })
+      const actual = typeof info === "object" && info !== null && "permissionMode" in info
+        ? (info as { permissionMode?: PermissionMode }).permissionMode
+        : undefined
+      if (actual !== undefined) setPermissionMode(actual)
+      return true
+    } catch (cause) {
+      setPermissionMode(previous)
+      const message = errorMessage(cause)
+      setError(message)
+      stateRef.current.onError?.(message)
+      return false
+    }
+  }
   const changeThinking = async (level: ModelThinkingLevel): Promise<boolean> => {
     setThinkingLevel(level)
     stateRef.current.onThinkingChange?.(level)
@@ -329,7 +351,7 @@ function SessionSharedChat({ state, drafts, ids, onSendReady }: { readonly state
   return <div className="pi-embedded-chat">
     <MessageList snapshot={snapshot} running={running} tools={toolSlots(snapshot)} queued={[]} installations={undefined} installCandidateId={null} onOpenFile={NOOP} onCopyPath={NOOP} onEdited={NOOP} onRevert={async () => false} changes={NO_CHANGES} touchedPaths={[]} />
     {error === undefined ? null : <p role="alert" className="pi-embedded-error">{error}</p>}
-    <Composer conversationId={conversationId} drafts={drafts} disabled={state.disabled === true} running={running} modelOptions={modelOptionsOf(models)} modelId={modelId || undefined} thinkingLevel={thinkingLevel} modelDisabled={state.disabled === true || running} onModelChange={async id => { await changeModel(id); return true }} onThinkingChange={changeThinking} onSend={async text => await send(text)} onAbort={abort} allowImages={false} allowAbort allowThinking maxLength={state.maxLength ?? 4000} placeholder={state.placeholder ?? "告诉工作台你想做什么…"} />
+    <Composer conversationId={conversationId} drafts={drafts} disabled={state.disabled === true} running={running} modelOptions={modelOptionsOf(models)} modelId={modelId || undefined} thinkingLevel={thinkingLevel} modelDisabled={state.disabled === true || running} onModelChange={async id => { await changeModel(id); return true }} onThinkingChange={changeThinking} onSend={async text => await send(text)} onAbort={abort} allowImages={false} allowAbort allowThinking approval={{ mode: permissionMode, disabled: state.disabled === true || running, onChange: changePermissionMode }} maxLength={state.maxLength ?? 4000} placeholder={state.placeholder ?? "告诉工作台你想做什么…"} />
   </div>
 }
 

@@ -29,21 +29,6 @@ export function SubappInstallDialog({ candidateId, onClose, onInstalled }: Props
       ) : (
         <>
           <p className="text-[13px] leading-6 text-secondary">{review.manifest.description || "该应用已准备好。"}</p>
-          {!updating && review.manifest.capabilities.length > 0 ? (
-            <section className="mt-4 rounded-xl border border-divider px-4 py-3">
-              <h3 className="text-[11px] font-semibold text-primary">本次授权</h3>
-              <ul className="mt-2 space-y-2">
-                {review.manifest.capabilities.map(capability => (
-                  <li key={capability.name} className="text-[11px] leading-5 text-secondary">
-                    <span className="font-medium text-primary">{capability.name}</span>
-                    <span className="ml-1 text-tertiary">{capability.required ? "必需" : "可选"}</span>
-                    <span className="mt-0.5 block">{capability.reason}</span>
-                  </li>
-                ))}
-              </ul>
-              <p className="mt-2 text-[10px] leading-4 text-tertiary">应用运行时也会逐次校验已授予的权限；可在应用管理中撤销。</p>
-            </section>
-          ) : null}
         </>
       )}
       {error === undefined ? null : (
