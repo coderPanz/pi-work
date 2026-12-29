@@ -39,7 +39,7 @@ const declarativeSchema = Type.Object({
     label: Type.String({ minLength: 1, maxLength: 80, description: "页面展示的字段名称。" }),
     type: Type.Union([Type.Literal("text"), Type.Literal("number"), Type.Literal("boolean")]),
     required: Type.Boolean(),
-  }, { additionalProperties: false }), { minItems: 1, maxItems: 8, description: "单个集合最多八个标量字段；文本最多 120 字符。" }),
+  }, { additionalProperties: false }), { minItems: 1, maxItems: RESOURCE_LIMITS.subapp.maxDeclarativeFields, description: `单个集合最多 ${RESOURCE_LIMITS.subapp.maxDeclarativeFields} 个标量字段；文本最多 120 字符。` }),
 }, { additionalProperties: false })
 
 const diagnosticPathSchema = Type.Array(Type.Union([Type.String({ minLength: 1, maxLength: 256 }), Type.Integer({ minimum: 0, maximum: 100000 })]), { maxItems: RESOURCE_LIMITS.subapp.maxDiagnosticPathSegments })
@@ -224,7 +224,7 @@ export const createSubappAuthoringExtension = (input: { platform: SubappPlatform
       },
     }), defineTool({
       name: "diagnose_subapp",
-      description: "在无外网的临时 Runtime 中依次执行准备用例、可选页面交互、Job 和结果用例；Service 用例合计最多四个，可选择独立空存储与模拟响应，不安装、不访问真实应用数据。先确认方法返回结构；时间和随机 ID 等动态值用 expectedSubset 省略，expected 会精确比较所有字段。失败时根据文本中的具体用例和原因修正，不要重复相同断言。",
+      description: "在无外网的临时 Runtime 中依次执行准备用例、可选页面交互、Job 和结果用例；Service 用例合计最多 100 个，可选择独立空存储与模拟响应，不安装、不访问真实应用数据。先确认方法返回结构；时间和随机 ID 等动态值用 expectedSubset 省略，expected 会精确比较所有字段。失败时根据文本中的具体用例和原因修正，不要重复相同断言。",
       parameters: runtimeDiagnosticSchema,
       replay: "unsafe",
       executionMode: "sequential",

@@ -41,5 +41,5 @@ export function validateRecordModels(value: unknown): asserts value is readonly 
       fields.add(reference.field)
     }
   }
-  if (indexFields.size > 16) throw new Error("每个应用最多声明 16 个不同的索引字段。")
+  if (indexFields.size > RESOURCE_LIMITS.subapp.maxRecordIndexes) throw new Error(`每个应用最多声明 ${RESOURCE_LIMITS.subapp.maxRecordIndexes} 个不同的索引字段。`)
 }

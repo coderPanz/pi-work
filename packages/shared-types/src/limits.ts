@@ -134,6 +134,8 @@ export const RESOURCE_LIMITS = {
     maxDiagnosticBindings: 100,
     maxDiagnosticFixtures: 50,
     maxDiagnosticPathSegments: 64,
+    maxDeclarativeFields: 100,
+    maxStorageStringChars: 16_384,
     maxDiagnosticRuns: 100,
     maxDiagnosticFixtureRequests: 1_000,
     maxDataRequests: 256,

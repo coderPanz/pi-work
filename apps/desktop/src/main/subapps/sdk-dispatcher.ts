@@ -156,9 +156,9 @@ export class SubappSdkBrokerDispatcher implements SubappSdkDispatcher {
         if (typeof value !== "object" || value === null || Array.isArray(value) || !isServiceJson(value)) throw new SubappPackageError("Job 输入必须是有限大小的 JSON 对象。")
         const scheduledAt = request.operation === "jobs.enqueue" ? undefined : request.payload["scheduledAt"]
         if (request.operation !== "jobs.enqueue" && (typeof scheduledAt !== "number" || !Number.isSafeInteger(scheduledAt) || scheduledAt < 0))
-          throw new SubappPackageError("Job 计划时间必须在未来一年内，以 Unix 毫秒表示。")
+          throw new SubappPackageError("Job 计划时间必须在合法未来时间范围内，以 Unix 毫秒表示。")
         const repeatEveryMs = request.operation === "jobs.scheduleRecurring" ? request.payload["repeatEveryMs"] : undefined
-        if (request.operation === "jobs.scheduleRecurring" && (typeof repeatEveryMs !== "number" || !Number.isSafeInteger(repeatEveryMs) || repeatEveryMs < 60_000 || repeatEveryMs > 30 * 24 * 60 * 60 * 1_000)) throw new SubappPackageError("Job 周期间隔必须为 1 分钟至 30 天的整数毫秒。")
+        if (request.operation === "jobs.scheduleRecurring" && (typeof repeatEveryMs !== "number" || !Number.isSafeInteger(repeatEveryMs) || repeatEveryMs < RESOURCE_LIMITS.subapp.minRecurrenceMs || repeatEveryMs > RESOURCE_LIMITS.subapp.maxRecurrenceMs)) throw new SubappPackageError("Job 周期间隔必须为 1 秒至 365 天的整数毫秒。")
         const idempotencyKey = request.payload["idempotencyKey"]
         if (idempotencyKey !== undefined && (typeof idempotencyKey !== "string" || idempotencyKey.length === 0 || Buffer.byteLength(idempotencyKey, "utf8") > 128)) throw new SubappPackageError("Job 幂等键必须是 1–128 字节的字符串。")
         if (!await canEnqueue(installation.installationId)) throw new SubappPackageError("仅 ready 的 Subapp 可以创建后台 Job。")

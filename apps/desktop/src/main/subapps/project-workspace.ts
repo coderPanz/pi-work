@@ -114,7 +114,7 @@ export const normalizeProjectCommandConfig = (value: unknown): ProjectCommandPre
 }
 
 const cleanRelative = (value: string, allowRoot = false): string => {
-  if (typeof value !== "string" || value.length > 2048 || value.includes("\\") || value.includes("\0") || path.isAbsolute(value)) throw new Error("项目路径必须是项目根目录内的相对路径。")
+  if (typeof value !== "string" || value.length > 4_096 || value.includes("\\") || value.includes("\0") || path.isAbsolute(value)) throw new Error("项目路径必须是项目根目录内的相对路径。")
   if (value === "" || value === ".") {
     if (allowRoot) return ""
     throw new Error("项目路径不能为空。")
@@ -635,7 +635,7 @@ export class ProjectWorkspace {
 
   async gitCommit(message: string, paths?: readonly string[], signal?: AbortSignal): Promise<ProjectGitCommitResult> {
     const trimmed = typeof message === "string" ? message.trim() : ""
-    if (trimmed.length === 0 || trimmed.length > 4000) throw new Error("提交说明须为 1–4000 个字符。")
+    if (trimmed.length === 0 || trimmed.length > RESOURCE_LIMITS.subapp.maxProjectCommitMessageChars) throw new Error(`提交说明须为 1–${RESOURCE_LIMITS.subapp.maxProjectCommitMessageChars} 个字符。`)
     const root = await this.#root()
     const git = await this.#gitExecutable()
     let files: string[]

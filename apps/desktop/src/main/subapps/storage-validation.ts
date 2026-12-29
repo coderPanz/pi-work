@@ -124,7 +124,7 @@ export const parseRecordQuery = (input: unknown): SubappRecordQuery => {
       if (Buffer.from(field, "utf8").toString("utf8") !== field) throw new StorageDeniedError("Records 查询字段无效。")
       if (operator !== "equals" && (typeof operand !== "number" || !Number.isFinite(operand))) throw new StorageDeniedError("Records 查询范围值必须是有限数字。")
       if (operator === "equals" && operand !== null && typeof operand !== "string" && typeof operand !== "boolean" && (typeof operand !== "number" || !Number.isFinite(operand))) throw new StorageDeniedError("Records 查询仅支持标量等值条件。")
-      if (typeof operand === "string" && (Buffer.byteLength(operand, "utf8") > 4096 || Buffer.from(operand, "utf8").toString("utf8") !== operand)) throw new StorageDeniedError("Records 查询字符串无效或过长。")
+      if (typeof operand === "string" && (Buffer.byteLength(operand, "utf8") > RESOURCE_LIMITS.subapp.maxStorageStringChars || Buffer.from(operand, "utf8").toString("utf8") !== operand)) throw new StorageDeniedError("Records 查询字符串无效或过长。")
     }
   }
   return input as SubappRecordQuery

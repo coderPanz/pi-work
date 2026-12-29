@@ -5,9 +5,10 @@ const name = /^[a-z][a-z0-9_]{0,63}$/
 const object = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value)
 const kvKey = (value: unknown): value is string => typeof value === "string" && value.length > 0 && value.length <= 256 && !value.includes("\u0000")
 const boundedBase64 = (value: unknown, allowEmpty: boolean): value is string => {
-  if (typeof value !== "string" || value.length > 5464 || (!allowEmpty && value.length === 0)) return false
+  const maxChars = Math.ceil(RESOURCE_LIMITS.subapp.maxStorageStringChars / 3) * 4
+  if (typeof value !== "string" || value.length > maxChars || (!allowEmpty && value.length === 0)) return false
   const bytes = Buffer.from(value, "base64")
-  return bytes.length <= 4096 && bytes.toString("base64") === value
+  return bytes.length <= RESOURCE_LIMITS.subapp.maxStorageStringChars && bytes.toString("base64") === value
 }
 
 /** 仅支持由 Host 执行的有限、声明式数据变更，不接受 SQL 或应用脚本。 */
@@ -45,7 +46,7 @@ export function validateMigrationPlan(value: unknown, targetVersion: number): as
       if (type === "setDefault" || type === "setKvDefault" || type === "setBlobJsonDefault") {
         const item = operation.value
         if (item !== null && typeof item !== "boolean" && typeof item !== "string" && (typeof item !== "number" || !Number.isFinite(item))) throw new Error("数据迁移默认值必须是 JSON 标量。")
-        if (typeof item === "string" && Buffer.byteLength(item, "utf8") > 4096) throw new Error("数据迁移默认值过长。")
+        if (typeof item === "string" && Buffer.byteLength(item, "utf8") > RESOURCE_LIMITS.subapp.maxStorageStringChars) throw new Error("数据迁移默认值过长。")
       }
     }
   }

@@ -1,4 +1,4 @@
-import type { SubappInstallation, SubappSdkRequest } from "@pi/shared-types"
+import { RESOURCE_LIMITS, type SubappInstallation, type SubappSdkRequest } from "@pi/shared-types"
 import { applyProposal, createProposal, getProposal, parseKnowledgeDocument, ProjectIntelligenceStore, proposalDiff, readContextLogs, rejectProposal, rollbackProposal, scanProject, validateProject } from "@pi/project-intelligence"
 
 import { SubappPackageError } from "./package-store.ts"
@@ -38,7 +38,7 @@ export async function dispatchProjectWorkspaceOperation(
       if (request.operation === "workspace.project.bindPath") {
         if (input.source !== "ui") throw new SubappPackageError("项目目录只能由本地 UI 在用户确认后绑定。")
         const rootPath = request.payload["rootPath"]
-        if (typeof rootPath !== "string" || rootPath.trim().length === 0 || rootPath.length > 4096) throw new SubappPackageError("项目目录路径无效。")
+        if (typeof rootPath !== "string" || rootPath.trim().length === 0 || rootPath.length > 4_096) throw new SubappPackageError("项目目录路径无效。")
         if (deps.confirmProjectBindPath === undefined) throw new SubappPackageError("Host 未提供项目目录授权确认器。")
         const confirmed = await deps.confirmProjectBindPath({
           installation,
@@ -73,7 +73,7 @@ export async function dispatchProjectWorkspaceOperation(
         if (input.source !== "ui") throw new SubappPackageError("回滚项目文件只能由本地 UI 发起。")
         const binding = await bindingOf(request.payload["bindingId"])
         const relative = request.payload["path"]
-        if (typeof relative !== "string" || relative.length === 0 || relative.length > 4096) throw new SubappPackageError("回滚文件路径无效。")
+        if (typeof relative !== "string" || relative.length === 0 || relative.length > 4_096) throw new SubappPackageError("回滚文件路径无效。")
         if (deps.confirmProjectOperation === undefined) throw new SubappPackageError("Host 未提供项目操作确认器。")
         const confirmed = await deps.confirmProjectOperation({ installation, binding, action: "revert", detail: `项目：${binding.name}\n目录：${binding.rootPath}\n将把文件恢复到最后一次提交（或删除未跟踪的新文件）：\n${relative}`, ...(input.signal === undefined ? {} : { signal: input.signal }) })
         if (!confirmed) throw new SubappPackageError("项目操作未获确认或已取消。")
@@ -223,7 +223,7 @@ export async function dispatchProjectWorkspaceOperation(
         if (input.source !== "ui") throw new SubappPackageError("Git 提交只能由本地 UI 发起。")
         const binding = await bindingOf(request.payload["bindingId"])
         const message = request.payload["message"]
-        if (typeof message !== "string" || message.trim().length === 0 || message.length > 4000) throw new SubappPackageError("提交说明须为 1–1000 个字符。")
+        if (typeof message !== "string" || message.trim().length === 0 || message.length > RESOURCE_LIMITS.subapp.maxProjectCommitMessageChars) throw new SubappPackageError("提交说明须为 1–4000 个字符。")
         const pathsValue = request.payload["paths"]
         if (pathsValue !== undefined && (!Array.isArray(pathsValue) || pathsValue.length === 0 || pathsValue.length > 1_000 || pathsValue.some(item => typeof item !== "string"))) throw new SubappPackageError("提交文件列表无效。")
         if (deps.confirmProjectOperation === undefined) throw new SubappPackageError("Host 未提供项目操作确认器。")
