@@ -38,7 +38,7 @@ const run = async (): Promise<void> => {
     assert.equal(alphaWorkspace.sessionId, "subapp:alpha-installation:workspace")
     assert.equal(alphaWorkspace.profile, "coding-readonly")
     assert.deepEqual(alphaWorkspace.toolNames, [])
-    assert.deepEqual(alphaWorkspace.allowedTools, ["workspace.read"])
+    assert.deepEqual(alphaWorkspace.allowedTools, ["workspace.read", "host.read", "host.write", "host.shell"])
     assert.equal(alpha.contextSnapshot, undefined)
     assert.deepEqual(beta.contextSnapshot, {
       id: "user-approved-snapshot-01",

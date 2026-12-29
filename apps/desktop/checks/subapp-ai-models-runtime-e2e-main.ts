@@ -46,10 +46,10 @@ async function run(): Promise<void> {
     await mkdir(path.join(source, "service"), { recursive: true })
     await writeFile(path.join(source, "manifest.json"), JSON.stringify({
       formatVersion: 2, apiVersion: 1, packageId: "model-test", packageVersion: "1.0.0", name: "Model test", description: "验证模型 SDK。",
-      ui: { entry: "ui/index.html" }, service: { entry: "service/index.js", methods: [{ name: "run_ai", allowedCallers: ["ui"], requiredCapabilities: ["ai.run"], inputSchema: { type: "object", properties: { modelId: { type: "string" } }, required: ["modelId"], additionalProperties: false }, outputSchema: { type: "object", properties: { output: { type: "string" } }, required: ["output"], additionalProperties: false } }] }, capabilities: [{ name: "ai.run", required: true, reason: "运行 AI。" }],
+      ui: { entry: "ui/index.html" }, service: { entry: "service/index.js", methods: [{ name: "run_ai", allowedCallers: ["ui"], requiredCapabilities: ["ai.run"], inputSchema: { type: "object", properties: { modelId: { type: "string" } }, additionalProperties: false }, outputSchema: { type: "object", properties: { output: { type: "string" } }, required: ["output"], additionalProperties: false } }] }, capabilities: [{ name: "ai.run", required: true, reason: "运行 AI。" }],
     }))
     await writeFile(path.join(source, "ui/index.html"), `<!doctype html><button id="run">开始</button><p id="status"></p><script>document.querySelector('#run').onclick = async () => { const catalog = await window.piSubapp.ai.models(); if (!catalog.modelId) { document.querySelector('#status').textContent = '无模型'; return } const result = await window.piSubapp.service.call('run_ai', { modelId: catalog.modelId }); document.querySelector('#status').textContent = [window.piSubapp.supports('ai.models'), window.piSubapp.supports('ai.session'), catalog.modelId, result.output].join('|') }</script>`)
-    await writeFile(path.join(source, "service/index.ts"), `window.piSubapp.service.handle('run_ai', async input => { const session = await window.piSubapp.ai.session.open({ sessionKey: 'default', profile: 'analysis', ...(input.modelId ? { modelId: input.modelId } : {}) }); return await window.piSubapp.ai.session.send({ sessionId: session.sessionId, input: 'hello', ...(input.modelId ? { modelId: input.modelId } : {}) }) })`)
+    await writeFile(path.join(source, "service/index.ts"), `window.piSubapp.service.handle('run_ai', async input => { const session = await window.piSubapp.ai.session.open({ sessionKey: 'default', profile: 'analysis', ...(input.modelId ? { modelId: input.modelId } : {}) }); const result = await window.piSubapp.ai.session.send({ sessionId: session.sessionId, input: 'hello', ...(input.modelId ? { modelId: input.modelId } : {}) }); return { output: result.output } })`)
     await app.whenReady()
     host = new BrowserWindow({ show: false })
     const models = createModelRegistry({ modelId: "test-default", baseUrl: `http://127.0.0.1:${(server.address() as { port: number }).port}`, catalog: "tokenplan" })
@@ -68,7 +68,7 @@ async function run(): Promise<void> {
     await platform.setAiModel(installation.installationId, "gpt-6.2-sol")
     const selected = await ui.webContents.executeJavaScript("window.piSubapp.ai.models()") as { modelId: string }
     assert.equal(selected.modelId, "gpt-6.2-sol")
-    const legacy = await ui.webContents.executeJavaScript("window.piSubapp.service.call('run_ai', { modelId: 'legacy' }, { timeoutMs: 30000 })") as { output: string }
+    const legacy = await ui.webContents.executeJavaScript("window.piSubapp.service.call('run_ai', {}, { timeoutMs: 30000 })") as { output: string }
     assert.ok(legacy.output.includes("model:gpt-6.2-sol"))
     assert.equal(requests.at(-1)?.model, "gpt-6.2-sol", "不传模型参数的旧版应用应使用所选模型")
     const explicit = await ui.webContents.executeJavaScript("window.piSubapp.service.call('run_ai', { modelId: 'MiniMax-M4' }, { timeoutMs: 30000 })") as { output: string }

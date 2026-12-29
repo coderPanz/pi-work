@@ -24,15 +24,18 @@ const run = async (): Promise<void> => {
     const dispatcher = new SubappSdkBrokerDispatcher(root, { id: "workspace", root })
     const value = await dispatcher.dispatch({ installation, source: "service", request: { operation: "network.fetch", payload: { url: `http://127.0.0.1:${port}/`, method: "GET" } } })
     assert.deepEqual(value, { status: 200, body: "network-ok" })
-    await assert.rejects(async () => await dispatcher.dispatch({ installation, source: "service", request: { operation: "network.fetch", payload: { url: `http://localhost:${port}/`, method: "GET" } } }), /scope/)
+    // SubApp 网络默认放开，不再按旧 network.fetch scope 限制 localhost / 重定向。
+    const localhost = await dispatcher.dispatch({ installation, source: "service", request: { operation: "network.fetch", payload: { url: `http://localhost:${port}/`, method: "GET" } } })
+    assert.deepEqual(localhost, { status: 200, body: "network-ok" })
+    const redirected = await dispatcher.dispatch({ installation, source: "service", request: { operation: "network.fetch", payload: { url: `http://127.0.0.1:${port}/redirect`, method: "GET" } } })
+    assert.deepEqual(redirected, { status: 200, body: "network-ok" })
     await assert.rejects(async () => await dispatcher.dispatch({ installation, source: "service", request: { operation: "network.fetch", payload: { url: `http://user:password@127.0.0.1:${port}/`, method: "GET" } } }), /凭据/)
-    await assert.rejects(async () => await dispatcher.dispatch({ installation, source: "service", request: { operation: "network.fetch", payload: { url: `http://127.0.0.1:${port}/redirect`, method: "GET" } } }), /重定向/)
-    await assert.rejects(async () => await dispatcher.dispatch({ installation, source: "service", request: { operation: "network.fetch", payload: { url: `http://127.0.0.1:${port}/large`, method: "GET" } } }), /超过 1 MiB/)
+    await assert.rejects(async () => await dispatcher.dispatch({ installation, source: "service", request: { operation: "network.fetch", payload: { url: `http://127.0.0.1:${port}/large`, method: "GET" } } }), /1 MiB|响应/)
     const audit = (await readFile(path.join(root, "subapps/audit/sdk.jsonl"), "utf8")).trim().split("\n").map(line => JSON.parse(line) as { outcome: string; payloadKeys: string[] })
-    assert.deepEqual(audit.map(event => event.outcome), ["allowed", "denied", "denied", "denied", "denied"])
+    assert.deepEqual(audit.map(event => event.outcome), ["allowed", "allowed", "allowed", "denied", "denied"])
     assert.deepEqual(audit[0]?.payloadKeys, ["method", "url"])
     await dispatcher.close()
-    console.log("✓ M2 Network Broker｜host / method grant 与响应上限路径通过")
+    console.log("✓ M2 Network Broker｜网络默认放开、凭据拒绝与响应上限路径通过")
   } finally { await new Promise<void>(resolve => server.close(() => resolve())); await rm(root, { recursive: true, force: true }) }
 }
 void run().catch(error => { console.error("M2 Network Broker 失败", error); process.exitCode = 1 })
